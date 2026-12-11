@@ -1,7 +1,22 @@
+const __PP_HOST = (typeof window !== "undefined" && window.location && window.location.hostname) ? window.location.hostname.toLowerCase() : "";
+const __PP_IS_MAINNET = __PP_HOST.includes("mainnet") || __PP_HOST.includes("proofpass5829");
+const __PP_NET_LABEL = __PP_IS_MAINNET ? "Mainnet" : "Testnet";
+const __PP_CHAIN_LABEL = __PP_IS_MAINNET ? "Pi Mainnet" : "Pi Testnet";
+const __PP_FEE_LABEL = __PP_IS_MAINNET ? "0.01 Pi" : "${__PP_FEE_LABEL}";
+window.PROOFPASS_NET = {
+  isMainnet: __PP_IS_MAINNET,
+  network: __PP_IS_MAINNET ? "pi-mainnet" : "pi-testnet",
+  badge: __PP_NET_LABEL,
+  chainLabel: __PP_CHAIN_LABEL,
+  feeAmount: __PP_IS_MAINNET ? 0.01 : 0.1,
+  feeUnit: __PP_IS_MAINNET ? "Pi" : "Test-Pi",
+  feeLabel: __PP_FEE_LABEL
+};
+
 window.PROOFPASS_I18N = {
   ar: {
     brandSubtitle: "بوابة التوثيق الشاملة",
-    networkBadge: "Testnet",
+    networkBadge: __PP_NET_LABEL,
     tabPassport: "جوازي",
     tabVerify: "فحص",
     tabEcosystem: "النظام البيئي",
@@ -14,8 +29,8 @@ window.PROOFPASS_I18N = {
     trustScoreLabel: "نقاط الثقة",
     passportIdLabel: "معرّف الجواز",
     qrCaption: "امسح للتحقق الفوري",
-    btnVerifyPi: "توثيق الهوية • 0.1 Test-Pi",
-    btnStampMore: "ختم شهادة إضافية • 0.1 Test-Pi",
+    btnVerifyPi: `توثيق الهوية • ${__PP_FEE_LABEL}`,
+    btnStampMore: `ختم شهادة إضافية • ${__PP_FEE_LABEL}`,
     btnCopyLink: "نسخ رابط التوثيق",
     credentialsTitle: "الشهادات والأختام الموثّقة",
     noCredentials: "لا توجد أختام بعد. اضغط على زر التوثيق لإصدار أول إثبات موثّق على البلوكتشين.",
@@ -28,7 +43,7 @@ window.PROOFPASS_I18N = {
     placeholderChain: "أدخل TxID (64 حرف) أو عنوان محفظة G...",
     placeholderApp: "أدخل رابط تطبيق Pi مثل livenow2769.pinet.com",
     btnSearch: "فحص الآن",
-    chainPi: "Pi Testnet",
+    chainPi: __PP_CHAIN_LABEL,
     chainStellar: "Stellar",
     blockchainProofTitle: "إثبات البلوكتشين • Pi / Stellar Horizon",
     ledgerLabel: "رقم السجل (Ledger)",
@@ -57,15 +72,15 @@ window.PROOFPASS_I18N = {
     phase2Title: "المرحلة 2 • عقود Soroban الذكية (Rust/WASM)",
     phase2Desc: "توقيع الشهادات بمعيار ما بعد الكمّ (NIST ML-DSA / Dilithium) وتثبيت بصمات SHA-512 على عقود Soroban الذكية.",
     toastCopied: "تم النسخ بنجاح",
-    toastPreviewMode: "وضع المعاينة الحية — افتح داخل Pi Browser لتفعيل الدفع الفعلي بـ 0.1 Test-Pi",
-    toastVerifying: "جاري تأكيد معاملة 0.1 Test-Pi وتسجيل إثبات البلوكتشين...",
+    toastPreviewMode: `وضع المعاينة الحية — افتح داخل Pi Browser لتفعيل الدفع الفعلي بـ ${__PP_FEE_LABEL}`,
+    toastVerifying: `جاري تأكيد معاملة ${__PP_FEE_LABEL} وتسجيل إثبات البلوكتشين...`,
     toastVerifiedOk: "تم توثيق جوازك بنجاح على البلوكتشين!",
     toastError: "تعذر إكمال العملية. حاول مجدداً.",
     loading: "جاري الفحص..."
   },
   en: {
     brandSubtitle: "Universal Verification Gateway",
-    networkBadge: "Testnet",
+    networkBadge: __PP_NET_LABEL,
     tabPassport: "Passport",
     tabVerify: "Verify",
     tabEcosystem: "Ecosystem",
@@ -78,8 +93,8 @@ window.PROOFPASS_I18N = {
     trustScoreLabel: "Trust Score",
     passportIdLabel: "Passport ID",
     qrCaption: "Scan to verify",
-    btnVerifyPi: "Verify Identity • 0.1 Test-Pi",
-    btnStampMore: "Stamp Credential • 0.1 Test-Pi",
+    btnVerifyPi: "Verify Identity • ${__PP_FEE_LABEL}",
+    btnStampMore: "Stamp Credential • ${__PP_FEE_LABEL}",
     btnCopyLink: "Copy Verification Link",
     credentialsTitle: "Verified Credentials & Stamps",
     noCredentials: "No stamps yet. Tap Verify Identity to issue your first blockchain-backed proof.",
@@ -92,7 +107,7 @@ window.PROOFPASS_I18N = {
     placeholderChain: "Enter 64-char TxID or G... wallet address",
     placeholderApp: "Enter Pi App URL e.g. livenow2769.pinet.com",
     btnSearch: "Verify Now",
-    chainPi: "Pi Testnet",
+    chainPi: __PP_CHAIN_LABEL,
     chainStellar: "Stellar",
     blockchainProofTitle: "Blockchain Proof • Pi / Stellar Horizon",
     ledgerLabel: "Ledger Number",
@@ -121,8 +136,8 @@ window.PROOFPASS_I18N = {
     phase2Title: "Phase 2 • Soroban Smart Contracts (Rust/WASM)",
     phase2Desc: "NIST Post-Quantum ML-DSA (Dilithium) signatures + permanent SHA-512 on-chain anchoring via Soroban Rust/WASM.",
     toastCopied: "Copied to clipboard",
-    toastPreviewMode: "Live preview mode — open inside Pi Browser for real 0.1 Test-Pi payment",
-    toastVerifying: "Confirming 0.1 Test-Pi transaction & Horizon ledger proof...",
+    toastPreviewMode: `Live preview mode — open inside Pi Browser for real ${__PP_FEE_LABEL} payment`,
+    toastVerifying: `Confirming ${__PP_FEE_LABEL} transaction & Horizon ledger proof...`,
     toastVerifiedOk: "Your ProofPass Passport is now verified on-chain!",
     toastError: "Action could not be completed. Please try again.",
     loading: "Checking..."

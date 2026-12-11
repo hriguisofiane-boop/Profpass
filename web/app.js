@@ -116,7 +116,7 @@
         <div class="cred-item">
           <div class="cred-top">
             <span>✓ ${escapeHtml(c.title)}</span>
-            <span class="pill pill-net">${escapeHtml(c.amount_pi || 0.1)} Test-Pi</span>
+            <span class="pill pill-net">${escapeHtml(c.amount_pi || (window.PROOFPASS_NET ? window.PROOFPASS_NET.feeAmount : 0.1))} ${window.PROOFPASS_NET ? window.PROOFPASS_NET.feeUnit : "Test-Pi"}</span>
           </div>
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
@@ -197,7 +197,7 @@
     try {
       window.Pi.createPayment(
         {
-          amount: 0.1,
+          amount: (window.PROOFPASS_NET ? window.PROOFPASS_NET.feeAmount : 0.1),
           memo: state.passport.verified
             ? `ProofPass Credential Stamp (@${state.passport.username})`
             : `ProofPass Identity Verification (@${state.passport.username})`,
@@ -417,7 +417,7 @@
         verified: state.passport.verified,
         passportId: state.passport.passportId,
         trustScore: state.passport.trustScore,
-        network: "pi-testnet",
+        network: (window.PROOFPASS_NET ? window.PROOFPASS_NET.network : "pi-testnet"),
         phase2SorobanReady: true,
       }, null, 2);
     }
@@ -487,7 +487,7 @@
     document.getElementById("btnCopyApi").addEventListener("click", () => {
       const origin = window.location.origin && window.location.origin !== "null"
         ? window.location.origin
-        : "https://proofpass-testnet.hriguisofiane.workers.dev";
+        : ((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) ? "https://proofpass-mainnet.hriguisofiane.workers.dev" : "https://proofpass-testnet.hriguisofiane.workers.dev");
       copyText(`${origin}/api/v1/verify/${encodeURIComponent(state.passport.username)}`);
     });
   }

@@ -195,7 +195,9 @@ async function lookupHorizon(query, chain, env) {
   const baseUrl = isStellar
     ? (env.STELLAR_HORIZON_URL || "https://horizon.stellar.org")
     : (env.PI_HORIZON_URL || "https://api.testnet.minepi.com");
-  const networkLabel = isStellar ? "Stellar Mainnet" : "Pi Testnet";
+  const isMainnet = String((env && env.PI_NETWORK) || "testnet").toLowerCase() === "mainnet";
+  const explorerNet = isMainnet ? "mainnet" : "testnet";
+  const networkLabel = isStellar ? "Stellar Mainnet" : (isMainnet ? "Pi Mainnet" : "Pi Testnet");
 
   const isWallet = /^G[A-Z2-7]{55}$/.test(q);
   const isTx = /^[0-9a-fA-F]{64}$/.test(q);
@@ -228,7 +230,7 @@ async function lookupHorizon(query, chain, env) {
       const tx = res.json;
       const explorerUrl = isStellar
         ? `https://stellar.expert/explorer/public/tx/${tx.hash || q}`
-        : `https://blockexplorer.minepi.com/testnet/transactions/${tx.hash || q}`;
+        : `https://blockexplorer.minepi.com/${explorerNet}/transactions/${tx.hash || q}`;
       return {
         ok: true,
         type: "transaction",
@@ -252,7 +254,7 @@ async function lookupHorizon(query, chain, env) {
       : null;
     const explorerUrl = isStellar
       ? `https://stellar.expert/explorer/public/account/${acc.id || q}`
-      : `https://blockexplorer.minepi.com/testnet/accounts/${acc.id || q}`;
+      : `https://blockexplorer.minepi.com/${explorerNet}/accounts/${acc.id || q}`;
     return {
       ok: true,
       type: "account",
@@ -277,7 +279,9 @@ async function lookupHorizon(query, chain, env) {
   }
 }
 
-async function formatPassportRow(row, credentials = []) {
+async function formatPassportRow(row, credentials = [], env = null) {
+  const isMainnet = String((env && env.PI_NETWORK) || "testnet").toLowerCase() === "mainnet";
+  const explorerNet = isMainnet ? "mainnet" : "testnet";
   const verified = Boolean(row.verified);
   const txid = row.txid || null;
   let pqHash = row.pq_hash_sha512 || null;
@@ -302,13 +306,13 @@ async function formatPassportRow(row, credentials = []) {
       phase2Pqc: "NIST ML-DSA (Dilithium) + Soroban Rust/WASM",
     },
     explorerUrl: txid
-      ? `https://blockexplorer.minepi.com/testnet/transactions/${txid}`
+      ? `https://blockexplorer.minepi.com/${explorerNet}/transactions/${txid}`
       : null,
     credentialsCount: credentials.length,
     credentials,
     createdAt: row.created_at,
     verifiedAt: verified ? row.updated_at : null,
-    network: "pi-testnet",
+    network: isMainnet ? "pi-mainnet" : "pi-testnet",
     phase2SorobanReady: true,
   };
 }
@@ -369,7 +373,7 @@ async function handlePiAuth(request, env, rlHeaders) {
 
     return jsonResponse({
       ok: true,
-      passport: await formatPassportRow(row, creds.results || []),
+      passport: await formatPassportRow(row, creds.results || [], env),
     }, 200, rlHeaders);
   }
 
@@ -389,7 +393,7 @@ async function handlePiAuth(request, env, rlHeaders) {
       pq_hash_sha512: null,
       created_at: now,
       updated_at: now,
-    }, []),
+    }, [], env),
   }, 200, rlHeaders);
 }
 
@@ -469,7 +473,8 @@ async function handlePaymentComplete(request, env, rlHeaders) {
   }
 
   const now = new Date().toISOString();
-  const amountPi = Number(env.PROOFPASS_FEE_PI || 0.1);
+  const isMainnet = String((env && env.PI_NETWORK) || "testnet").toLowerCase() === "mainnet";
+  const amountPi = Number(env.PROOFPASS_FEE_PI || (isMainnet ? 0.01 : 0.1));
   const passportId = makePassportId(username);
   const canonicalPayload = `${username}|${passportId}|${txid}|${paymentId}|${now}`;
   const proofHash = await sha256Hex(canonicalPayload);
@@ -528,7 +533,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
 
     return jsonResponse({
       ok: true,
-      passport: await formatPassportRow(updated, creds.results || []),
+      passport: await formatPassportRow(updated, creds.results || [], env),
       horizon: horizonCheck.ok ? horizonCheck : null,
     }, 200, rlHeaders);
   }
@@ -582,7 +587,7 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
       payload = {
         ok: true,
         found: true,
-        ...(await formatPassportRow(row, creds.results || [])),
+        ...(await formatPassportRow(row, creds.results || [], env)),
       };
     }
   }
@@ -610,7 +615,7 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
       credentialsCount: 0,
       credentials: [],
       verifiedAt: null,
-      network: "pi-testnet",
+      network: isMainnet ? "pi-mainnet" : "pi-testnet",
       phase2SorobanReady: true,
     };
   }
@@ -686,7 +691,9 @@ async function handleAuditApp(request, env, rlHeaders) {
     "live-now-mainnet.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)", piSdkOk: true, validationKeyOk: true },
     "live-now.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Testnet)", piSdkOk: true, validationKeyOk: true },
     "proofpass5029.pinet.com": { appName: "ProofPass — Universal Verification Gateway", piSdkOk: true, validationKeyOk: true },
-    "proofpass-testnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway", piSdkOk: true, validationKeyOk: true },
+    "proofpass-testnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Testnet)", piSdkOk: true, validationKeyOk: true },
+    "proofpass-mainnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true },
+    "proofpass5829.pinet.com": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true },
   };
 
   if (VERIFIED_ECOSYSTEM_APPS[host]) {

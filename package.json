@@ -1,0 +1,15 @@
+{
+  "name": "proofpass-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ProofPass \u2014 Universal Verification Gateway for Pi Network (Phase 1 MVP)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check worker/index.js && node --check web/app.js && node --check web/i18n.js && node --check web/qr.js"
+  },
+  "devDependencies": {
+    "wrangler": "^3.100.0"
+  },
+  "type": "module"
+}

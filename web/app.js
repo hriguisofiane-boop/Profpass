@@ -114,7 +114,7 @@
   async function initPiSdk() {
     if (typeof window.Pi === "undefined") return;
     try {
-      window.Pi.init({ version: "2.0", sandbox: true });
+      window.Pi.init({ version: "2.0", sandbox: (document.referrer || "").includes("sandbox.minepi.com") });
       state.piReady = true;
     } catch (_) {
       state.piReady = false;

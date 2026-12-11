@@ -2,7 +2,7 @@ const __PP_HOST = (typeof window !== "undefined" && window.location && window.lo
 const __PP_IS_MAINNET = __PP_HOST.includes("mainnet") || __PP_HOST.includes("proofpass5829");
 const __PP_NET_LABEL = __PP_IS_MAINNET ? "Mainnet" : "Testnet";
 const __PP_CHAIN_LABEL = __PP_IS_MAINNET ? "Pi Mainnet" : "Pi Testnet";
-const __PP_FEE_LABEL = __PP_IS_MAINNET ? "0.01 Pi" : "${__PP_FEE_LABEL}";
+const __PP_FEE_LABEL = __PP_IS_MAINNET ? "0.01 Pi" : "0.1 Test-Pi";
 window.PROOFPASS_NET = {
   isMainnet: __PP_IS_MAINNET,
   network: __PP_IS_MAINNET ? "pi-mainnet" : "pi-testnet",
@@ -93,8 +93,8 @@ window.PROOFPASS_I18N = {
     trustScoreLabel: "Trust Score",
     passportIdLabel: "Passport ID",
     qrCaption: "Scan to verify",
-    btnVerifyPi: "Verify Identity • ${__PP_FEE_LABEL}",
-    btnStampMore: "Stamp Credential • ${__PP_FEE_LABEL}",
+    btnVerifyPi: `Verify Identity • ${__PP_FEE_LABEL}`,
+    btnStampMore: `Stamp Credential • ${__PP_FEE_LABEL}`,
     btnCopyLink: "Copy Verification Link",
     credentialsTitle: "Verified Credentials & Stamps",
     noCredentials: "No stamps yet. Tap Verify Identity to issue your first blockchain-backed proof.",

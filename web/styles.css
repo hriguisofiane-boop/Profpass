@@ -596,3 +596,43 @@ html, body {
 .hidden {
   display: none !important;
 }
+
+.ltr-num {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.eco-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.eco-stat-box {
+  background: rgba(6, 9, 20, 0.52);
+  border: 1px solid rgba(148, 163, 255, 0.18);
+  border-radius: 12px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.eco-stat-num {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--cyan);
+  direction: ltr;
+}
+
+.eco-stat-lbl {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.pill-pq {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+  font-size: 0.67rem;
+}

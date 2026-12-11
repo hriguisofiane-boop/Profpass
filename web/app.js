@@ -51,6 +51,21 @@
     renderPassport();
   }
 
+  async function loadEcosystemStats() {
+    try {
+      const res = await fetch("/api/v1/ecosystem");
+      const data = await res.json();
+      if (data && data.ok && data.stats) {
+        const elV = document.getElementById("statVerified");
+        const elC = document.getElementById("statCreds");
+        const elA = document.getElementById("statAudits");
+        if (elV) elV.textContent = String(data.stats.verifiedPassports || 0);
+        if (elC) elC.textContent = String(data.stats.totalCredentials || 0);
+        if (elA) elA.textContent = String(data.stats.totalAudits || 0);
+      }
+    } catch (_) {}
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
@@ -59,6 +74,10 @@
     document.querySelectorAll(".nav-btn").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-tab") === tab);
     });
+    if (tab === "ecosystem") {
+      loadEcosystemStats();
+      tryLiveApi();
+    }
   }
 
   function getVerifyUrl(username) {
@@ -325,7 +344,7 @@
           <span class="status-chip ${verifiedClass}">${escapeHtml(badgeText)}</span>
         </div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono">${escapeHtml(data.passportId)}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val">${escapeHtml(data.trustScore)} / 100</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${escapeHtml(data.trustScore)} / 100</span></div>
         ${!data.found ? `<p class="muted-note" style="margin-top:8px;">${escapeHtml(t("notFoundPioneer"))}</p>` : ""}
       </div>
       <div class="glass-card">
@@ -374,7 +393,7 @@
     const mark = (ok) => (ok ? "✓" : "✕");
     area.innerHTML = `
       <div class="glass-card">
-        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="pill pill-net">${escapeHtml(a.trustScore)} / 100</span></h3>
+        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="pill pill-net ltr-num">${escapeHtml(a.trustScore)} / 100</span></h3>
         <div class="kv-row"><span class="kv-key">App</span><span class="kv-val">${escapeHtml(a.appName)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(a.validationKeyOk)}</span></div>

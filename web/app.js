@@ -317,6 +317,21 @@
     });
     updateVerifyPlaceholder();
     renderPassport();
+    if (Array.isArray(state.connectedApps) && state.connectedApps.length) {
+      renderConnectedAppsList(state.connectedApps);
+    }
+    const pubCard = document.getElementById("publicAppVerifyCard");
+    if (state.publicVerifyApp && pubCard && !pubCard.classList.contains("hidden")) {
+      renderPublicAppVerification(state.publicVerifyApp);
+    }
+    const scanBox = document.getElementById("connectScanResult");
+    if (state.connectScan && scanBox && !scanBox.classList.contains("hidden")) {
+      renderConnectScanResult(state.connectScan);
+    }
+    const doneBox = document.getElementById("connectStepDone");
+    if (state.connectVerifiedApp && doneBox && !doneBox.classList.contains("hidden")) {
+      renderConnectedAppSuccess(state.connectVerifiedApp);
+    }
   }
 
   async function loadEcosystemStats() {
@@ -921,14 +936,17 @@
 
   function renderConnectedAppSuccess(app) {
     state.connectVerifiedApp = app;
+    const scanBox = document.getElementById("connectScanResult");
     const stepOwn = document.getElementById("connectStepOwnership");
     const stepDone = document.getElementById("connectStepDone");
     const preview = document.getElementById("connectedBadgePreview");
     const codeBox = document.getElementById("connectedEmbedCode");
+    if (scanBox) scanBox.classList.add("hidden");
     if (stepOwn) stepOwn.classList.add("hidden");
     if (stepDone) stepDone.classList.remove("hidden");
+    const altLabel = state.lang === "en" ? "✓ Verified Domain by ProofPass" : "✓ نطاق موثّق عبر ProofPass";
     if (preview) {
-      preview.innerHTML = `<a href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="✓ نطاق موثّق عبر ProofPass" height="36" /></a>`;
+      preview.innerHTML = `<a href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(altLabel)}" height="36" /></a>`;
     }
     if (codeBox) {
       codeBox.textContent = app.embedHtml;
@@ -969,6 +987,33 @@
     }
   }
 
+  function renderConnectedAppsList(apps) {
+    const container = document.getElementById("connectedAppsDynamicList");
+    if (!container) return;
+    if (!Array.isArray(apps) || !apps.length) {
+      container.innerHTML = "";
+      return;
+    }
+    container.innerHTML = apps.map((app) => {
+      const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
+      return `
+        <div class="eco-card">
+          <div class="eco-head">
+            <div class="eco-name">${escapeHtml(app.appName)}</div>
+            <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
+            <span class="mono">${escapeHtml(app.domain)}</span>
+            <button class="btn btn-glass btn-sm btn-open-app-verify" data-domain="${escapeHtml(app.domain)}" type="button">${escapeHtml(t("btnOpenVerifyPage"))}</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+    container.querySelectorAll(".btn-open-app-verify").forEach((btn) => {
+      btn.addEventListener("click", () => openPublicAppVerification(btn.getAttribute("data-domain")));
+    });
+  }
+
   async function loadConnectedAppsList() {
     const container = document.getElementById("connectedAppsDynamicList");
     if (!container) return [];
@@ -977,32 +1022,37 @@
       if (!res.ok) return [];
       const data = await res.json();
       const apps = (data && data.ok && Array.isArray(data.apps)) ? data.apps : [];
-      if (!apps.length) {
-        container.innerHTML = "";
-        return [];
-      }
-      container.innerHTML = apps.map((app) => {
-        const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
-        return `
-          <div class="eco-card">
-            <div class="eco-head">
-              <div class="eco-name">${escapeHtml(app.appName)}</div>
-              <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
-              <span class="mono">${escapeHtml(app.domain)}</span>
-              <button class="btn btn-glass btn-sm btn-open-app-verify" data-domain="${escapeHtml(app.domain)}" type="button">${escapeHtml(t("btnOpenVerifyPage"))}</button>
-            </div>
-          </div>
-        `;
-      }).join("");
-      container.querySelectorAll(".btn-open-app-verify").forEach((btn) => {
-        btn.addEventListener("click", () => openPublicAppVerification(btn.getAttribute("data-domain")));
-      });
+      state.connectedApps = apps;
+      renderConnectedAppsList(apps);
       return apps;
     } catch (_) {
       return [];
     }
+  }
+
+  function renderPublicAppVerification(app) {
+    const body = document.getElementById("publicAppVerifyBody");
+    if (!body || !app) return;
+    const mark = (ok) => (ok ? "✓" : "✕");
+    const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
+    const verifiedDate = app.verifiedAt ? String(app.verifiedAt).slice(0, 10) : "—";
+    const expiresDate = app.expiresAt ? String(app.expiresAt).slice(0, 10) : "—";
+    body.innerHTML = `
+      <div class="eco-head" style="margin-bottom:8px;">
+        <strong>${escapeHtml(app.appName)}</strong>
+        <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+      </div>
+      <div class="badge-preview-box" style="margin-bottom:10px;">
+        <img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(formatAppStatusLabel(app.status))}" height="36" />
+      </div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono">${escapeHtml(app.domain)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val ltr-num">${escapeHtml(verifiedDate)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val ltr-num">${escapeHtml(expiresDate)}</span></div>
+      <div class="kv-row"><span class="kv-key">HTTPS</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">validation-key.txt</span><span class="kv-val">${mark(app.checks && app.checks.validationKeyOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">Pi SDK</span><span class="kv-val">${mark(app.checks && app.checks.piSdkOk)}</span></div>
+    `;
   }
 
   async function openPublicAppVerification(domain) {
@@ -1010,39 +1060,24 @@
     switchTab("ecosystem");
     const card = document.getElementById("publicAppVerifyCard");
     const body = document.getElementById("publicAppVerifyBody");
-    if (card) card.classList.remove("hidden");
+    if (card) {
+      card.classList.remove("hidden");
+      if (typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
     if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("loading"))}</p>`;
 
     try {
       const res = await fetch(`/api/v1/apps/${encodeURIComponent(domain)}`);
       const data = await res.json();
       if (!res.ok || !data.ok || !data.found || !data.app) {
+        state.publicVerifyApp = null;
         if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("appNotRegistered"))}</p>`;
         return data;
       }
-      const app = data.app;
-      const mark = (ok) => (ok ? "✓" : "✕");
-      const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
-      const verifiedDate = app.verifiedAt ? String(app.verifiedAt).slice(0, 10) : "—";
-      const expiresDate = app.expiresAt ? String(app.expiresAt).slice(0, 10) : "—";
-      if (body) {
-        body.innerHTML = `
-          <div class="eco-head" style="margin-bottom:8px;">
-            <strong>${escapeHtml(app.appName)}</strong>
-            <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
-          </div>
-          <div class="badge-preview-box" style="margin-bottom:10px;">
-            <img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(formatAppStatusLabel(app.status))}" height="36" />
-          </div>
-          <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono">${escapeHtml(app.domain)}</span></div>
-          <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
-          <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val ltr-num">${escapeHtml(verifiedDate)}</span></div>
-          <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val ltr-num">${escapeHtml(expiresDate)}</span></div>
-          <div class="kv-row"><span class="kv-key">HTTPS</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>
-          <div class="kv-row"><span class="kv-key">validation-key.txt</span><span class="kv-val">${mark(app.checks && app.checks.validationKeyOk)}</span></div>
-          <div class="kv-row"><span class="kv-key">Pi SDK</span><span class="kv-val">${mark(app.checks && app.checks.piSdkOk)}</span></div>
-        `;
-      }
+      state.publicVerifyApp = data.app;
+      renderPublicAppVerification(data.app);
       return data;
     } catch (_) {
       if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("apiConnectionError"))}</p>`;

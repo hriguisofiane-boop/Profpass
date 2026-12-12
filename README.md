@@ -12,23 +12,27 @@ ProofPass is a unified trust, identity, and blockchain verification layer for Pi
 
 ## Mainnet deployment (Cloudflare Workers + D1)
 
-This package is based on the Testnet-tested ProofPass v6.1 source. Deploy it from
-the project's `main` branch using the existing `proofpass-mainnet` Worker and its
-`proofpass-mainnet` D1 binding. The included `wrangler.jsonc` and both copies of
-`validation-key.txt` come from the previous ProofPass Mainnet archive.
+Deploy the Mainnet package from the project's `main` branch. It includes the
+`proofpass-mainnet` Worker configuration, the existing Mainnet D1 binding, and
+the Mainnet domain verification files. The configured verification fee is
+`0.01 Pi`.
 
-1. Confirm the Worker and D1 IDs against the current production settings in Cloudflare.
-2. Confirm the existing Mainnet `PI_API_KEY` Worker secret and the
-   `PROOFPASS_ATTESTATION_SECRET` if signed verification responses are enabled.
-3. Confirm that the hosted domain serves the Mainnet validation file at
-   `/validation-key.txt` and matches the Pi Developer Portal. Cloudflare serves
-   that file from `web/validation-key.txt`.
-4. Run `npm install`, `npm run check`, and `npx wrangler deploy --dry-run`.
-   Deploy the reviewed configuration with `npm run deploy`.
-5. In Pi Browser, check the Mainnet badge and the `0.01 Pi` fee. After a
-   deliberately authorized paid stamp, confirm the credential, the transaction
-   on Pi Mainnet, and its single appearance after refreshing.
+1. Check that the production Worker and D1 database in Cloudflare match
+   `wrangler.jsonc`. The `LIVE_NOW_SERVICE` binding targets `live-now-mainnet`,
+   which must exist in the same Cloudflare account.
+2. Check the existing Mainnet Pi API key in the `PI_API_KEY` Worker secret.
+   Set `PROOFPASS_ATTESTATION_SECRET` in Cloudflare if the public API should sign
+   its attestations.
+3. Confirm the production verification key in Pi Developer Portal.
+   Cloudflare serves `web/validation-key.txt` at `/validation-key.txt`.
+4. Run `npm install`, `npm run check` (with Python 3 available), and
+   `npx wrangler deploy --dry-run`. Deploy the reviewed configuration with
+   `npm run deploy`.
+5. In Pi Browser, check the Mainnet badge and the `0.01 Pi` fee. Confirm the
+   app opens and Pi sign-in works.
+6. To list LIVE NOW on Mainnet, create a new ownership challenge for its
+   production HTTPS origin. Serve that token from
+   `/.well-known/proofpass-verification.txt` on that origin, then open the
+   verification page from the resulting Mainnet badge.
 
-The API returns the passport's `amountPi` as a number rounded to seven decimal
-places. The stored amount, payment fee checks, and issued credential records
-retain their existing behavior.
+Mainnet and Testnet app registrations and challenges are environment-specific.

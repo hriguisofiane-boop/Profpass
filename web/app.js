@@ -13,6 +13,9 @@
     pendingVerificationPayment: null,
     completingPayment: false,
     activePaymentSeq: null,
+    connectScan: null,
+    connectChallenge: null,
+    connectVerifiedApp: null,
     passport: {
       username: null,
       passportId: "PP-XXXX-PI",
@@ -314,6 +317,21 @@
     });
     updateVerifyPlaceholder();
     renderPassport();
+    if (Array.isArray(state.connectedApps) && state.connectedApps.length) {
+      renderConnectedAppsList(state.connectedApps);
+    }
+    const pubCard = document.getElementById("publicAppVerifyCard");
+    if (state.publicVerifyApp && pubCard && !pubCard.classList.contains("hidden")) {
+      renderPublicAppVerification(state.publicVerifyApp);
+    }
+    const scanBox = document.getElementById("connectScanResult");
+    if (state.connectScan && scanBox && !scanBox.classList.contains("hidden")) {
+      renderConnectScanResult(state.connectScan);
+    }
+    const doneBox = document.getElementById("connectStepDone");
+    if (state.connectVerifiedApp && doneBox && !doneBox.classList.contains("hidden")) {
+      renderConnectedAppSuccess(state.connectVerifiedApp);
+    }
   }
 
   async function loadEcosystemStats() {
@@ -443,8 +461,7 @@
   async function initPiSdk() {
     if (typeof window.Pi === "undefined") return;
     try {
-      const sandbox = !window.PROOFPASS_NET?.isMainnet &&
-        /^https:\/\/sandbox\.minepi\.com(?:\/|$)/i.test(document.referrer || "");
+      const sandbox = !(window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) && /^https:\/\/sandbox\.minepi\.com(?:\/|$)/i.test(document.referrer || "");
       window.Pi.init({ version: "2.0", sandbox });
       state.piReady = true;
     } catch (_) {
@@ -771,11 +788,300 @@
     }
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => showToast(t("toastCopied"))).catch(() => showToast(t("toastCopied")));
-    } else {
-      showToast(t("toastCopied"));
+  function showManualCopyFallback(text) {
+    const box = document.getElementById("manualCopyBox");
+    const field = document.getElementById("manualCopyField");
+    const title = document.getElementById("manualCopyTitle");
+    if (title) title.textContent = t("manualCopyTitle");
+    if (field) {
+      field.value = String(text || "");
+      field.readOnly = true;
+    }
+    if (box && box.classList) box.classList.remove("hidden");
+    if (field) {
+      try {
+        if (typeof field.focus === "function") field.focus();
+        if (typeof field.select === "function") field.select();
+        if (typeof field.setSelectionRange === "function") field.setSelectionRange(0, field.value.length);
+      } catch (_) {}
+    }
+    showToast(t("toastCopyManual"), 4200);
+  }
+
+  async function copyText(text) {
+    const value = String(text || "");
+    if (!value) return { ok: false, manual: false };
+    const box = document.getElementById("manualCopyBox");
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        if (box && box.classList) box.classList.add("hidden");
+        showToast(t("toastCopied"), 2600);
+        return { ok: true, manual: false };
+      } catch (_) {
+        showManualCopyFallback(value);
+        return { ok: false, manual: true };
+      }
+    }
+    showManualCopyFallback(value);
+    return { ok: false, manual: true };
+  }
+
+
+  function formatAppStatusLabel(status) {
+    if (status === "verified") return t("statusDomainVerified");
+    if (status === "needs_reverification") return t("statusNeedsReverify");
+    return t("statusPendingOwnership");
+  }
+
+  function renderConnectScanResult(data) {
+    const box = document.getElementById("connectScanResult");
+    if (!box) return;
+    box.classList.remove("hidden");
+    if (!data || !data.ok) {
+      box.innerHTML = `<p class="muted-note" style="color:#fda4af;">${escapeHtml((data && data.error) || t("toastError"))}</p>`;
+      return;
+    }
+    const mark = (ok) => (ok ? "✓" : "✕");
+    const summary = String(t("checksPassedSummary")).replace("{n}", String(data.checksPassed || 0));
+    const proveBtnHtml = data.allChecksPassed && !data.alreadyVerified
+      ? `<button id="btnStartOwnership" class="btn btn-primary btn-sm" type="button" style="margin-top:10px;width:100%;">${escapeHtml(t("btnProveOwnership"))}</button>`
+      : (data.alreadyVerified
+          ? `<p class="muted-note" style="color:#34d399;margin-top:8px;">✓ ${escapeHtml(t("statusDomainVerified"))}</p>`
+          : "");
+
+    box.innerHTML = `
+      <div class="eco-head" style="margin-bottom:6px;">
+        <strong>${escapeHtml(data.appName || data.domain)}</strong>
+        <span class="pill ${data.allChecksPassed ? "pill-net" : "pill-warn"}">${escapeHtml(summary)}</span>
+      </div>
+      <div class="kv-row"><span class="kv-key">HTTPS</span><span class="kv-val">${mark(data.httpsOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">validation-key.txt</span><span class="kv-val">${mark(data.validationKeyOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">Pi SDK</span><span class="kv-val">${mark(data.piSdkOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(data.existingStatus || "pending_ownership"))}</span></div>
+      ${proveBtnHtml}
+    `;
+
+    const proveBtn = document.getElementById("btnStartOwnership");
+    if (proveBtn) {
+      proveBtn.addEventListener("click", () => startDomainOwnershipChallenge());
+    }
+  }
+
+  async function runConnectAppScan() {
+    const input = document.getElementById("connectAppUrlInput");
+    const urlVal = input ? input.value.trim() : "";
+    if (!urlVal) {
+      showToast(t("toastError"), 2800);
+      return { ok: false };
+    }
+    const stepOwn = document.getElementById("connectStepOwnership");
+    const stepDone = document.getElementById("connectStepDone");
+    if (stepOwn) stepOwn.classList.add("hidden");
+    if (stepDone) stepDone.classList.add("hidden");
+
+    try {
+      const res = await fetch("/api/v1/apps/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: urlVal }),
+      });
+      const data = await res.json();
+      state.connectScan = data.ok ? data : null;
+      renderConnectScanResult(data);
+      return data;
+    } catch (_) {
+      renderConnectScanResult({ ok: false, error: t("apiConnectionError") });
+      return { ok: false };
+    }
+  }
+
+  async function startDomainOwnershipChallenge() {
+    if (!state.connectScan || !state.connectScan.domain) return { ok: false };
+    if (!state.authenticated || !state.sessionToken) {
+      showToast(t("connectSignInNeeded"), 3600);
+      await authenticatePi();
+      if (!state.authenticated || !state.sessionToken) return { ok: false, authRequired: true };
+    }
+
+    try {
+      const res = await fetch("/api/v1/apps/challenge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.sessionToken}`,
+        },
+        body: JSON.stringify({ url: state.connectScan.appUrl || state.connectScan.domain }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast((data && data.error) || t("toastError"), 4000);
+        return data;
+      }
+      state.connectChallenge = data;
+      const stepOwn = document.getElementById("connectStepOwnership");
+      const fileBox = document.getElementById("ownershipFilePathBox");
+      const tokBox = document.getElementById("ownershipTokenBox");
+      const msgBox = document.getElementById("ownershipStatusMsg");
+      if (fileBox) fileBox.textContent = data.verificationUrl || data.verificationFilePath;
+      if (tokBox) tokBox.textContent = data.verificationToken;
+      if (msgBox) msgBox.textContent = "";
+      if (stepOwn) stepOwn.classList.remove("hidden");
+      return data;
+    } catch (_) {
+      showToast(t("apiConnectionError"), 3600);
+      return { ok: false };
+    }
+  }
+
+  function renderConnectedAppSuccess(app) {
+    state.connectVerifiedApp = app;
+    const scanBox = document.getElementById("connectScanResult");
+    const stepOwn = document.getElementById("connectStepOwnership");
+    const stepDone = document.getElementById("connectStepDone");
+    const preview = document.getElementById("connectedBadgePreview");
+    const codeBox = document.getElementById("connectedEmbedCode");
+    if (scanBox) scanBox.classList.add("hidden");
+    if (stepOwn) stepOwn.classList.add("hidden");
+    if (stepDone) stepDone.classList.remove("hidden");
+    const altLabel = state.lang === "en" ? "✓ Verified Domain by ProofPass" : "✓ نطاق موثّق عبر ProofPass";
+    if (preview) {
+      preview.innerHTML = `<a href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(altLabel)}" height="36" /></a>`;
+    }
+    if (codeBox) {
+      codeBox.textContent = app.embedHtml;
+    }
+  }
+
+  async function verifyDomainOwnershipNow() {
+    if (!state.connectChallenge || !state.connectChallenge.domain) return { ok: false };
+    if (!state.authenticated || !state.sessionToken) {
+      showToast(t("connectSignInNeeded"), 3600);
+      return { ok: false };
+    }
+    const msgBox = document.getElementById("ownershipStatusMsg");
+    if (msgBox) msgBox.textContent = t("loading");
+    try {
+      const res = await fetch("/api/v1/apps/verify-ownership", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.sessionToken}`,
+        },
+        body: JSON.stringify({ domain: state.connectChallenge.domain }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.app) {
+        if (msgBox) msgBox.textContent = (data && data.error) || t("toastError");
+        showToast((data && data.error) || t("toastError"), 4200);
+        return data;
+      }
+      renderConnectedAppSuccess(data.app);
+      await loadConnectedAppsList();
+      showToast(t("connectedDoneTitle"), 3600);
+      return data;
+    } catch (_) {
+      if (msgBox) msgBox.textContent = t("apiConnectionError");
+      showToast(t("apiConnectionError"), 3600);
+      return { ok: false };
+    }
+  }
+
+  function renderConnectedAppsList(apps) {
+    const container = document.getElementById("connectedAppsDynamicList");
+    if (!container) return;
+    if (!Array.isArray(apps) || !apps.length) {
+      container.innerHTML = "";
+      return;
+    }
+    container.innerHTML = apps.map((app) => {
+      const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
+      return `
+        <div class="eco-card">
+          <div class="eco-head">
+            <div class="eco-name">${escapeHtml(app.appName)}</div>
+            <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
+            <span class="mono">${escapeHtml(app.domain)}</span>
+            <button class="btn btn-glass btn-sm btn-open-app-verify" data-domain="${escapeHtml(app.domain)}" type="button">${escapeHtml(t("btnOpenVerifyPage"))}</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+    container.querySelectorAll(".btn-open-app-verify").forEach((btn) => {
+      btn.addEventListener("click", () => openPublicAppVerification(btn.getAttribute("data-domain")));
+    });
+  }
+
+  async function loadConnectedAppsList() {
+    const container = document.getElementById("connectedAppsDynamicList");
+    if (!container) return [];
+    try {
+      const res = await fetch("/api/v1/apps");
+      if (!res.ok) return [];
+      const data = await res.json();
+      const apps = (data && data.ok && Array.isArray(data.apps)) ? data.apps : [];
+      state.connectedApps = apps;
+      renderConnectedAppsList(apps);
+      return apps;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function renderPublicAppVerification(app) {
+    const body = document.getElementById("publicAppVerifyBody");
+    if (!body || !app) return;
+    const mark = (ok) => (ok ? "✓" : "✕");
+    const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
+    const verifiedDate = app.verifiedAt ? String(app.verifiedAt).slice(0, 10) : "—";
+    const expiresDate = app.expiresAt ? String(app.expiresAt).slice(0, 10) : "—";
+    body.innerHTML = `
+      <div class="eco-head" style="margin-bottom:8px;">
+        <strong>${escapeHtml(app.appName)}</strong>
+        <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+      </div>
+      <div class="badge-preview-box" style="margin-bottom:10px;">
+        <img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(formatAppStatusLabel(app.status))}" height="36" />
+      </div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono">${escapeHtml(app.domain)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val ltr-num">${escapeHtml(verifiedDate)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val ltr-num">${escapeHtml(expiresDate)}</span></div>
+      <div class="kv-row"><span class="kv-key">HTTPS</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">validation-key.txt</span><span class="kv-val">${mark(app.checks && app.checks.validationKeyOk)}</span></div>
+      <div class="kv-row"><span class="kv-key">Pi SDK</span><span class="kv-val">${mark(app.checks && app.checks.piSdkOk)}</span></div>
+    `;
+  }
+
+  async function openPublicAppVerification(domain) {
+    if (!domain) return { ok: false };
+    switchTab("ecosystem");
+    const card = document.getElementById("publicAppVerifyCard");
+    const body = document.getElementById("publicAppVerifyBody");
+    if (card) {
+      card.classList.remove("hidden");
+      if (typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("loading"))}</p>`;
+
+    try {
+      const res = await fetch(`/api/v1/apps/${encodeURIComponent(domain)}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.found || !data.app) {
+        state.publicVerifyApp = null;
+        if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("appNotRegistered"))}</p>`;
+        return data;
+      }
+      state.publicVerifyApp = data.app;
+      renderPublicAppVerification(data.app);
+      return data;
+    } catch (_) {
+      if (body) body.innerHTML = `<p class="muted-note">${escapeHtml(t("apiConnectionError"))}</p>`;
+      return { ok: false };
     }
   }
 
@@ -852,6 +1158,45 @@
         : ((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) ? "https://proofpass-mainnet.hriguisofiane.workers.dev" : "https://proofpass-testnet.hriguisofiane.workers.dev");
       copyText(`${origin}/api/v1/verify/${encodeURIComponent((state.authenticated && state.passport.username) ? state.passport.username : "Pepe08087")}`);
     });
+
+    const scanBtn = document.getElementById("btnScanConnectApp");
+    if (scanBtn) scanBtn.addEventListener("click", runConnectAppScan);
+    const copyTokBtn = document.getElementById("btnCopyOwnershipToken");
+    if (copyTokBtn) copyTokBtn.addEventListener("click", () => {
+      if (state.connectChallenge && state.connectChallenge.verificationToken) {
+        copyText(state.connectChallenge.verificationToken);
+      }
+    });
+    const verifyOwnBtn = document.getElementById("btnVerifyOwnershipNow");
+    if (verifyOwnBtn) verifyOwnBtn.addEventListener("click", verifyDomainOwnershipNow);
+    const copyBadgeBtn = document.getElementById("btnCopyBadgeHtml");
+    if (copyBadgeBtn) copyBadgeBtn.addEventListener("click", () => {
+      if (state.connectVerifiedApp && state.connectVerifiedApp.embedHtml) {
+        copyText(state.connectVerifiedApp.embedHtml);
+      }
+    });
+    const copyAppUrlBtn = document.getElementById("btnCopyAppVerifyUrl");
+    if (copyAppUrlBtn) copyAppUrlBtn.addEventListener("click", () => {
+      if (state.connectVerifiedApp && state.connectVerifiedApp.verifyPageUrl) {
+        copyText(state.connectVerifiedApp.verifyPageUrl);
+      }
+    });
+    const openPubBtn = document.getElementById("btnOpenPublicAppPage");
+    if (openPubBtn) openPubBtn.addEventListener("click", () => {
+      if (state.connectVerifiedApp && state.connectVerifiedApp.domain) {
+        openPublicAppVerification(state.connectVerifiedApp.domain);
+      }
+    });
+    const closePubBtn = document.getElementById("btnClosePublicApp");
+    if (closePubBtn) closePubBtn.addEventListener("click", () => {
+      const card = document.getElementById("publicAppVerifyCard");
+      if (card) card.classList.add("hidden");
+    });
+    const closeManualBtn = document.getElementById("btnCloseManualCopy");
+    if (closeManualBtn) closeManualBtn.addEventListener("click", () => {
+      const box = document.getElementById("manualCopyBox");
+      if (box) box.classList.add("hidden");
+    });
   }
 
   async function boot() {
@@ -861,8 +1206,12 @@
     await initPiSdk();
 
     const params = new URLSearchParams(window.location.search);
+    await loadConnectedAppsList();
     const verifyUser = params.get("verify");
-    if (verifyUser) {
+    const appDomain = params.get("app");
+    if (appDomain) {
+      openPublicAppVerification(appDomain);
+    } else if (verifyUser) {
       switchTab("verify");
       runVerifyLookup(verifyUser);
     }

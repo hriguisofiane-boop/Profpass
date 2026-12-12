@@ -125,8 +125,91 @@
         </div>
       </div>
 
+      <!-- PUBLIC APP VERIFICATION VIEW (?app=domain) -->
+      <div id="publicAppVerifyCard" class="glass-card hidden">
+        <div class="eco-head" style="margin-bottom:10px;">
+          <h2 class="section-title" style="margin:0;" data-i18n="publicAppTitle">صفحة التحقق العامة للتطبيق</h2>
+          <button id="btnClosePublicApp" class="btn btn-glass btn-sm" type="button" data-i18n="btnClose">إغلاق</button>
+        </div>
+        <div id="publicAppVerifyBody"></div>
+      </div>
+
+      <!-- CONNECT YOUR APP WIZARD (v6.2) -->
+      <div class="glass-card" id="connectAppCard">
+        <h2 class="section-title" data-i18n="connectAppTitle">اربط تطبيقك بـ ProofPass</h2>
+        <p class="muted-note" data-i18n="connectAppSubtitle">افحص تطبيقك، أثبت ملكية النطاق، واحصل على شارة تحقق جاهزة لصفحتك في خطوات بسيطة.</p>
+
+        <!-- Step 1: Scan App -->
+        <div id="connectStepScan">
+          <div class="search-row" style="margin-top:8px;">
+            <input id="connectAppUrlInput" class="input-field" type="url" dir="ltr" placeholder="https://your-app.com" />
+            <button id="btnScanConnectApp" class="btn btn-primary btn-sm" type="button" data-i18n="btnScanApp">افحص التطبيق</button>
+          </div>
+          <div id="connectScanResult" class="connect-result-box hidden"></div>
+        </div>
+
+        <!-- Step 2: Ownership Verification -->
+        <div id="connectStepOwnership" class="connect-step-box hidden">
+          <div class="eco-head" style="margin-bottom:6px;">
+            <strong data-i18n="ownershipTitle">إثبات ملكية النطاق</strong>
+            <span class="pill pill-warn" data-i18n="statusPendingOwnership">بانتظار إثبات الملكية</span>
+          </div>
+          <p class="muted-note" data-i18n="ownershipDesc">أنشئ الملف التالي على نطاق تطبيقك وضع فيه رمز التحقق أدناه، ثم اضغط «تحقّق الآن»:</p>
+          <div class="mono connect-code-line" id="ownershipFilePathBox">/.well-known/proofpass-verification.txt</div>
+          <div class="mono connect-code-line" id="ownershipTokenBox"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button id="btnCopyOwnershipToken" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyToken">نسخ رمز التحقق</button>
+            <button id="btnVerifyOwnershipNow" class="btn btn-primary btn-sm" type="button" data-i18n="btnVerifyNow">تحقّق الآن</button>
+          </div>
+          <div id="ownershipStatusMsg" class="muted-note" style="margin-top:8px;"></div>
+        </div>
+
+        <!-- Step 3: App Connected + Copyable Badge -->
+        <div id="connectStepDone" class="connect-step-box hidden">
+          <div class="eco-head" style="margin-bottom:8px;">
+            <strong style="color:#34d399;" data-i18n="connectedDoneTitle">تم ربط تطبيقك بنجاح ✓</strong>
+            <span class="pill pill-net" data-i18n="statusDomainVerified">نطاق موثّق</span>
+          </div>
+          <div id="connectedBadgePreview" class="badge-preview-box"></div>
+          <pre id="connectedEmbedCode" class="code-box" dir="ltr" style="margin-top:8px;font-size:11px;"></pre>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button id="btnCopyBadgeHtml" class="btn btn-primary btn-sm" type="button" data-i18n="btnCopyBadge">نسخ الشارة</button>
+            <button id="btnCopyAppVerifyUrl" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyVerifyUrl">نسخ رابط التحقق</button>
+            <button id="btnOpenPublicAppPage" class="btn btn-glass btn-sm" type="button" data-i18n="btnOpenVerifyPage">صفحة التحقق</button>
+          </div>
+        </div>
+
+        <!-- Short Illustrated Guide -->
+        <details class="guide-details" style="margin-top:12px;">
+          <summary class="guide-summary" data-i18n="guideToggleTitle">دليل مصوّر سريع: أين تضع الرمز والشارة؟</summary>
+          <div class="guide-grid">
+            <div class="guide-step-card">
+              <svg class="guide-svg" viewBox="0 0 220 72" aria-hidden="true">
+                <rect x="2" y="2" width="216" height="68" rx="10" fill="#0b1224" stroke="#38bdf8" stroke-opacity="0.45"/>
+                <rect x="12" y="12" width="196" height="16" rx="4" fill="#1e293b"/>
+                <text x="20" y="23" fill="#38bdf8" font-family="monospace" font-size="9">/.well-known/proofpass-verification.txt</text>
+                <rect x="12" y="36" width="196" height="24" rx="4" fill="#0f172a" stroke="#22c55e" stroke-opacity="0.5"/>
+                <text x="20" y="51" fill="#34d399" font-family="monospace" font-size="9">proofpass-verify=a8f9c2...</text>
+              </svg>
+              <p class="muted-note" style="margin:6px 0 0;" data-i18n="guideStep1Text">1. أنشئ ملف proofpass-verification.txt داخل مجلد .well-known في موقعك والصق الرمز داخله.</p>
+            </div>
+            <div class="guide-step-card">
+              <svg class="guide-svg" viewBox="0 0 220 72" aria-hidden="true">
+                <rect x="2" y="2" width="216" height="68" rx="10" fill="#0b1224" stroke="#a855f7" stroke-opacity="0.45"/>
+                <text x="14" y="20" fill="#cbd5e1" font-family="monospace" font-size="8.5">&lt;footer&gt; ... &lt;a href="..."&gt;&lt;img ... /&gt;&lt;/a&gt;</text>
+                <rect x="34" y="32" width="152" height="26" rx="13" fill="#0f172a" stroke="#22c55e" stroke-width="1.4"/>
+                <circle cx="48" cy="45" r="3.5" fill="#34d399"/>
+                <text x="116" y="48.5" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5">✓ Verified by ProofPass</text>
+              </svg>
+              <p class="muted-note" style="margin:6px 0 0;" data-i18n="guideStep2Text">2. الصق سطر الشارة داخل التذييل (Footer) أو صفحة «حول التطبيق»، أو أضف رابط التحقق كزر.</p>
+            </div>
+          </div>
+        </details>
+      </div>
+
       <div class="glass-card">
         <h2 class="section-title" data-i18n="ecoAppsTitle">التطبيقات المرتبطة بـ ProofPass</h2>
+        <div id="connectedAppsDynamicList"></div>
 
         <div class="eco-card">
           <div class="eco-head">
@@ -192,10 +275,17 @@
     </button>
   </nav>
 
+  <div id="manualCopyBox" class="manual-copy-sheet hidden" role="dialog" aria-live="polite">
+    <div class="eco-head" style="margin-bottom:6px;">
+      <strong id="manualCopyTitle" data-i18n="manualCopyTitle">تعذّر النسخ تلقائيًا — انسخ النص يدويًا</strong>
+      <button id="btnCloseManualCopy" class="btn btn-glass btn-sm" type="button" data-i18n="btnClose">إغلاق</button>
+    </div>
+    <textarea id="manualCopyField" class="manual-copy-field" readonly dir="ltr" rows="3"></textarea>
+  </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=3.0.0"></script>
+  <script src="/i18n.js?v=6.2-testnet"></script>
   <script src="/qr.js?v=3.0.0"></script>
-  <script src="/app.js?v=6.1-mainnet"></script>
+  <script src="/app.js?v=6.2-testnet"></script>
 </body>
 </html>

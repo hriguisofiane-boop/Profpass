@@ -2,17 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "proofpass-mainnet",
   "main": "worker/index.js",
-  "compatibility_date": "2026-01-01",
+  "compatibility_date": "2025-03-01",
   "assets": {
     "directory": "./web",
     "binding": "ASSETS"
-  },
-  "vars": {
-    "PI_NETWORK": "mainnet",
-    "PI_API_BASE": "https://api.minepi.com/v2",
-    "PI_HORIZON_URL": "https://api.mainnet.minepi.com",
-    "STELLAR_HORIZON_URL": "https://horizon.stellar.org",
-    "PROOFPASS_FEE_PI": "0.01"
   },
   "d1_databases": [
     {
@@ -20,5 +13,18 @@
       "database_name": "proofpass-mainnet",
       "database_id": "1bb88e35-5479-442d-bd16-cd3a27706b8e"
     }
-  ]
+  ],
+  "services": [
+    {
+      "binding": "LIVE_NOW_SERVICE",
+      "service": "live-now-mainnet"
+    }
+  ],
+  "vars": {
+    "PI_NETWORK": "mainnet",
+    "PI_API_BASE": "https://api.minepi.com/v2",
+    "PI_HORIZON_URL": "https://api.mainnet.minepi.com",
+    "STELLAR_HORIZON_URL": "https://horizon.stellar.org",
+    "PROOFPASS_FEE_PI": "0.01"
+  }
 }

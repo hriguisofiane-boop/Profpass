@@ -304,6 +304,30 @@ async function ensureSchema(env) {
         checked_at TEXT NOT NULL
       )
     `),
+    env.DB.prepare(`
+      CREATE TABLE IF NOT EXISTS connected_apps (
+        id TEXT PRIMARY KEY,
+        domain TEXT NOT NULL,
+        network TEXT NOT NULL,
+        app_name TEXT NOT NULL,
+        app_url TEXT NOT NULL,
+        owner_username TEXT,
+        owner_pi_uid TEXT,
+        status TEXT NOT NULL DEFAULT 'pending_ownership',
+        verification_token TEXT,
+        token_expires_at TEXT,
+        verified_at TEXT,
+        expires_at TEXT,
+        https_ok INTEGER NOT NULL DEFAULT 0,
+        validation_key_ok INTEGER NOT NULL DEFAULT 0,
+        pi_sdk_ok INTEGER NOT NULL DEFAULT 0,
+        checks_passed INTEGER NOT NULL DEFAULT 0,
+        trust_score INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(domain, network)
+      )
+    `),
   ]);
 
   // Safe, non-destructive migrations for existing tables
@@ -482,7 +506,7 @@ async function formatPassportRow(row, credentials = [], env = null) {
     trustScore: Number(row.trust_score || 35),
     txid,
     ledger: row.ledger_number || null,
-    amountPi: Number(row.amount_pi || 0),
+    amountPi: Number(Number(row.amount_pi || 0).toFixed(7)),
     proofHash,
     pqHashSha512,
     security: {
@@ -1388,6 +1412,679 @@ async function handleEcosystem(env, rlHeaders) {
   }, 200, rlHeaders);
 }
 
+
+const VERIFICATION_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const DOMAIN_VERIFICATION_VALIDITY_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+
+function getApprovedOrigins(env) {
+  const cfg = getNetworkConfig(env);
+  const badgeOrigin = String(
+    env.PROOFPASS_BADGE_ORIGIN ||
+    (cfg.isMainnet
+      ? "https://proofpass-mainnet.hriguisofiane.workers.dev"
+      : "https://proofpass-testnet.hriguisofiane.workers.dev")
+  ).replace(/\/+$/, "");
+  const publicOrigin = String(
+    env.PROOFPASS_PUBLIC_ORIGIN ||
+    (cfg.isMainnet
+      ? "https://proofpass5829.pinet.com"
+      : "https://proofpass5029.pinet.com")
+  ).replace(/\/+$/, "");
+  return { badgeOrigin, publicOrigin };
+}
+
+function normalizePublicHttpsUrl(rawInput) {
+  let raw = String(rawInput || "").trim();
+  if (!raw) return { ok: false, status: 400, error: "App URL is required." };
+  if (/^http:\/\//i.test(raw)) {
+    return { ok: false, status: 400, error: "Only public HTTPS URLs are allowed." };
+  }
+  if (!/^https:\/\//i.test(raw)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+      return { ok: false, status: 400, error: "Only public HTTPS URLs are allowed." };
+    }
+    raw = `https://${raw}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (_) {
+    return { ok: false, status: 400, error: "Invalid URL format." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, status: 400, error: "Only public HTTPS URLs are allowed." };
+  }
+  const domain = parsed.hostname.toLowerCase();
+  if (!domain || !domain.includes(".") || isBlockedSsrfHost(domain)) {
+    return { ok: false, status: 403, error: "Blocked private, internal, or invalid host (SSRF protection)." };
+  }
+  return { ok: true, parsed, domain, origin: parsed.origin };
+}
+
+async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxRedirects = 4) {
+  const { expectedOrigin = null, ...fetchOpts } = options || {};
+  let currentUrl = String(urlStr);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const check = normalizePublicHttpsUrl(currentUrl);
+    if (!check.ok) {
+      return { ok: false, status: check.status, blocked: true, error: check.error, text: "", finalUrl: currentUrl };
+    }
+    if (expectedOrigin && check.parsed.origin !== expectedOrigin) {
+      return {
+        ok: false,
+        status: 403,
+        blocked: true,
+        crossOriginRedirect: true,
+        error: "Blocked cross-origin request outside the exact target origin (protocol, host, port).",
+        text: "",
+        finalUrl: currentUrl,
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetch(currentUrl, {
+        ...fetchOpts,
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "ProofPass-Verifier/6.2 (+https://proofpass5829.pinet.com)",
+          ...(fetchOpts.headers || {}),
+        },
+      });
+    } catch (_) {
+      clearTimeout(timer);
+      return { ok: false, status: 502, error: "Unable to reach target HTTPS host.", text: "", finalUrl: currentUrl };
+    }
+    clearTimeout(timer);
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers && res.headers.get("Location");
+      if (!loc) {
+        return { ok: false, status: 502, error: "Redirect missing Location header.", text: "", finalUrl: currentUrl };
+      }
+      let nextUrlObj;
+      try {
+        nextUrlObj = new URL(loc, currentUrl);
+      } catch (_) {
+        return { ok: false, status: 400, error: "Invalid redirect target URL.", text: "", finalUrl: currentUrl };
+      }
+      const nextUrl = nextUrlObj.toString();
+      const nextCheck = normalizePublicHttpsUrl(nextUrl);
+      if (!nextCheck.ok) {
+        return { ok: false, status: 403, blocked: true, error: "Blocked unsafe redirect destination.", text: "", finalUrl: nextUrl };
+      }
+      if (expectedOrigin && nextUrlObj.origin !== expectedOrigin) {
+        return {
+          ok: false,
+          status: 403,
+          blocked: true,
+          crossOriginRedirect: true,
+          error: "Blocked redirect to a different origin (protocol, host, or port mismatch).",
+          text: "",
+          finalUrl: nextUrl,
+        };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    // Verify final response URL (if populated by runtime) before reading body
+    const finalRespUrl = (res && res.url) ? String(res.url) : currentUrl;
+    if (expectedOrigin) {
+      let finalParsed;
+      try {
+        finalParsed = new URL(finalRespUrl);
+      } catch (_) {
+        return { ok: false, status: 403, blocked: true, error: "Invalid final response URL.", text: "", finalUrl: finalRespUrl };
+      }
+      if (finalParsed.origin !== expectedOrigin) {
+        return {
+          ok: false,
+          status: 403,
+          blocked: true,
+          crossOriginRedirect: true,
+          error: "Final response origin does not match target domain origin.",
+          text: "",
+          finalUrl: finalRespUrl,
+        };
+      }
+    }
+
+    const text = await res.text().catch(() => "");
+    return { ok: res.ok, status: res.status, text, headers: res.headers, finalUrl: finalRespUrl };
+  }
+  return { ok: false, status: 508, error: "Too many redirects.", text: "", finalUrl: currentUrl };
+}
+
+function generateVerificationToken() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `proofpass-verify=${hex}`;
+}
+
+function computeEffectiveAppStatus(row) {
+  if (!row) return "unregistered";
+  if (row.status === "verified" && row.expires_at) {
+    const expMs = Date.parse(row.expires_at);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) {
+      return "needs_reverification";
+    }
+  }
+  return row.status || "pending_ownership";
+}
+
+function buildAppEmbedInfo(domain, env, lang = "ar") {
+  const { badgeOrigin, publicOrigin } = getApprovedOrigins(env);
+  const safeDomain = encodeURIComponent(domain);
+  const badgeUrl = `${badgeOrigin}/api/v1/badge/${safeDomain}.svg`;
+  const verifyPageUrl = `${publicOrigin}/?app=${safeDomain}`;
+  const altText = lang === "en" ? "✓ Verified Domain by ProofPass" : "✓ نطاق موثّق عبر ProofPass";
+  const embedHtml = `<a href="${verifyPageUrl}" target="_blank" rel="noopener noreferrer"><img src="${badgeUrl}" alt="${altText}" height="36" /></a>`;
+  return { badgeUrl, verifyPageUrl, embedHtml };
+}
+
+function formatConnectedAppRow(row, env) {
+  const effectiveStatus = computeEffectiveAppStatus(row);
+  const embed = buildAppEmbedInfo(row.domain, env);
+  return {
+    id: row.id,
+    domain: row.domain,
+    network: row.network,
+    appName: row.app_name,
+    appUrl: row.app_url,
+    ownerUsername: row.owner_username || null,
+    status: effectiveStatus,
+    storedStatus: row.status,
+    verified: effectiveStatus === "verified",
+    needsReverification: effectiveStatus === "needs_reverification",
+    verifiedAt: row.verified_at || null,
+    expiresAt: row.expires_at || null,
+    checks: {
+      httpsOk: Boolean(row.https_ok),
+      validationKeyOk: Boolean(row.validation_key_ok),
+      piSdkOk: Boolean(row.pi_sdk_ok),
+      passed: Number(row.checks_passed || 0),
+      total: 3,
+    },
+    trustScore: Number(row.trust_score || 0),
+    badgeUrl: embed.badgeUrl,
+    verifyPageUrl: embed.verifyPageUrl,
+    embedHtml: embed.embedHtml,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function performTechnicalAppScan(rawUrl, env) {
+  const norm = normalizePublicHttpsUrl(rawUrl);
+  if (!norm.ok) return norm;
+
+  const { domain, origin } = norm;
+  const httpsOk = true;
+  let piSdkOk = false;
+  let validationKeyOk = false;
+  let appName = domain;
+
+  const pageRes = await safePublicHttpsFetch(origin, { headers: { Accept: "text/html,*/*" } }, 6500);
+  if (pageRes.blocked) {
+    return { ok: false, status: 403, error: pageRes.error };
+  }
+  if (pageRes.ok && pageRes.text) {
+    const titleMatch = pageRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
+    if (titleMatch && titleMatch[1] && titleMatch[1].trim()) {
+      appName = titleMatch[1].trim();
+    }
+    if (/sdk\.minepi\.com\/pi-sdk\.js/i.test(pageRes.text) || /\bPi\.init\s*\(/i.test(pageRes.text)) {
+      piSdkOk = true;
+    }
+  }
+
+  const keyRes = await safePublicHttpsFetch(`${origin}/validation-key.txt`, { headers: { Accept: "text/plain,*/*" } }, 5000);
+  if (keyRes.blocked) {
+    return { ok: false, status: 403, error: keyRes.error };
+  }
+  if (keyRes.ok && keyRes.text && /^[a-fA-F0-9]{32,256}$/.test(keyRes.text.trim())) {
+    validationKeyOk = true;
+  }
+
+  const checksPassed = (httpsOk ? 1 : 0) + (validationKeyOk ? 1 : 0) + (piSdkOk ? 1 : 0);
+  const allChecksPassed = checksPassed === 3;
+  const trustScore = (httpsOk ? 34 : 0) + (validationKeyOk ? 33 : 0) + (piSdkOk ? 33 : 0);
+
+  return {
+    ok: true,
+    domain,
+    appName,
+    appUrl: origin,
+    httpsOk,
+    validationKeyOk,
+    piSdkOk,
+    checksPassed,
+    checksTotal: 3,
+    allChecksPassed,
+    trustScore,
+    status: "pending_ownership",
+    canProveOwnership: allChecksPassed,
+  };
+}
+
+async function handleAppConnectScan(request, env, rlHeaders) {
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+  }
+  const scan = await performTechnicalAppScan(body.url || body.domain, env);
+  if (!scan.ok) {
+    return jsonResponse({ ok: false, error: scan.error }, scan.status || 400, rlHeaders);
+  }
+  const cfg = getNetworkConfig(env);
+  let existingStatus = null;
+  if (hasValidDb(env)) {
+    await ensureSchema(env);
+    const row = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+    ).bind(scan.domain, cfg.network).first();
+    if (row) existingStatus = computeEffectiveAppStatus(row);
+  }
+  return jsonResponse({
+    ...scan,
+    network: cfg.network,
+    existingStatus,
+    alreadyVerified: existingStatus === "verified",
+  }, 200, rlHeaders);
+}
+
+async function handleAppConnectChallenge(request, env, rlHeaders) {
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error }, auth.status, rlHeaders);
+  }
+  const dbCheck = await requireDbReady(env);
+  if (!dbCheck.ok) {
+    return jsonResponse({ ok: false, temporaryUnavailable: true, error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, rlHeaders);
+  }
+
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+  }
+
+  const scan = await performTechnicalAppScan(body.url || body.domain, env);
+  if (!scan.ok) {
+    return jsonResponse({ ok: false, error: scan.error }, scan.status || 400, rlHeaders);
+  }
+  if (!scan.allChecksPassed) {
+    return jsonResponse({
+      ok: false,
+      error: "All 3 technical checks (HTTPS, validation-key.txt, Pi SDK) must pass before proving domain ownership.",
+      scan,
+    }, 400, rlHeaders);
+  }
+
+  const cfg = getNetworkConfig(env);
+  const existing = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(scan.domain, cfg.network).first();
+
+  if (existing && computeEffectiveAppStatus(existing) === "verified") {
+    return jsonResponse({
+      ok: false,
+      alreadyVerified: true,
+      error: "This domain is already verified on this network.",
+      app: formatConnectedAppRow(existing, env),
+    }, 409, rlHeaders);
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const token = generateVerificationToken();
+  const tokenExpiresAt = new Date(now.getTime() + VERIFICATION_TOKEN_TTL_MS).toISOString();
+  const appId = existing ? existing.id : `app_${(await sha256Hex(`${cfg.network}|${scan.domain}`)).slice(0, 16)}`;
+
+  if (!existing) {
+    try {
+      await env.DB.prepare(`
+        INSERT INTO connected_apps (
+          id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
+          status, verification_token, token_expires_at, verified_at, expires_at,
+          https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_ownership', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        appId, scan.domain, cfg.network, scan.appName, scan.appUrl, auth.session.username, auth.session.uid,
+        token, tokenExpiresAt,
+        scan.httpsOk ? 1 : 0, scan.validationKeyOk ? 1 : 0, scan.piSdkOk ? 1 : 0, scan.checksPassed, scan.trustScore,
+        nowIso, nowIso
+      ).run();
+    } catch (_) {
+      // Concurrent insert race: check if already verified before attempting conditional update
+      const latest = await env.DB.prepare(
+        "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+      ).bind(scan.domain, cfg.network).first();
+      if (latest && computeEffectiveAppStatus(latest) === "verified") {
+        return jsonResponse({
+          ok: false,
+          alreadyVerified: true,
+          error: "This domain is already verified on this network.",
+          app: formatConnectedAppRow(latest, env),
+        }, 409, rlHeaders);
+      }
+      const condUp = await env.DB.prepare(`
+        UPDATE connected_apps
+        SET app_name = ?, app_url = ?, owner_username = ?, owner_pi_uid = ?,
+            status = 'pending_ownership', verification_token = ?, token_expires_at = ?,
+            https_ok = ?, validation_key_ok = ?, pi_sdk_ok = ?, checks_passed = ?, trust_score = ?, updated_at = ?
+        WHERE domain = ? AND network = ?
+          AND (status != 'verified' OR (expires_at IS NOT NULL AND expires_at <= ?))
+      `).bind(
+        scan.appName, scan.appUrl, auth.session.username, auth.session.uid,
+        token, tokenExpiresAt,
+        scan.httpsOk ? 1 : 0, scan.validationKeyOk ? 1 : 0, scan.piSdkOk ? 1 : 0, scan.checksPassed, scan.trustScore, nowIso,
+        scan.domain, cfg.network, nowIso
+      ).run();
+      const changes = Number((condUp && condUp.meta && condUp.meta.changes) || 0);
+      if (changes !== 1) {
+        const cur = await env.DB.prepare(
+          "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+        ).bind(scan.domain, cfg.network).first();
+        return jsonResponse({
+          ok: false,
+          alreadyVerified: Boolean(cur && computeEffectiveAppStatus(cur) === "verified"),
+          error: "This domain is already verified on this network.",
+          app: cur ? formatConnectedAppRow(cur, env) : null,
+        }, 409, rlHeaders);
+      }
+    }
+  } else {
+    const condUp = await env.DB.prepare(`
+      UPDATE connected_apps
+      SET app_name = ?, app_url = ?, owner_username = ?, owner_pi_uid = ?,
+          status = 'pending_ownership', verification_token = ?, token_expires_at = ?,
+          https_ok = ?, validation_key_ok = ?, pi_sdk_ok = ?, checks_passed = ?, trust_score = ?, updated_at = ?
+      WHERE domain = ? AND network = ?
+        AND (status != 'verified' OR (expires_at IS NOT NULL AND expires_at <= ?))
+    `).bind(
+      scan.appName, scan.appUrl, auth.session.username, auth.session.uid,
+      token, tokenExpiresAt,
+      scan.httpsOk ? 1 : 0, scan.validationKeyOk ? 1 : 0, scan.piSdkOk ? 1 : 0, scan.checksPassed, scan.trustScore, nowIso,
+      scan.domain, cfg.network, nowIso
+    ).run();
+    const changes = Number((condUp && condUp.meta && condUp.meta.changes) || 0);
+    if (changes !== 1) {
+      const cur = await env.DB.prepare(
+        "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+      ).bind(scan.domain, cfg.network).first();
+      return jsonResponse({
+        ok: false,
+        alreadyVerified: true,
+        error: "This domain is already verified on this network.",
+        app: cur ? formatConnectedAppRow(cur, env) : null,
+      }, 409, rlHeaders);
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    domain: scan.domain,
+    appName: scan.appName,
+    network: cfg.network,
+    status: "pending_ownership",
+    verificationToken: token,
+    verificationFilePath: "/.well-known/proofpass-verification.txt",
+    verificationUrl: `${scan.appUrl}/.well-known/proofpass-verification.txt`,
+    tokenExpiresAt,
+  }, 200, rlHeaders);
+}
+
+async function handleAppVerifyOwnership(request, env, rlHeaders) {
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error }, auth.status, rlHeaders);
+  }
+  const dbCheck = await requireDbReady(env);
+  if (!dbCheck.ok) {
+    return jsonResponse({ ok: false, temporaryUnavailable: true, error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, rlHeaders);
+  }
+
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+  }
+
+  const norm = normalizePublicHttpsUrl(body.url || body.domain);
+  if (!norm.ok) {
+    return jsonResponse({ ok: false, error: norm.error }, norm.status, rlHeaders);
+  }
+  const cfg = getNetworkConfig(env);
+  const row = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(norm.domain, cfg.network).first();
+
+  if (!row) {
+    return jsonResponse({ ok: false, error: "No pending ownership verification request found for this domain on this network." }, 404, rlHeaders);
+  }
+
+  if (computeEffectiveAppStatus(row) === "verified") {
+    return jsonResponse({
+      ok: false,
+      alreadyVerified: true,
+      error: "This domain is already verified on this network.",
+      app: formatConnectedAppRow(row, env),
+    }, 409, rlHeaders);
+  }
+
+  if (String(row.owner_pi_uid) !== String(auth.session.uid)) {
+    return jsonResponse({ ok: false, error: "Ownership challenge belongs to a different Pi account." }, 403, rlHeaders);
+  }
+
+  if (!row.verification_token || !row.token_expires_at || Date.parse(row.token_expires_at) <= Date.now()) {
+    return jsonResponse({ ok: false, expired: true, error: "Verification token has expired. Please generate a new token." }, 410, rlHeaders);
+  }
+
+  const challengeUrl = normalizePublicHttpsUrl(row.app_url);
+  if (!challengeUrl.ok || challengeUrl.domain !== row.domain) {
+    return jsonResponse({
+      ok: false,
+      retryRequired: true,
+      error: "The saved challenge origin is invalid. Generate a new token for your app URL.",
+    }, 409, rlHeaders);
+  }
+
+  const expectedToken = String(row.verification_token).trim();
+  const tokenUrl = `${challengeUrl.origin}/.well-known/proofpass-verification.txt`;
+  const fetchRes = await safePublicHttpsFetch(
+    tokenUrl,
+    { expectedOrigin: challengeUrl.origin, headers: { Accept: "text/plain,*/*" } },
+    6000
+  );
+  if (fetchRes.blocked) {
+    return jsonResponse({
+      ok: false,
+      crossOriginRedirect: Boolean(fetchRes.crossOriginRedirect),
+      error: fetchRes.error,
+      status: "pending_ownership",
+    }, 403, rlHeaders);
+  }
+  if (!fetchRes.ok || !fetchRes.text) {
+    return jsonResponse({
+      ok: false,
+      error: `Could not fetch ${tokenUrl} (HTTP ${fetchRes.status || 502}).`,
+      status: "pending_ownership",
+    }, 400, rlHeaders);
+  }
+
+  const lines = fetchRes.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.includes(expectedToken)) {
+    return jsonResponse({
+      ok: false,
+      error: "Verification token in /.well-known/proofpass-verification.txt does not match this domain/account challenge.",
+      status: "pending_ownership",
+    }, 400, rlHeaders);
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + DOMAIN_VERIFICATION_VALIDITY_MS).toISOString();
+
+  // Match the saved origin and challenge used for the file read, including after a concurrent renewal.
+  const updateRes = await env.DB.prepare(`
+    UPDATE connected_apps
+    SET status = 'verified', verification_token = NULL, token_expires_at = NULL,
+        verified_at = ?, expires_at = ?, updated_at = ?
+    WHERE id = ?
+      AND domain = ?
+      AND network = ?
+      AND app_url = ?
+      AND owner_pi_uid = ?
+      AND status = 'pending_ownership'
+      AND verification_token = ?
+      AND token_expires_at > ?
+  `).bind(
+    nowIso, expiresAt, nowIso,
+    row.id, norm.domain, cfg.network, row.app_url, auth.session.uid, expectedToken, nowIso
+  ).run();
+
+  const updatedRows = Number((updateRes && updateRes.meta && updateRes.meta.changes) || 0);
+  if (updatedRows !== 1) {
+    const latest = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+    ).bind(norm.domain, cfg.network).first();
+    const tokenChanged = Boolean(latest && latest.status === "pending_ownership" && latest.verification_token !== expectedToken);
+    const tokenExpired = Boolean(latest && latest.token_expires_at && latest.token_expires_at <= nowIso);
+    const alreadyVerifiedNow = Boolean(latest && computeEffectiveAppStatus(latest) === "verified");
+    return jsonResponse({
+      ok: false,
+      retryRequired: true,
+      tokenRefreshed: tokenChanged,
+      expired: tokenExpired,
+      alreadyVerified: alreadyVerifiedNow,
+      status: latest ? computeEffectiveAppStatus(latest) : "pending_ownership",
+      error: tokenChanged
+        ? "Verification token was refreshed during verification. Please publish the latest token and verify again."
+        : (tokenExpired
+            ? "Verification token expired while checking the domain. Please generate a new token and verify again."
+            : "Verification state changed while checking the domain. Please retry verification."),
+    }, tokenExpired ? 410 : 409, rlHeaders);
+  }
+
+  const updated = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(norm.domain, cfg.network).first();
+  const app = formatConnectedAppRow(updated, env);
+
+  return jsonResponse({
+    ok: true,
+    status: "verified",
+    app,
+    embedHtml: app.embedHtml,
+    badgeUrl: app.badgeUrl,
+    verifyPageUrl: app.verifyPageUrl,
+  }, 200, rlHeaders);
+}
+
+async function handleListConnectedApps(env, rlHeaders) {
+  const cfg = getNetworkConfig(env);
+  let apps = [];
+  if (hasValidDb(env)) {
+    await ensureSchema(env);
+    const res = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE network = ? AND status = 'verified' ORDER BY verified_at DESC LIMIT 50"
+    ).bind(cfg.network).all();
+    apps = (res && Array.isArray(res.results) ? res.results : []).map((r) => formatConnectedAppRow(r, env));
+  }
+  return jsonResponse({ ok: true, network: cfg.network, apps }, 200, rlHeaders);
+}
+
+async function handleGetConnectedApp(rawDomain, env, rlHeaders) {
+  const norm = normalizePublicHttpsUrl(rawDomain);
+  if (!norm.ok) {
+    return jsonResponse({ ok: false, error: norm.error }, norm.status, rlHeaders);
+  }
+  const cfg = getNetworkConfig(env);
+  if (!hasValidDb(env)) {
+    return jsonResponse({ ok: false, found: false, error: "Database unavailable." }, 503, rlHeaders);
+  }
+  await ensureSchema(env);
+  const row = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(norm.domain, cfg.network).first();
+  if (!row) {
+    return jsonResponse({
+      ok: true,
+      found: false,
+      domain: norm.domain,
+      network: cfg.network,
+      status: "unregistered",
+    }, 200, rlHeaders);
+  }
+  return jsonResponse({
+    ok: true,
+    found: true,
+    app: formatConnectedAppRow(row, env),
+  }, 200, rlHeaders);
+}
+
+function escapeXml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+async function handleAppBadgeSvg(rawDomain, urlObj, env) {
+  const cleanDomain = String(rawDomain || "").replace(/\.svg$/i, "");
+  const norm = normalizePublicHttpsUrl(cleanDomain);
+  const cfg = getNetworkConfig(env);
+  const lang = (urlObj.searchParams.get("lang") || "ar").toLowerCase() === "en" ? "en" : "ar";
+
+  let effectiveStatus = "unregistered";
+  if (norm.ok && hasValidDb(env)) {
+    await ensureSchema(env);
+    const row = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+    ).bind(norm.domain, cfg.network).first();
+    if (row) effectiveStatus = computeEffectiveAppStatus(row);
+  }
+
+  let border = "#64748b";
+  let dot = "#94a3b8";
+  let text = lang === "en" ? "Pending Verification · ProofPass" : "بانتظار إثبات الملكية · ProofPass";
+  if (effectiveStatus === "verified") {
+    border = "#22c55e";
+    dot = "#34d399";
+    text = lang === "en" ? "✓ Verified Domain by ProofPass" : "✓ نطاق موثّق عبر ProofPass";
+  } else if (effectiveStatus === "needs_reverification") {
+    border = "#f59e0b";
+    dot = "#fbbf24";
+    text = lang === "en" ? "Re-verification Needed · ProofPass" : "يحتاج إعادة تحقق · ProofPass";
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="268" height="36" viewBox="0 0 268 36" role="img" aria-label="${escapeXml(text)}">
+  <defs>
+    <linearGradient id="ppbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="266" height="34" rx="17" fill="url(#ppbg)" stroke="${border}" stroke-width="1.5"/>
+  <circle cx="20" cy="18" r="4.5" fill="${dot}"/>
+  <text x="142" y="22.5" text-anchor="middle" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="600">${escapeXml(text)}</text>
+</svg>`;
+
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/svg+xml; charset=utf-8",
+      "Cache-Control": "no-cache, max-age=60",
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1468,6 +2165,26 @@ export default {
       }
       if (pathname === "/api/v1/audit-app" && request.method === "POST") {
         return handleAuditApp(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/apps/scan" && request.method === "POST") {
+        return handleAppConnectScan(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/apps/challenge" && request.method === "POST") {
+        return handleAppConnectChallenge(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/apps/verify-ownership" && request.method === "POST") {
+        return handleAppVerifyOwnership(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/apps" && request.method === "GET") {
+        return handleListConnectedApps(env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/apps/") && request.method === "GET") {
+        const domainParam = decodeURIComponent(pathname.slice("/api/v1/apps/".length));
+        return handleGetConnectedApp(domainParam, env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/badge/") && request.method === "GET") {
+        const domainParam = decodeURIComponent(pathname.slice("/api/v1/badge/".length));
+        return handleAppBadgeSvg(domainParam, url, env);
       }
       if (pathname === "/api/v1/ecosystem" && request.method === "GET") {
         return handleEcosystem(env, rlHeaders);

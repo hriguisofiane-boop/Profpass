@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node tests/security.test.mjs"
+    "check": "node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node tests/security.test.mjs && python3 tests/sqlite-d1-conditional.py"
   },
   "devDependencies": {
     "wrangler": "^3.100.0"

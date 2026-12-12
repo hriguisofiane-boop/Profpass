@@ -14,6 +14,12 @@
       "database_id": "98e7f9b3-38da-4b8c-8704-2089df5603e4"
     }
   ],
+  "services": [
+    {
+      "binding": "LIVE_NOW_SERVICE",
+      "service": "live-now"
+    }
+  ],
   "vars": {
     "PI_NETWORK": "testnet",
     "PI_API_BASE": "https://api.minepi.com/v2",

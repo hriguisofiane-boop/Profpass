@@ -1456,7 +1456,33 @@ async function runTests() {
   assert.equal(verifiedCustom.app.verified, true);
   console.log("PASS 23: Ownership verification uses the full HTTPS origin saved with its challenge");
 
-  console.log("\nALL 23 V6.2 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+  // TEST 24: Same-account Cloudflare Service Binding for live-now.hriguisofiane.workers.dev
+  let svcHits = 0;
+  const envWithSvc = {
+    ...testnetEnv,
+    LIVE_NOW_SERVICE: {
+      async fetch(urlStr) {
+        svcHits += 1;
+        const u = String(urlStr);
+        if (u === "https://live-now.hriguisofiane.workers.dev/validation-key.txt") {
+          return new Response("cd".repeat(32), { status: 200 });
+        }
+        return new Response('<html><head><title>LIVE NOW</title><script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>', { status: 200 });
+      },
+    },
+  };
+  const svcScan = await req("/api/v1/apps/scan", envWithSvc, {
+    method: "POST",
+    headers: { "CF-Connecting-IP": "198.51.100.240" },
+    body: { url: "https://live-now.hriguisofiane.workers.dev" },
+  });
+  assert.equal(svcScan.status, 200, JSON.stringify(svcScan.json));
+  assert.equal(svcScan.json.checksPassed, 3);
+  assert.equal(svcScan.json.appName, "LIVE NOW");
+  assert.ok(svcHits >= 2, "Expected LIVE_NOW_SERVICE.fetch to handle same-account requests");
+  console.log("PASS 24: Same-account LIVE_NOW_SERVICE binding passes 3/3 technical checks cleanly");
+
+  console.log("\nALL 24 V6.2 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

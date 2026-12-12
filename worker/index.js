@@ -1461,8 +1461,21 @@ function normalizePublicHttpsUrl(rawInput) {
   return { ok: true, parsed, domain, origin: parsed.origin };
 }
 
+function resolveSameAccountFetcher(urlObj, env) {
+  if (
+    urlObj &&
+    urlObj.origin === "https://live-now.hriguisofiane.workers.dev" &&
+    env &&
+    env.LIVE_NOW_SERVICE &&
+    typeof env.LIVE_NOW_SERVICE.fetch === "function"
+  ) {
+    return (u, init) => env.LIVE_NOW_SERVICE.fetch(u, init);
+  }
+  return fetch;
+}
+
 async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxRedirects = 4) {
-  const { expectedOrigin = null, ...fetchOpts } = options || {};
+  const { expectedOrigin = null, env = null, ...fetchOpts } = options || {};
   let currentUrl = String(urlStr);
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const check = normalizePublicHttpsUrl(currentUrl);
@@ -1485,7 +1498,8 @@ async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxR
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
-      res = await fetch(currentUrl, {
+      const activeFetch = resolveSameAccountFetcher(check.parsed, env);
+      res = await activeFetch(currentUrl, {
         ...fetchOpts,
         redirect: "manual",
         signal: controller.signal,
@@ -1628,7 +1642,7 @@ async function performTechnicalAppScan(rawUrl, env) {
   let validationKeyOk = false;
   let appName = domain;
 
-  const pageRes = await safePublicHttpsFetch(origin, { headers: { Accept: "text/html,*/*" } }, 6500);
+  const pageRes = await safePublicHttpsFetch(origin, { env, headers: { Accept: "text/html,*/*" } }, 6500);
   if (pageRes.blocked) {
     return { ok: false, status: 403, error: pageRes.error };
   }
@@ -1642,7 +1656,7 @@ async function performTechnicalAppScan(rawUrl, env) {
     }
   }
 
-  const keyRes = await safePublicHttpsFetch(`${origin}/validation-key.txt`, { headers: { Accept: "text/plain,*/*" } }, 5000);
+  const keyRes = await safePublicHttpsFetch(`${origin}/validation-key.txt`, { env, headers: { Accept: "text/plain,*/*" } }, 5000);
   if (keyRes.blocked) {
     return { ok: false, status: 403, error: keyRes.error };
   }
@@ -1896,7 +1910,7 @@ async function handleAppVerifyOwnership(request, env, rlHeaders) {
   const tokenUrl = `${challengeUrl.origin}/.well-known/proofpass-verification.txt`;
   const fetchRes = await safePublicHttpsFetch(
     tokenUrl,
-    { expectedOrigin: challengeUrl.origin, headers: { Accept: "text/plain,*/*" } },
+    { env, expectedOrigin: challengeUrl.origin, headers: { Accept: "text/plain,*/*" } },
     6000
   );
   if (fetchRes.blocked) {

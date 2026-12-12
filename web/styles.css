@@ -779,3 +779,20 @@ html, body {
   user-select: all;
   -webkit-user-select: all;
 }
+
+.connect-result-box .eco-head,
+.connect-step-box .eco-head {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.connect-result-box .eco-name {
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.connect-result-box .pill,
+.connect-step-box .pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

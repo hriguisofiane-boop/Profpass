@@ -830,7 +830,7 @@ async function runTests() {
   assert.equal(testPending.json.pending[0].txid, RESUME_TXID);
 
   // Simulate closing Pi Browser and reopening a brand-new session with EMPTY localStorage
-  function createClientSandbox(storageObj, fetchImpl) {
+  function createClientSandbox(storageObj, fetchImpl, sessionStorageObj = {}) {
     const nodes = {
       btnVerifyPi: { textContent: "", disabled: false, addEventListener() {} },
       ppBadge: { textContent: "", className: "" },
@@ -863,6 +863,11 @@ async function runTests() {
         setItem: (k, v) => { storageObj[k] = String(v); },
         removeItem: (k) => { delete storageObj[k]; },
       },
+      sessionStorage: {
+        getItem: (k) => (k in sessionStorageObj ? sessionStorageObj[k] : null),
+        setItem: (k, v) => { sessionStorageObj[k] = String(v); },
+        removeItem: (k) => { delete sessionStorageObj[k]; },
+      },
       fetch: fetchImpl,
       console,
       setTimeout: uiTimeout,
@@ -872,7 +877,7 @@ async function runTests() {
     vm.runInContext(i18nCode, sandbox);
     const hooked = appCode.replace(
       /boot\(\);\s*\}\)\(\);\s*$/,
-      "window.__hooks = { state, renderPassport, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList }; })();"
+      "window.__hooks = { state, renderPassport, initPiSdk, restoreSavedSession, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList }; })();"
     );
     vm.runInContext(hooked, sandbox);
     return { sandbox, nodes };
@@ -1735,7 +1740,212 @@ async function runTests() {
   }
   console.log("PASS 27: LuxSwap pending, verified & expired states stay consistent across public list, My Apps & verification page");
 
-  console.log("\nALL 27 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+  // 28. v6.6.3 Restored browser session auto-authenticates Pi SDK before Pi.createPayment (and isolates Arabic @username)
+  {
+    const ssStorage = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct2Auth.json.sessionToken,
+        piUid: "uid-acct-2",
+        savedAt: Date.now(),
+      }),
+    };
+    const callOrder = [];
+    let authCalls = 0;
+    let createCalls = 0;
+    let sdkAuthed = false;
+    let lastCallbacks = null;
+
+    const restoreClient = createClientSandbox({}, workerBackedFetch, ssStorage);
+    restoreClient.sandbox.window.Pi = {
+      init() {},
+      async authenticate(scopes, onIncomplete) {
+        assert.deepEqual(Array.from(scopes), ["username", "payments"]);
+        assert.equal(typeof onIncomplete, "function");
+        authCalls += 1;
+        sdkAuthed = true;
+        callOrder.push("authenticate");
+        return { accessToken: "valid_token_acct2" };
+      },
+      createPayment(paymentData, callbacks) {
+        if (!sdkAuthed) {
+          throw new Error("Cannot create a payment without calling the authenticate method first");
+        }
+        createCalls += 1;
+        callOrder.push("createPayment");
+        lastCallbacks = callbacks;
+      },
+    };
+
+    await restoreClient.sandbox.window.__hooks.initPiSdk();
+    const restored = await restoreClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(restored, true, "Saved sessionStorage token must restore passport");
+    assert.equal(restoreClient.sandbox.window.__hooks.state.authenticated, true);
+    assert.equal(restoreClient.sandbox.window.__hooks.state.piSdkAuthed, false, "Restored session has not yet called Pi.authenticate");
+    assert.ok(
+      restoreClient.nodes.toast.textContent.includes("\u2066@AccountTwo\u2069"),
+      `Arabic restored-session toast must isolate @username LTR, got: ${restoreClient.nodes.toast.textContent}`
+    );
+
+    await restoreClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(authCalls, 1, "Must call Pi.authenticate once before first createPayment after restore");
+    assert.equal(createCalls, 1, "Must proceed to Pi.createPayment immediately after Pi.authenticate");
+    assert.deepEqual(callOrder, ["authenticate", "createPayment"]);
+    assert.equal(restoreClient.sandbox.window.__hooks.state.piSdkAuthed, true);
+
+    // Cancel first payment and trigger a second payment in the same page load -> must NOT re-authenticate
+    lastCallbacks.onCancel("pay-cancel-28");
+    await restoreClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(authCalls, 1, "Must NOT re-call Pi.authenticate when already authenticated in this page load");
+    assert.equal(createCalls, 2, "Second payment click must call Pi.createPayment directly");
+  }
+  console.log("PASS 28: Restored session auto-authenticates Pi SDK before Pi.createPayment & isolates Arabic @username");
+
+  // 29. v6.6.4 Stale restoreSavedSession for Account A (delayed 200 OK and delayed 401) must NEVER overwrite Account B
+  {
+    // 29a: Delayed 200 OK for Account A arrives AFTER Account B signs in
+    let releaseA200;
+    const gateA200 = new Promise((r) => { releaseA200 = r; });
+    const ss29a = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct1Auth.json.sessionToken,
+        piUid: "uid-acct-1",
+        savedAt: Date.now(),
+      }),
+    };
+    const client29a = createClientSandbox({}, async (path, opts = {}) => {
+      const authHdr = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || "";
+      if (path === "/api/v1/me/passport" && authHdr.includes(acct1Auth.json.sessionToken)) {
+        await gateA200;
+      }
+      return workerBackedFetch(path, opts);
+    }, ss29a);
+
+    const pendingRestoreA = client29a.sandbox.window.__hooks.restoreSavedSession();
+    // User logs in as Account B before Account A's restore responds
+    client29a.sandbox.window.__hooks.applyAuthenticatedSession(acct2Auth.json);
+    client29a.nodes.toast.textContent = "B_TOAST_INTACT";
+
+    // Now release delayed 200 OK for Account A
+    releaseA200();
+    const restoreResultA = await pendingRestoreA;
+    assert.equal(restoreResultA, false, "Stale 200 restore for A must be ignored");
+    assert.equal(client29a.sandbox.window.__hooks.state.passport.username, "AccountTwo", "Passport must stay Account B");
+    assert.equal(client29a.sandbox.window.__hooks.state.sessionToken, acct2Auth.json.sessionToken, "Session token must stay Account B");
+    assert.equal(client29a.sandbox.window.__hooks.state.piUid, "uid-acct-2", "piUid must stay Account B");
+    assert.equal(JSON.parse(ss29a["proofpass_session_v1:pi-testnet"]).sessionToken, acct2Auth.json.sessionToken, "sessionStorage must stay Account B");
+    assert.equal(client29a.nodes.toast.textContent, "B_TOAST_INTACT", "Stale restore must not overwrite UI toast");
+
+    // 29b: Delayed 401 for Account A arrives AFTER Account B signs in -> must NOT clear Account B's saved session
+    let releaseA401;
+    const gateA401 = new Promise((r) => { releaseA401 = r; });
+    const ss29b = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: "expired_token_A",
+        piUid: "uid-acct-1",
+        savedAt: Date.now(),
+      }),
+    };
+    const client29b = createClientSandbox({}, async (path, opts = {}) => {
+      const authHdr = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || "";
+      if (path === "/api/v1/me/passport" && authHdr.includes("expired_token_A")) {
+        await gateA401;
+        return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return workerBackedFetch(path, opts);
+    }, ss29b);
+
+    const pendingRestoreA401 = client29b.sandbox.window.__hooks.restoreSavedSession();
+    client29b.sandbox.window.__hooks.applyAuthenticatedSession(acct2Auth.json);
+    releaseA401();
+    const resA401 = await pendingRestoreA401;
+    assert.equal(resA401, false, "Stale 401 restore for A must be ignored");
+    assert.equal(client29b.sandbox.window.__hooks.state.passport.username, "AccountTwo", "Passport must stay Account B after stale 401");
+    assert.ok(ss29b["proofpass_session_v1:pi-testnet"], "Stale 401 for A must NEVER clear Account B from sessionStorage");
+    assert.equal(JSON.parse(ss29b["proofpass_session_v1:pi-testnet"]).sessionToken, acct2Auth.json.sessionToken);
+  }
+  console.log("PASS 29: Stale restoreSavedSession for Account A (both 200 OK & 401) never overwrites or clears Account B");
+
+  // 30. v6.6.4 Expired current session clears storage, and restored pending payment resumes without new payment or duplicate stamp
+  {
+    // 30a: Expired current session (401) with no newer login clears sessionStorage and stays unauthenticated
+    const ssExpired = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: "expired_only_session",
+        piUid: "uid-expired",
+        savedAt: Date.now(),
+      }),
+    };
+    const expiredClient = createClientSandbox({}, async (path) => {
+      if (path === "/api/v1/me/passport") {
+        return new Response(JSON.stringify({ ok: false, error: "Session expired" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return workerBackedFetch(path);
+    }, ssExpired);
+    const expiredOk = await expiredClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(expiredOk, false);
+    assert.equal(expiredClient.sandbox.window.__hooks.state.authenticated, false);
+    assert.equal(ssExpired["proofpass_session_v1:pi-testnet"], undefined, "Expired current session must be cleared from sessionStorage");
+
+    // 30b: Restored session with a pending payment in D1 blocks duplicate createPayment & resumes to issue exactly 1 stamp
+    const PEND30_TXID = "9".repeat(64);
+    mockPayments.set("pay-acct2-pending-30", {
+      identifier: "pay-acct2-pending-30", user_uid: "uid-acct-2", amount: 0.1,
+      direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+      transaction: { txid: PEND30_TXID }, status: {}, _unverifiedTx: true,
+    });
+    const seed30 = await req("/api/payments/complete", testnetEnv, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${acct2Auth.json.sessionToken}` },
+      body: { paymentId: "pay-acct2-pending-30", txid: PEND30_TXID },
+    });
+    assert.equal(seed30.status, 202, "Seeded pending payment must be held as 202 pending_verification");
+    const credsBefore30 = db._state.credentials.filter((c) => c.username === "AccountTwo").length;
+
+    const ssPending = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct2Auth.json.sessionToken,
+        piUid: "uid-acct-2",
+        savedAt: Date.now(),
+      }),
+    };
+    let createPaymentCalled = 0;
+    const pendingClient = createClientSandbox({}, workerBackedFetch, ssPending);
+    pendingClient.sandbox.window.Pi = {
+      init() {},
+      async authenticate() {
+        return { accessToken: "valid_token_acct2" };
+      },
+      createPayment() {
+        createPaymentCalled += 1;
+      },
+    };
+    await pendingClient.sandbox.window.__hooks.initPiSdk();
+    const restoredPending = await pendingClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(restoredPending, true);
+    assert.equal(pendingClient.sandbox.window.__hooks.state.pendingVerificationPayment?.paymentId, "pay-acct2-pending-30");
+
+    // Clicking startVerificationPayment must NOT create a duplicate Pi payment while pending exists
+    await pendingClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(createPaymentCalled, 0, "Must NOT create a new Pi payment when a pending payment is active");
+
+    // Now confirm tx on Horizon and resume -> must issue exactly 1 credential (no duplicate even if resumed twice)
+    mockPayments.get("pay-acct2-pending-30")._unverifiedTx = false;
+    mockPayments.get("pay-acct2-pending-30").status.transaction_verified = true;
+    await pendingClient.sandbox.window.__hooks.resumePendingVerification();
+    await pendingClient.sandbox.window.__hooks.resumePendingVerification();
+    const credsAfter30 = db._state.credentials.filter((c) => c.username === "AccountTwo").length;
+    assert.equal(credsAfter30, credsBefore30 + 1, "Resuming pending payment must issue exactly 1 stamp with no duplicates");
+    assert.equal(pendingClient.sandbox.window.__hooks.state.pendingVerificationPayment, null, "Pending state cleared after settlement");
+  }
+  console.log("PASS 30: Expired session clears storage cleanly & restored pending payment blocks duplicate createPayment");
+
+  console.log("\nALL 30 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

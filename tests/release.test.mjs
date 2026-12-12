@@ -308,32 +308,35 @@ try {
   {
     const luxDomain = "luxswap-mainnet.netlify.app";
     const luxApp = makeApp(luxDomain);
-    const authRes = await api("/api/auth/pi", { method: "POST", body: { accessToken: "owner" } });
-    const bearer = authRes.json.sessionToken;
+    const authRes = await req("/api/auth/pi", { body: { accessToken: "owner" } });
+    assert.equal(authRes.status, 200);
+    const bearer = authRes.data.sessionToken;
 
-    const ch = await api("/api/v1/apps/challenge", { method: "POST", token: bearer, body: { url: `https://${luxDomain}` } });
+    const ch = await req("/api/v1/apps/challenge", { token: bearer, body: { url: `https://${luxDomain}` } });
     assert.equal(ch.status, 200);
-    luxApp.proof = ch.json.verificationToken;
+    luxApp.proof = ch.data.verificationToken;
 
-    const listPending = await api("/api/v1/apps");
-    assert.equal(listPending.json.apps.some((a) => a.domain === luxDomain), false);
-    const pubPending = await api(`/api/v1/apps/${luxDomain}`);
-    assert.equal(pubPending.json.app.status, "pending_ownership");
-    const minePending = await api("/api/v1/apps/mine", { token: bearer });
-    assert.equal(minePending.json.apps.find((a) => a.domain === luxDomain)?.status, "pending_ownership");
+    const listPending = await req("/api/v1/apps");
+    assert.equal(listPending.data.apps.some((a) => a.domain === luxDomain), false);
+    const pubPending = await req(`/api/v1/apps/${luxDomain}`);
+    assert.equal(pubPending.data.app.status, "pending_ownership");
+    const minePending = await req("/api/v1/apps/mine", { token: bearer });
+    assert.equal(minePending.data.apps.find((a) => a.domain === luxDomain)?.status, "pending_ownership");
 
-    const ver = await api("/api/v1/apps/verify-ownership", { method: "POST", token: bearer, body: { domain: luxDomain } });
+    const ver = await req("/api/v1/apps/verify-ownership", { token: bearer, body: { domain: luxDomain } });
     assert.equal(ver.status, 200);
-    const listVerified = await api("/api/v1/apps");
-    assert.equal(listVerified.json.apps.some((a) => a.domain === luxDomain && a.status === "verified"), true);
+    const listVerified = await req("/api/v1/apps");
+    assert.equal(listVerified.data.apps.some((a) => a.domain === luxDomain && a.status === "verified"), true);
+    const pubVerified = await req(`/api/v1/apps/${luxDomain}`);
+    assert.equal(pubVerified.data.app.status, "verified");
 
     sqlite.prepare("UPDATE connected_apps SET expires_at = ? WHERE domain = ?").run(expired, luxDomain);
-    const listExpired = await api("/api/v1/apps");
-    assert.equal(listExpired.json.apps.some((a) => a.domain === luxDomain), false);
-    const pubExpired = await api(`/api/v1/apps/${luxDomain}`);
-    assert.equal(pubExpired.json.app.status, "needs_reverification");
-    const mineExpired = await api("/api/v1/apps/mine", { token: bearer });
-    assert.equal(mineExpired.json.apps.find((a) => a.domain === luxDomain)?.status, "needs_reverification");
+    const listExpired = await req("/api/v1/apps");
+    assert.equal(listExpired.data.apps.some((a) => a.domain === luxDomain), false);
+    const pubExpired = await req(`/api/v1/apps/${luxDomain}`);
+    assert.equal(pubExpired.data.app.status, "needs_reverification");
+    const mineExpired = await req("/api/v1/apps/mine", { token: bearer });
+    assert.equal(mineExpired.data.apps.find((a) => a.domain === luxDomain)?.status, "needs_reverification");
   }
   console.log("PASS 35: LuxSwap pending, verified & expired states stay consistent across public list, My Apps & verification page");
 } finally {

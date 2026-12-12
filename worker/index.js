@@ -1564,9 +1564,13 @@ function normalizePublicHttpsUrl(rawInput) {
 }
 
 function resolveSameAccountFetcher(urlObj, env) {
+  const isMainnet = String((env && env.PI_NETWORK) || "testnet").toLowerCase() === "mainnet";
+  const sameAccountOrigin = isMainnet
+    ? "https://live-now-mainnet.hriguisofiane.workers.dev"
+    : "https://live-now.hriguisofiane.workers.dev";
   if (
     urlObj &&
-    urlObj.origin === "https://live-now.hriguisofiane.workers.dev" &&
+    urlObj.origin === sameAccountOrigin &&
     env &&
     env.LIVE_NOW_SERVICE &&
     typeof env.LIVE_NOW_SERVICE.fetch === "function"

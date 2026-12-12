@@ -12,6 +12,7 @@
     piReady: false,
     piSdkAuthed: false,
     authenticatingPi: false,
+    authAttemptSeq: 0,
     authenticated: false,
     sessionToken: null,
     piUid: null,
@@ -165,6 +166,7 @@
   }
 
   function applyAuthenticatedSession(authData) {
+    state.authAttemptSeq += 1;
     const seq = resetSessionPaymentState();
     state.authenticated = true;
     state.sessionToken = authData.sessionToken;
@@ -183,32 +185,59 @@
   }
 
   async function restoreSavedSession() {
-    if (state.authenticated || typeof sessionStorage === "undefined") return false;
+    if (state.authenticated || state.authenticatingPi || typeof sessionStorage === "undefined") return false;
+    const myAttempt = state.authAttemptSeq;
+    const mySessionSeq = state.sessionSeq;
+    const myNet = getCurrentNetKey();
+    const myStorageKey = getSessionStorageKey();
     let saved = null;
     try {
-      const raw = sessionStorage.getItem(getSessionStorageKey());
+      const raw = sessionStorage.getItem(myStorageKey);
       if (raw) saved = JSON.parse(raw);
     } catch (_) {
       saved = null;
     }
     if (!saved || !saved.sessionToken) return false;
+    const savedToken = String(saved.sessionToken);
+
+    const isStaleRestore = () => (
+      myAttempt !== state.authAttemptSeq ||
+      mySessionSeq !== state.sessionSeq ||
+      myNet !== getCurrentNetKey() ||
+      state.authenticated ||
+      state.authenticatingPi
+    );
+
     try {
       const res = await fetch("/api/v1/me/passport", {
-        headers: { Authorization: `Bearer ${saved.sessionToken}` },
+        headers: { Authorization: `Bearer ${savedToken}` },
       });
+      if (isStaleRestore()) return false;
       const data = await res.json().catch(() => null);
+      if (isStaleRestore()) return false;
       if (!res.ok || !data || !data.ok || !data.passport) {
         if (res.status === 401 || res.status === 403 || res.status === 404) {
-          clearBrowserSession();
+          let currentSavedToken = null;
+          try {
+            const curRaw = sessionStorage.getItem(myStorageKey);
+            currentSavedToken = curRaw ? (JSON.parse(curRaw) || {}).sessionToken : null;
+          } catch (_) {
+            currentSavedToken = null;
+          }
+          if (!isStaleRestore() && (!currentSavedToken || currentSavedToken === savedToken)) {
+            clearBrowserSession();
+            renderPassport();
+          }
         }
         return false;
       }
-      applyAuthenticatedSession({
-        sessionToken: saved.sessionToken,
+      const appliedSeq = applyAuthenticatedSession({
+        sessionToken: savedToken,
         passport: data.passport,
         user: { uid: saved.piUid || data.passport.piUid || null },
       });
       await restorePendingPaymentsAfterLogin();
+      if (appliedSeq !== state.sessionSeq || myNet !== getCurrentNetKey()) return false;
       if (data.passport.username) {
         showToast(String(t("sessionActiveToast")).replace("@{user}", `\u2066@${data.passport.username}\u2069`).replace("{user}", data.passport.username), 2600);
       }
@@ -678,6 +707,7 @@
       return false;
     }
     if (state.authenticatingPi) return false;
+    state.authAttemptSeq += 1;
     state.authenticatingPi = true;
     syncVerifyButtonState();
 

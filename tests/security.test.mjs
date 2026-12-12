@@ -5,6 +5,11 @@ import fs from "node:fs";
 import vm from "node:vm";
 import worker from "../worker/index.js";
 
+function uiTimeout(callback, delay, ...args) {
+  const timer = setTimeout(callback, delay, ...args);
+  return delay > 10_000 ? timer.unref() : timer;
+}
+
 // Lightweight transactional in-memory D1 mock supporting ProofPass SQL queries & UNIQUE constraints
 function createMockD1() {
   const state = {
@@ -17,10 +22,28 @@ function createMockD1() {
     connectedApps: new Map(), // key: network|domain
   };
 
+  function countPaidStamps(s, username, uid, network) {
+    const isPaid = (row, type) => /^[a-f0-9]{64}$/i.test(row.txid || "") && row.amount_pi > 0
+      && ["identity_verify", "credential_stamp"].includes(type);
+    const allSettlements = [...s.settlements.values()];
+    const settled = allSettlements.filter((row) => row.username === username && row.pi_uid === uid
+      && row.payment_network === network && isPaid(row, row.purchase_type));
+    const legacy = s.credentials.filter((row) => row.username === username && (!row.payment_network || row.payment_network === network)
+      && isPaid(row, row.type) && !allSettlements.some((a) => a.txid === row.txid || a.payment_id === row.payment_id));
+    return new Set([...settled, ...legacy].map((row) => row.txid.toLowerCase())).size;
+  }
+
   function execOne(sql, args, s) {
     const q = sql.replace(/\s+/g, " ").trim();
 
-    if (/^CREATE TABLE|^ALTER TABLE/i.test(q)) return { success: true };
+    if (/^CREATE (TABLE|INDEX)|^ALTER TABLE/i.test(q)) return { success: true };
+
+    if (/^SELECT \( SELECT COUNT\(\*\) FROM/i.test(q)) {
+      const [username, uid, network] = args;
+      const active = [...s.connectedApps.values()].filter((app) => app.owner_pi_uid === uid
+        && app.network === network && app.status === "verified" && Number.isFinite(Date.parse(app.expires_at)));
+      return { paid_count: countPaidStamps(s, username, uid, network), ownership_expires_at: active.map((a) => a.expires_at).sort().at(-1) || null };
+    }
 
     if (/^SELECT \* FROM passports WHERE username = \?/i.test(q)) {
       const row = s.passports.get(String(args[0] || "").toLowerCase()) || null;
@@ -93,7 +116,8 @@ function createMockD1() {
     }
 
     if (/^UPDATE passports SET pi_uid = \?, verified = 1/i.test(q)) {
-      const [pi_uid, trust_score, txid, ledger_number, payment_id, amount_pi, proof_hash, pq_hash_sha512, updated_at, username] = args;
+      const [pi_uid, txid, ledger_number, payment_id, amount_pi, proof_hash, pq_hash_sha512, updated_at, username] = args;
+      const trust_score = 85;
       const row = s.passports.get(username.toLowerCase());
       if (row) {
         row.pi_uid = pi_uid;
@@ -162,6 +186,13 @@ function createMockD1() {
       return row ? { ...row } : null;
     }
 
+    if (/^SELECT \* FROM connected_apps WHERE owner_pi_uid = \? AND network = \?/i.test(q)) {
+      const [ownerUid, net] = args;
+      const rows = [...s.connectedApps.values()]
+        .filter((r) => r.owner_pi_uid === ownerUid && r.network === net)
+        .map((r) => ({ ...r }));
+      return { results: rows };
+    }
     if (/^SELECT \* FROM connected_apps WHERE network = \? AND status = 'verified'/i.test(q)) {
       const [net] = args;
       const rows = [...s.connectedApps.values()]
@@ -173,29 +204,19 @@ function createMockD1() {
     if (/^INSERT INTO connected_apps/i.test(q)) {
       const [id, domain, network, app_name, app_url, owner_username, owner_pi_uid, verification_token, token_expires_at, https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at] = args;
       const key = `${network}|${domain}`;
-      if (s.connectedApps.has(key)) throw new Error("UNIQUE constraint failed: connected_apps");
-      s.connectedApps.set(key, {
-        id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
+      const existing = s.connectedApps.get(key);
+      if (existing?.status === "verified" && Date.parse(existing.expires_at) > Date.parse(updated_at)) {
+        return { success: true, meta: { changes: 0 } };
+      }
+      const row = existing || {};
+      Object.assign(row, {
+        id: existing?.id || id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
         status: "pending_ownership", verification_token, token_expires_at,
         verified_at: null, expires_at: null,
         https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at,
       });
-      return { success: true };
-    }
-
-    if (/^UPDATE connected_apps SET app_name = \?/i.test(q)) {
-      const [app_name, app_url, owner_username, owner_pi_uid, verification_token, token_expires_at, https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, updated_at, domain, network, nowIso] = args;
-      const row = s.connectedApps.get(`${network}|${domain}`);
-      const canOverwrite = row && (row.status !== "verified" || (row.expires_at && row.expires_at <= nowIso));
-      if (canOverwrite) {
-        Object.assign(row, {
-          app_name, app_url, owner_username, owner_pi_uid,
-          status: "pending_ownership", verification_token, token_expires_at,
-          https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, updated_at,
-        });
-        return { success: true, meta: { changes: 1 } };
-      }
-      return { success: true, meta: { changes: 0 } };
+      s.connectedApps.set(key, row);
+      return { success: true, meta: { changes: 1 } };
     }
 
     if (/^UPDATE connected_apps SET status = 'verified'/i.test(q)) {
@@ -208,7 +229,7 @@ function createMockD1() {
         row.network === network &&
         row.app_url === app_url &&
         String(row.owner_pi_uid) === String(owner_pi_uid) &&
-        row.status === "pending_ownership" &&
+        ["verified", "pending_ownership"].includes(row.status) &&
         row.verification_token === expectedToken &&
         row.token_expires_at &&
         row.token_expires_at > nowIso
@@ -705,7 +726,7 @@ async function runTests() {
   assert.ok(!i18nCode.includes("PQ-Ready"));
   assert.ok(!i18nCode.includes("مقاومة كمّية"));
   assert.ok(i18nCode.includes("Proof Hash · SHA-512"));
-  assert.ok(i18nCode.includes("بصمة إثبات · SHA-512"));
+  assert.ok(i18nCode.includes("بصمة إثبات"));
   assert.ok(!appCode.includes("phase2SorobanReady: true"), "phase2SorobanReady must NEVER be true");
   assert.ok(appCode.includes("apiConnectionError"), "Offline API preview must use apiConnectionError");
   assert.ok(appCode.includes("data.audit || (data.appName ? data : null)"), "renderAppAuditResult must support data.audit and flat fallback");
@@ -715,6 +736,8 @@ async function runTests() {
   const domNodes = {
     verifyResultBox: { innerHTML: "", classList: { remove() {}, add() {} } },
     apiJsonPreview: { textContent: "" },
+    scoreDetailsBody: { innerHTML: "" },
+    statVerified: { textContent: "" },
   };
   const uiCtx = {
     URLSearchParams,
@@ -728,16 +751,36 @@ async function runTests() {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async () => { throw new Error("Network offline"); },
     console,
-    setTimeout,
+    setTimeout: uiTimeout,
     clearTimeout,
   };
   vm.createContext(uiCtx);
   vm.runInContext(i18nCode, uiCtx);
-  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { renderAppAuditResult, tryLiveApi }; })();");
+  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { state, renderAppAuditResult, tryLiveApi, renderScoreDetails, renderEcosystemStats, displayDate, formatDisplayAppName }; })();");
   vm.runInContext(hookedAppCode, uiCtx);
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "App Audit UI must render app name");
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("proofpass5029.pinet.com"), "Arabic App Audit UI must fall back to domain when title is English-only");
+  uiCtx.window.__testHooks.state.lang = "en";
+  uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "English App Audit UI must render English app name");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "مباشر الآن | دليل البث"), "LIVE NOW");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "لوكس سواب"), "LuxSwap");
+  uiCtx.window.__testHooks.state.lang = "ar";
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "مباشر الآن");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "لوكس سواب");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("other-app.example.com", "English Only App"), "other-app.example.com");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score with 0–9 digits");
+
+  const { renderScoreDetails, renderEcosystemStats, displayDate } = uiCtx.window.__testHooks;
+  renderScoreDetails({ baseScore: 85, domainBonus: 5, nodeBonus: 0, total: 90, cap: 95, scale: 100 });
+  assert.match(domNodes.scoreDetailsBody.innerHTML, /dir="ltr">90 \/ 100</);
+  renderEcosystemStats({ verifiedPassports: 154566, totalCredentials: 3, totalAudits: 5 });
+  assert.equal(domNodes.statVerified.textContent, "154566");
+  assert.match(displayDate("2026-12-11T00:00:00.000Z", true), /11 ديسمبر 2026/);
+  assert.match(uiCtx.window.PROOFPASS_I18N.ar.btnStampMore, /0\.1 باي تجريبي/);
+  uiCtx.window.applyProofPassConfig({ isMainnet: true, feePi: 0.01 });
+  assert.match(uiCtx.window.PROOFPASS_I18N.ar.btnStampMore, /0\.01 باي/);
+  uiCtx.window.applyProofPassConfig({ isMainnet: false, feePi: 0.1 });
 
   await uiCtx.window.__testHooks.tryLiveApi();
   const offlinePreview = JSON.parse(domNodes.apiJsonPreview.textContent);
@@ -787,7 +830,7 @@ async function runTests() {
   assert.equal(testPending.json.pending[0].txid, RESUME_TXID);
 
   // Simulate closing Pi Browser and reopening a brand-new session with EMPTY localStorage
-  function createClientSandbox(storageObj, fetchImpl) {
+  function createClientSandbox(storageObj, fetchImpl, sessionStorageObj = {}) {
     const nodes = {
       btnVerifyPi: { textContent: "", disabled: false, addEventListener() {} },
       ppBadge: { textContent: "", className: "" },
@@ -820,16 +863,21 @@ async function runTests() {
         setItem: (k, v) => { storageObj[k] = String(v); },
         removeItem: (k) => { delete storageObj[k]; },
       },
+      sessionStorage: {
+        getItem: (k) => (k in sessionStorageObj ? sessionStorageObj[k] : null),
+        setItem: (k, v) => { sessionStorageObj[k] = String(v); },
+        removeItem: (k) => { delete sessionStorageObj[k]; },
+      },
       fetch: fetchImpl,
       console,
-      setTimeout,
+      setTimeout: uiTimeout,
       clearTimeout,
     };
     vm.createContext(sandbox);
     vm.runInContext(i18nCode, sandbox);
     const hooked = appCode.replace(
       /boot\(\);\s*\}\)\(\);\s*$/,
-      "window.__hooks = { state, renderPassport, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList }; })();"
+      "window.__hooks = { state, renderPassport, initPiSdk, restoreSavedSession, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList }; })();"
     );
     vm.runInContext(hooked, sandbox);
     return { sandbox, nodes };
@@ -1180,7 +1228,7 @@ async function runTests() {
   assert.equal(okVerify.json.status, "verified");
   assert.ok(okVerify.json.embedHtml.includes("https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"));
   assert.ok(okVerify.json.embedHtml.includes("https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg"));
-  assert.ok(okVerify.json.embedHtml.includes("✓ نطاق موثّق عبر ProofPass"));
+  assert.ok(okVerify.json.embedHtml.includes("✓ نطاق موثّق عبر بروف باس"));
 
   // App appears automatically in GET /api/v1/apps
   const listAfterVerify = await req("/api/v1/apps", testnetEnv);
@@ -1207,7 +1255,7 @@ async function runTests() {
   assert.equal(svgActiveRes.status, 200);
   assert.ok(svgActiveRes.headers.get("Content-Type").includes("image/svg+xml"));
   const svgActiveText = await svgActiveRes.text();
-  assert.ok(svgActiveText.includes("✓ نطاق موثّق عبر ProofPass"), "Active SVG badge must show verified Arabic label");
+  assert.ok(svgActiveText.includes("✓ نطاق موثّق عبر بروف باس"), "Active SVG badge must show verified Arabic label");
 
   // Simulate expiration -> status & SVG must automatically switch to "يحتاج إعادة تحقق"
   const liveRow = db._state.connectedApps.get("pi-testnet|live-now.hriguisofiane.workers.dev");
@@ -1251,7 +1299,7 @@ async function runTests() {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: workerBackedFetch,
     console,
-    setTimeout,
+    setTimeout: uiTimeout,
     clearTimeout,
   };
   vm.createContext(v62Sandbox);
@@ -1263,7 +1311,7 @@ async function runTests() {
   vm.runInContext(hookedV62, v62Sandbox);
 
   await v62Sandbox.window.__v62.runConnectAppScan();
-  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت 3 فحوصات تقنية"), "UI scan result must show 3 technical checks passed");
+  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت 3 فحوصات تقنية من 3"), "UI scan result must show 3 of 3 technical checks passed");
 
   await v62Sandbox.window.__v62.openPublicAppVerification("live-now.hriguisofiane.workers.dev");
   assert.ok(uiNodes.publicAppVerifyBody.innerHTML.includes("live-now.hriguisofiane.workers.dev"), "Public verification UI must render domain");
@@ -1392,7 +1440,7 @@ async function runTests() {
       localStorage: { getItem: (k) => (k === "proofpass_lang" ? lang : null), setItem() {}, removeItem() {} },
       fetch: workerBackedFetch,
       console,
-      setTimeout,
+      setTimeout: uiTimeout,
       clearTimeout,
     };
     vm.createContext(sb);
@@ -1413,7 +1461,7 @@ async function runTests() {
 
   // 22b: Clipboard permission denied (AR) -> shows manual-copy message & selectable readonly field with full badge HTML
   const clipDenyAr = createClipboardSandbox({ clipboard: { writeText: async () => { throw new Error("NotAllowedError"); } } }, "ar");
-  const sampleBadge = '<a href="https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"><img src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg" alt="✓ نطاق موثّق عبر ProofPass" height="36" /></a>';
+  const sampleBadge = '<a href="https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"><img src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg" alt="✓ نطاق موثّق عبر بروف باس" height="36" /></a>';
   const rDenyAr = await clipDenyAr.sb.window.__clip.copyText(sampleBadge);
   assert.equal(rDenyAr.ok, false);
   assert.equal(rDenyAr.manual, true);
@@ -1482,7 +1530,422 @@ async function runTests() {
   assert.ok(svcHits >= 2, "Expected LIVE_NOW_SERVICE.fetch to handle same-account requests");
   console.log("PASS 24: Same-account LIVE_NOW_SERVICE binding passes 3/3 technical checks cleanly");
 
-  console.log("\nALL 24 V6.2 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+  // 25. v6.3 Dual Ownership (<meta name="proofpass-verify">) fallback + Trust Score +5 bonus + pinetHint
+  {
+    const metaDb = createMockD1();
+    const metaEnv = { ...testnetEnv, DB: metaDb };
+    let metaChallengeToken = "";
+    const origFetch25 = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-meta-dev", username: "MetaDevPi" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u.includes("demoapp.pinet.com")) {
+        return new Response("<html><head><title>PiNet Wrapper</title></head></html>", { status: 200 });
+      }
+      if (u === "https://meta-only.example.com/validation-key.txt") {
+        return new Response("ab".repeat(32), { status: 200 });
+      }
+      if (u === "https://meta-only.example.com/.well-known/proofpass-verification.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://meta-only.example.com" || u === "https://meta-only.example.com/") {
+        const metaLine = metaChallengeToken ? `<meta content="${metaChallengeToken}" name="proofpass-verify" />` : "";
+        return new Response(`<html><head><title>Meta App</title>${metaLine}<script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>`, { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      return origFetch25(url, opts);
+    };
+    try {
+      const pinetScan = await req("/api/v1/apps/scan", metaEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.241" },
+        body: { url: "https://demoapp.pinet.com" },
+      });
+      assert.equal(pinetScan.status, 200);
+      assert.equal(pinetScan.json.pinetHint, true);
+
+      const authRes = await req("/api/auth/pi", metaEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.242" },
+        body: { accessToken: "tok_meta_dev", user: { uid: "uid-meta-dev", username: "MetaDevPi" } },
+      });
+      assert.equal(authRes.status, 200, JSON.stringify(authRes.json));
+      const bearer = authRes.json.sessionToken;
+
+      const chRes = await req("/api/v1/apps/challenge", metaEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.242" },
+        body: { url: "https://meta-only.example.com" },
+      });
+      assert.equal(chRes.status, 200, JSON.stringify(chRes.json));
+      metaChallengeToken = chRes.json.verificationToken;
+      assert.ok(chRes.json.verificationMetaTag.includes(metaChallengeToken), "Challenge must return verificationMetaTag");
+
+      const verRes = await req("/api/v1/apps/verify-ownership", metaEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.242" },
+        body: { domain: "meta-only.example.com" },
+      });
+      assert.equal(verRes.status, 200, JSON.stringify(verRes.json));
+      assert.equal(verRes.json.verifiedVia, "meta");
+      assert.equal(verRes.json.status, "verified");
+      const passport = await req("/api/v1/verify/MetaDevPi", metaEnv);
+      assert.equal(passport.json.trustScore, 40);
+    } finally {
+      globalThis.fetch = origFetch25;
+    }
+  }
+  console.log("PASS 25: v6.3 <meta name='proofpass-verify'> fallback & pinetHint work cleanly");
+
+  // 26. v6.3 Cross-origin redirect block on <meta> fallback + UI hooks verification
+  {
+    const redirDb = createMockD1();
+    const redirEnv = { ...testnetEnv, DB: redirDb };
+    const origFetch26 = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-redir-dev", username: "RedirDevPi" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u === "https://redir-meta.example.com/validation-key.txt") {
+        return new Response("ef".repeat(32), { status: 200 });
+      }
+      if (u === "https://redir-meta.example.com") {
+        return new Response('<html><head><title>Redir App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>', { status: 200 });
+      }
+      if (u === "https://redir-meta.example.com/.well-known/proofpass-verification.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://redir-meta.example.com/") {
+        return new Response("", { status: 302, headers: { Location: "https://evil.example.org/" } });
+      }
+      return origFetch26(url, opts);
+    };
+    try {
+      const authRes = await req("/api/auth/pi", redirEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.243" },
+        body: { accessToken: "tok_redir_dev", user: { uid: "uid-redir-dev", username: "RedirDevPi" } },
+      });
+      const bearer = authRes.json.sessionToken;
+      const chRes = await req("/api/v1/apps/challenge", redirEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.243" },
+        body: { url: "https://redir-meta.example.com" },
+      });
+      assert.equal(chRes.status, 200);
+      const verRes = await req("/api/v1/apps/verify-ownership", redirEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.243" },
+        body: { domain: "redir-meta.example.com" },
+      });
+      assert.equal(verRes.status, 403, `Expected 403 on cross-origin meta redirect, got ${verRes.status}`);
+      assert.equal(verRes.json.crossOriginRedirect, true);
+    } finally {
+      globalThis.fetch = origFetch26;
+    }
+
+    const htmlSrc = fs.readFileSync("web/index.html", "utf8");
+    const appSrc = fs.readFileSync("web/app.js", "utf8");
+    assert.ok(htmlSrc.includes('id="btnSharePassport"'), "Missing #btnSharePassport");
+    assert.ok(htmlSrc.includes('id="ownershipMetaTagBox"'), "Missing #ownershipMetaTagBox");
+    assert.ok(htmlSrc.includes('id="btnCopyOwnershipMeta"'), "Missing #btnCopyOwnershipMeta");
+    assert.ok(htmlSrc.includes('class="legal-footer"'), "Missing .legal-footer");
+    assert.ok(!htmlSrc.includes('data-static-app-key="luxswap"'), "Hardcoded static LuxSwap connected card must be removed");
+    assert.ok(!htmlSrc.includes('data-static-app-key="live-now"'), "Hardcoded static LIVE NOW connected card must be removed");
+    assert.ok(htmlSrc.includes('<code class="guide-code guide-code-path" dir="ltr">/.well-known/proofpass-verification.txt</code>'), "Guide must show full LTR path");
+    assert.ok(htmlSrc.includes('class="score-action-cta"'), "Score actions must use compact CTA layout under +5");
+    assert.ok(htmlSrc.includes('class="nav-icon-passport"') && htmlSrc.includes('class="nav-icon-verify"') && htmlSrc.includes('class="nav-icon-ecosystem"'), "Bottom nav must include upgraded SVG icons");
+    assert.ok(htmlSrc.includes('placeholder="https://your-app.com"'), "Missing clean placeholder");
+    assert.ok(appSrc.includes('params.get("connect")'), "Missing ?connect=1 deep-link");
+    assert.ok(appSrc.includes('autoSwitchApp') && appSrc.includes('autoSwitchChain'), "Missing auto-detect verify mode");
+  }
+  console.log("PASS 26: v6.3 cross-origin redirect blocked on <meta> fallback & all UI hooks verified");
+
+  // 27. v6.6.1 LuxSwap pending / verified / expired consistency across /api/v1/apps, /api/v1/apps/mine, and /api/v1/apps/:domain
+  {
+    const luxDb = createMockD1();
+    const luxEnv = { ...testnetEnv, DB: luxDb };
+    const luxDomain = "luxswap-mainnet.netlify.app";
+    const luxUrl = `https://${luxDomain}`;
+    const origFetch27 = globalThis.fetch;
+    let luxTok = "";
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-lux-27", username: "Pepe08087" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u === `${luxUrl}/validation-key.txt`) {
+        return new Response("ab".repeat(32), { status: 200 });
+      }
+      if (u === luxUrl || u === `${luxUrl}/`) {
+        return new Response('<html><head><title>LuxSwap</title><script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>', { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      if (u === `${luxUrl}/.well-known/proofpass-verification.txt`) {
+        return new Response(luxTok || "none", { status: 200, headers: { "Content-Type": "text/plain" } });
+      }
+      return origFetch27(url, opts);
+    };
+    try {
+      const authRes = await req("/api/auth/pi", luxEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.244" },
+        body: { accessToken: "tok_lux_27" },
+      });
+      assert.equal(authRes.status, 200);
+      const bearer = authRes.json.sessionToken;
+
+      // Pending state
+      const chRes = await req("/api/v1/apps/challenge", luxEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" },
+        body: { url: luxUrl },
+      });
+      assert.equal(chRes.status, 200, JSON.stringify(chRes.json));
+      luxTok = chRes.json.verificationToken;
+
+      const listPending = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listPending.json.apps.some((a) => a.domain === luxDomain), false, "Pending LuxSwap must NOT appear in connected apps list");
+      const pubPending = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubPending.json.app.status, "pending_ownership");
+      const minePending = await req("/api/v1/apps/mine", luxEnv, { headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(minePending.json.apps.find((a) => a.domain === luxDomain)?.status, "pending_ownership");
+
+      // Verified (active) state
+      const verRes = await req("/api/v1/apps/verify-ownership", luxEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" },
+        body: { domain: luxDomain },
+      });
+      assert.equal(verRes.status, 200, JSON.stringify(verRes.json));
+      const listVerified = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listVerified.json.apps.some((a) => a.domain === luxDomain && a.status === "verified"), true, "Verified LuxSwap must appear in connected apps list");
+      const pubVerified = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubVerified.json.app.status, "verified");
+
+      // Expired state
+      for (const row of luxDb._state.connectedApps.values()) {
+        if (row.domain === luxDomain) row.expires_at = new Date(Date.now() - 86400_000).toISOString();
+      }
+      const listExpired = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listExpired.json.apps.some((a) => a.domain === luxDomain), false, "Expired LuxSwap must NOT appear in connected apps list");
+      const pubExpired = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubExpired.json.app.status, "needs_reverification");
+      const mineExpired = await req("/api/v1/apps/mine", luxEnv, { headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(mineExpired.json.apps.find((a) => a.domain === luxDomain)?.status, "needs_reverification");
+    } finally {
+      globalThis.fetch = origFetch27;
+    }
+  }
+  console.log("PASS 27: LuxSwap pending, verified & expired states stay consistent across public list, My Apps & verification page");
+
+  // 28. v6.6.3 Restored browser session auto-authenticates Pi SDK before Pi.createPayment (and isolates Arabic @username)
+  {
+    const ssStorage = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct2Auth.json.sessionToken,
+        piUid: "uid-acct-2",
+        savedAt: Date.now(),
+      }),
+    };
+    const callOrder = [];
+    let authCalls = 0;
+    let createCalls = 0;
+    let sdkAuthed = false;
+    let lastCallbacks = null;
+
+    const restoreClient = createClientSandbox({}, workerBackedFetch, ssStorage);
+    restoreClient.sandbox.window.Pi = {
+      init() {},
+      async authenticate(scopes, onIncomplete) {
+        assert.deepEqual(Array.from(scopes), ["username", "payments"]);
+        assert.equal(typeof onIncomplete, "function");
+        authCalls += 1;
+        sdkAuthed = true;
+        callOrder.push("authenticate");
+        return { accessToken: "valid_token_acct2" };
+      },
+      createPayment(paymentData, callbacks) {
+        if (!sdkAuthed) {
+          throw new Error("Cannot create a payment without calling the authenticate method first");
+        }
+        createCalls += 1;
+        callOrder.push("createPayment");
+        lastCallbacks = callbacks;
+      },
+    };
+
+    await restoreClient.sandbox.window.__hooks.initPiSdk();
+    const restored = await restoreClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(restored, true, "Saved sessionStorage token must restore passport");
+    assert.equal(restoreClient.sandbox.window.__hooks.state.authenticated, true);
+    assert.equal(restoreClient.sandbox.window.__hooks.state.piSdkAuthed, false, "Restored session has not yet called Pi.authenticate");
+    assert.ok(
+      restoreClient.nodes.toast.textContent.includes("\u2066@AccountTwo\u2069"),
+      `Arabic restored-session toast must isolate @username LTR, got: ${restoreClient.nodes.toast.textContent}`
+    );
+
+    await restoreClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(authCalls, 1, "Must call Pi.authenticate once before first createPayment after restore");
+    assert.equal(createCalls, 1, "Must proceed to Pi.createPayment immediately after Pi.authenticate");
+    assert.deepEqual(callOrder, ["authenticate", "createPayment"]);
+    assert.equal(restoreClient.sandbox.window.__hooks.state.piSdkAuthed, true);
+
+    // Cancel first payment and trigger a second payment in the same page load -> must NOT re-authenticate
+    lastCallbacks.onCancel("pay-cancel-28");
+    await restoreClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(authCalls, 1, "Must NOT re-call Pi.authenticate when already authenticated in this page load");
+    assert.equal(createCalls, 2, "Second payment click must call Pi.createPayment directly");
+  }
+  console.log("PASS 28: Restored session auto-authenticates Pi SDK before Pi.createPayment & isolates Arabic @username");
+
+  // 29. v6.6.4 Stale restoreSavedSession for Account A (delayed 200 OK and delayed 401) must NEVER overwrite Account B
+  {
+    // 29a: Delayed 200 OK for Account A arrives AFTER Account B signs in
+    let releaseA200;
+    const gateA200 = new Promise((r) => { releaseA200 = r; });
+    const ss29a = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct1Auth.json.sessionToken,
+        piUid: "uid-acct-1",
+        savedAt: Date.now(),
+      }),
+    };
+    const client29a = createClientSandbox({}, async (path, opts = {}) => {
+      const authHdr = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || "";
+      if (path === "/api/v1/me/passport" && authHdr.includes(acct1Auth.json.sessionToken)) {
+        await gateA200;
+      }
+      return workerBackedFetch(path, opts);
+    }, ss29a);
+
+    const pendingRestoreA = client29a.sandbox.window.__hooks.restoreSavedSession();
+    // User logs in as Account B before Account A's restore responds
+    client29a.sandbox.window.__hooks.applyAuthenticatedSession(acct2Auth.json);
+    client29a.nodes.toast.textContent = "B_TOAST_INTACT";
+
+    // Now release delayed 200 OK for Account A
+    releaseA200();
+    const restoreResultA = await pendingRestoreA;
+    assert.equal(restoreResultA, false, "Stale 200 restore for A must be ignored");
+    assert.equal(client29a.sandbox.window.__hooks.state.passport.username, "AccountTwo", "Passport must stay Account B");
+    assert.equal(client29a.sandbox.window.__hooks.state.sessionToken, acct2Auth.json.sessionToken, "Session token must stay Account B");
+    assert.equal(client29a.sandbox.window.__hooks.state.piUid, "uid-acct-2", "piUid must stay Account B");
+    assert.equal(JSON.parse(ss29a["proofpass_session_v1:pi-testnet"]).sessionToken, acct2Auth.json.sessionToken, "sessionStorage must stay Account B");
+    assert.equal(client29a.nodes.toast.textContent, "B_TOAST_INTACT", "Stale restore must not overwrite UI toast");
+
+    // 29b: Delayed 401 for Account A arrives AFTER Account B signs in -> must NOT clear Account B's saved session
+    let releaseA401;
+    const gateA401 = new Promise((r) => { releaseA401 = r; });
+    const ss29b = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: "expired_token_A",
+        piUid: "uid-acct-1",
+        savedAt: Date.now(),
+      }),
+    };
+    const client29b = createClientSandbox({}, async (path, opts = {}) => {
+      const authHdr = (opts.headers && (opts.headers.Authorization || opts.headers.authorization)) || "";
+      if (path === "/api/v1/me/passport" && authHdr.includes("expired_token_A")) {
+        await gateA401;
+        return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return workerBackedFetch(path, opts);
+    }, ss29b);
+
+    const pendingRestoreA401 = client29b.sandbox.window.__hooks.restoreSavedSession();
+    client29b.sandbox.window.__hooks.applyAuthenticatedSession(acct2Auth.json);
+    releaseA401();
+    const resA401 = await pendingRestoreA401;
+    assert.equal(resA401, false, "Stale 401 restore for A must be ignored");
+    assert.equal(client29b.sandbox.window.__hooks.state.passport.username, "AccountTwo", "Passport must stay Account B after stale 401");
+    assert.ok(ss29b["proofpass_session_v1:pi-testnet"], "Stale 401 for A must NEVER clear Account B from sessionStorage");
+    assert.equal(JSON.parse(ss29b["proofpass_session_v1:pi-testnet"]).sessionToken, acct2Auth.json.sessionToken);
+  }
+  console.log("PASS 29: Stale restoreSavedSession for Account A (both 200 OK & 401) never overwrites or clears Account B");
+
+  // 30. v6.6.4 Expired current session clears storage, and restored pending payment resumes without new payment or duplicate stamp
+  {
+    // 30a: Expired current session (401) with no newer login clears sessionStorage and stays unauthenticated
+    const ssExpired = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: "expired_only_session",
+        piUid: "uid-expired",
+        savedAt: Date.now(),
+      }),
+    };
+    const expiredClient = createClientSandbox({}, async (path) => {
+      if (path === "/api/v1/me/passport") {
+        return new Response(JSON.stringify({ ok: false, error: "Session expired" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return workerBackedFetch(path);
+    }, ssExpired);
+    const expiredOk = await expiredClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(expiredOk, false);
+    assert.equal(expiredClient.sandbox.window.__hooks.state.authenticated, false);
+    assert.equal(ssExpired["proofpass_session_v1:pi-testnet"], undefined, "Expired current session must be cleared from sessionStorage");
+
+    // 30b: Restored session with a pending payment in D1 blocks duplicate createPayment & resumes to issue exactly 1 stamp
+    const PEND30_TXID = "9".repeat(64);
+    mockPayments.set("pay-acct2-pending-30", {
+      identifier: "pay-acct2-pending-30", user_uid: "uid-acct-2", amount: 0.1,
+      direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+      transaction: { txid: PEND30_TXID }, status: {}, _unverifiedTx: true,
+    });
+    const seed30 = await req("/api/payments/complete", testnetEnv, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${acct2Auth.json.sessionToken}` },
+      body: { paymentId: "pay-acct2-pending-30", txid: PEND30_TXID },
+    });
+    assert.equal(seed30.status, 202, "Seeded pending payment must be held as 202 pending_verification");
+    const credsBefore30 = db._state.credentials.filter((c) => c.username === "AccountTwo").length;
+
+    const ssPending = {
+      "proofpass_session_v1:pi-testnet": JSON.stringify({
+        sessionToken: acct2Auth.json.sessionToken,
+        piUid: "uid-acct-2",
+        savedAt: Date.now(),
+      }),
+    };
+    let createPaymentCalled = 0;
+    const pendingClient = createClientSandbox({}, workerBackedFetch, ssPending);
+    pendingClient.sandbox.window.Pi = {
+      init() {},
+      async authenticate() {
+        return { accessToken: "valid_token_acct2" };
+      },
+      createPayment() {
+        createPaymentCalled += 1;
+      },
+    };
+    await pendingClient.sandbox.window.__hooks.initPiSdk();
+    const restoredPending = await pendingClient.sandbox.window.__hooks.restoreSavedSession();
+    assert.equal(restoredPending, true);
+    assert.equal(pendingClient.sandbox.window.__hooks.state.pendingVerificationPayment?.paymentId, "pay-acct2-pending-30");
+
+    // Clicking startVerificationPayment must NOT create a duplicate Pi payment while pending exists
+    await pendingClient.sandbox.window.__hooks.startVerificationPayment();
+    assert.equal(createPaymentCalled, 0, "Must NOT create a new Pi payment when a pending payment is active");
+
+    // Now confirm tx on Horizon and resume -> must issue exactly 1 credential (no duplicate even if resumed twice)
+    mockPayments.get("pay-acct2-pending-30")._unverifiedTx = false;
+    mockPayments.get("pay-acct2-pending-30").status.transaction_verified = true;
+    await pendingClient.sandbox.window.__hooks.resumePendingVerification();
+    await pendingClient.sandbox.window.__hooks.resumePendingVerification();
+    const credsAfter30 = db._state.credentials.filter((c) => c.username === "AccountTwo").length;
+    assert.equal(credsAfter30, credsBefore30 + 1, "Resuming pending payment must issue exactly 1 stamp with no duplicates");
+    assert.equal(pendingClient.sandbox.window.__hooks.state.pendingVerificationPayment, null, "Pending state cleared after settlement");
+  }
+  console.log("PASS 30: Expired session clears storage cleanly & restored pending payment blocks duplicate createPayment");
+
+  console.log("\nALL 30 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

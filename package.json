@@ -1,15 +1,21 @@
 {
   "name": "proofpass-gateway",
-  "version": "1.0.0",
+  "version": "6.6.4",
   "private": true,
-  "description": "ProofPass \u2014 Universal Verification Gateway for Pi Network (Phase 1 MVP)",
+  "description": "ProofPass — Universal Verification Gateway for Pi Network (Phase 1 MVP)",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node tests/security.test.mjs && python3 tests/sqlite-d1-conditional.py"
+    "check": "node --check worker/index.js && node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node --check web/legal.js && node tests/security.test.mjs && node tests/release.test.mjs && python3 tests/sqlite-d1-conditional.py"
   },
   "devDependencies": {
     "wrangler": "^3.100.0"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "parse5": "7.3.0"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

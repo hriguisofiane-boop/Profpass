@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.5-testnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.5-testnet-app-badge" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
             <div class="passport-metrics">
               <div class="metric-box">
                 <div class="metric-label" data-i18n="trustScoreLabel">نقاط الثقة</div>
-                <div id="ppScore" class="metric-val">— / 100</div>
+                <div id="ppScore" class="metric-val ltr-num" dir="ltr">— / 100</div>
                 <div class="score-bar-track">
                   <div id="ppScoreBar" class="score-bar-fill" style="width: 0%;"></div>
                 </div>
@@ -78,7 +78,7 @@
           <div class="eco-card score-action">
             <div class="eco-head">
               <strong data-i18n="scoreDomainCard">ربط التطبيق</strong>
-              <bdi id="scoreDomainPoints" class="pill ltr-num">+٥</bdi>
+              <bdi id="scoreDomainPoints" class="pill ltr-num">+5</bdi>
             </div>
             <p id="scoreDomainStatus" class="muted-note" aria-live="polite"></p>
             <button id="btnScoreDomain" class="btn btn-glass btn-sm" type="button" data-i18n="linkApp">اربط تطبيقك</button>
@@ -86,7 +86,7 @@
           <div class="eco-card score-action">
             <div class="eco-head">
               <strong data-i18n="scoreNodeCard">ربط عقدة باي</strong>
-              <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+٥</bdi>
+              <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+5</bdi>
             </div>
             <p class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
             <button id="btnScoreNode" class="btn btn-glass btn-sm" type="button" data-i18n="nodeSubmit">افحص عقدتك</button>
@@ -337,8 +337,8 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.5-testnet"></script>
+  <script src="/i18n.js?v=6.5-testnet-digits"></script>
   <script src="/qr.js?v=3.0.0"></script>
-  <script src="/app.js?v=6.5-testnet"></script>
+  <script src="/app.js?v=6.5-testnet-digits"></script>
 </body>
 </html>

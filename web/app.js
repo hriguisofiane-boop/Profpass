@@ -43,10 +43,12 @@
     return dict[key] || key;
   }
 
+  const numberFormatter = new Intl.NumberFormat("en", {
+    maximumFractionDigits: 7, useGrouping: false,
+  });
+
   function numberText(value) {
-    return new Intl.NumberFormat(state.lang === "ar" ? "ar-u-nu-arab" : "en", {
-      maximumFractionDigits: 7, useGrouping: false,
-    }).format(value);
+    return numberFormatter.format(value);
   }
 
   function networkName(network) {
@@ -446,8 +448,8 @@
   function displayDate(value, dateOnly = false) {
     const date = new Date(value || "");
     if (!Number.isFinite(date.getTime())) return "—";
-    return new Intl.DateTimeFormat(state.lang === "ar" ? "ar-u-nu-arab" : "en", {
-      year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+    return new Intl.DateTimeFormat(state.lang, {
+      numberingSystem: "latn", year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
       ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit", timeZoneName: "short" }),
     }).format(date);
   }
@@ -458,7 +460,7 @@
     panel.classList.toggle("hidden", !details);
     clearTimeout(state.passportRefreshTimer);
     if (!details) return;
-    const row = (key, value) => `<div class="kv-row"><span class="kv-key">${escapeHtml(t(key))}</span><bdi class="kv-val">${escapeHtml(value)}</bdi></div>`;
+    const row = (key, value) => `<div class="kv-row"><span class="kv-key">${escapeHtml(t(key))}</span><bdi class="kv-val" dir="ltr">${escapeHtml(value)}</bdi></div>`;
     document.getElementById("scoreDetailsBody").innerHTML = `
       ${row("scoreBaseLabel", numberText(details.baseScore))}
       ${row("scoreDomainLabel", `+${numberText(details.domainBonus)}`)}

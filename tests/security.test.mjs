@@ -729,6 +729,8 @@ async function runTests() {
   const domNodes = {
     verifyResultBox: { innerHTML: "", classList: { remove() {}, add() {} } },
     apiJsonPreview: { textContent: "" },
+    scoreDetailsBody: { innerHTML: "" },
+    statVerified: { textContent: "" },
   };
   const uiCtx = {
     URLSearchParams,
@@ -747,11 +749,22 @@ async function runTests() {
   };
   vm.createContext(uiCtx);
   vm.runInContext(i18nCode, uiCtx);
-  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { renderAppAuditResult, tryLiveApi }; })();");
+  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { renderAppAuditResult, tryLiveApi, renderScoreDetails, renderEcosystemStats, displayDate }; })();");
   vm.runInContext(hookedAppCode, uiCtx);
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
   assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "App Audit UI must render app name");
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ ١٠٠"), "App Audit UI must render trust score");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score with 0–9 digits");
+
+  const { renderScoreDetails, renderEcosystemStats, displayDate } = uiCtx.window.__testHooks;
+  renderScoreDetails({ baseScore: 85, domainBonus: 5, nodeBonus: 0, total: 90, cap: 95, scale: 100 });
+  assert.match(domNodes.scoreDetailsBody.innerHTML, /dir="ltr">90 \/ 100</);
+  renderEcosystemStats({ verifiedPassports: 154566, totalCredentials: 3, totalAudits: 5 });
+  assert.equal(domNodes.statVerified.textContent, "154566");
+  assert.match(displayDate("2026-12-11T00:00:00.000Z", true), /11 ديسمبر 2026/);
+  assert.match(uiCtx.window.PROOFPASS_I18N.ar.btnStampMore, /0\.1 باي تجريبي/);
+  uiCtx.window.applyProofPassConfig({ isMainnet: true, feePi: 0.01 });
+  assert.match(uiCtx.window.PROOFPASS_I18N.ar.btnStampMore, /0\.01 باي/);
+  uiCtx.window.applyProofPassConfig({ isMainnet: false, feePi: 0.1 });
 
   await uiCtx.window.__testHooks.tryLiveApi();
   const offlinePreview = JSON.parse(domNodes.apiJsonPreview.textContent);
@@ -1277,7 +1290,7 @@ async function runTests() {
   vm.runInContext(hookedV62, v62Sandbox);
 
   await v62Sandbox.window.__v62.runConnectAppScan();
-  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت ٣ فحوصات تقنية"), "UI scan result must show 3 technical checks passed");
+  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت 3 فحوصات تقنية من 3"), "UI scan result must show 3 of 3 technical checks passed");
 
   await v62Sandbox.window.__v62.openPublicAppVerification("live-now.hriguisofiane.workers.dev");
   assert.ok(uiNodes.publicAppVerifyBody.innerHTML.includes("live-now.hriguisofiane.workers.dev"), "Public verification UI must render domain");

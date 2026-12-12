@@ -502,6 +502,27 @@ html, body {
   gap: 8px;
 }
 
+#myAppsList .eco-head {
+  flex-wrap: wrap;
+}
+
+#myAppsList .eco-head > strong {
+  flex: 1 1 min(11rem, 100%);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+#myAppsList .eco-head > .pill {
+  display: inline-block;
+  flex: none;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  border-radius: 8px;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .eco-name {
   font-size: 0.94rem;
   font-weight: 800;

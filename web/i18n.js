@@ -31,7 +31,7 @@ window.PROOFPASS_I18N = {
     scoreNodePending: "ربط الحساب قيد الإعداد",
     scoreNodeLabel: "مكافأة تشغيل العقدة",
     scoreLimitLabel: "الحدّ الحالي للنقاط",
-    scoreRuleHelp: "أول ختم يمنح ٨٥ نقطة. تمنح ملكية نطاق ساري ٥ نقاط مرة واحدة للحساب.",
+    scoreRuleHelp: "أول ختم يمنح 85 نقطة. تمنح ملكية نطاق ساري 5 نقاط مرة واحدة للحساب.",
     nodeMode: "فحص عقدة",
     nodeKeyLabel: "المفتاح العام للعقدة",
     nodeKeyHint: "انسخ المفتاح العام من قسم العقدة في تطبيق باي للكمبيوتر.",
@@ -44,7 +44,7 @@ window.PROOFPASS_I18N = {
     nodeRankingListed: "العقدة مدرجة في القائمة الحالية.",
     nodeRankingRank: "الترتيب",
     nodeRankingActive: "آخر نشاط مُدرج",
-    nodeRankingHint: "الترتيب يضم أعلى ٥٬٠٠٠ عقدة.",
+    nodeRankingHint: "الترتيب يضم أعلى 5,000 عقدة.",
     nodeRankingLink: "فتح قائمة العقد الرسمية",
     attestationLabel: "الإفادة",
     chainAccount: "الحساب",
@@ -66,7 +66,7 @@ window.PROOFPASS_I18N = {
     backendRateLimit: "بلغت حدّ الطلبات. حاول مرة أخرى بعد دقيقة.",
     backendUnavailable: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى.",
     backendNotFound: "لم يُعثر على السجل المطلوب.",
-    invalidChainLookup: "أدخل تجزئة معاملة من ٦٤ رمزًا أو عنوان محفظة صحيحًا.",
+    invalidChainLookup: "أدخل تجزئة معاملة من 64 رمزًا أو عنوان محفظة صحيحًا.",
     domainScanError: "تحقّق من رابط التطبيق العام ومن إمكانية فتحه عبر اتصال آمن.",
     domainProofExpired: "انتهت صلاحية رمز التحقق. أنشئ رمزًا جديدًا.",
     domainProofChanged: "تغيّر رمز التحقق. انشر الرمز الأحدث وأعد الفحص.",
@@ -130,7 +130,7 @@ window.PROOFPASS_I18N = {
     guideToggleTitle: "دليل مصوّر سريع: أين تضع الرمز والشارة؟",
     guideStep1Text: "1. أنشئ ملف proofpass-verification.txt داخل مجلد .well-known في موقعك والصق الرمز داخله.",
     guideStep2Text: "2. الصق سطر الشارة داخل التذييل أو صفحة «حول التطبيق»، أو أضف رابط التحقق كزر.",
-    checksPassedSummary: "نجحت {n} فحوصات تقنية من ٣",
+    checksPassedSummary: "نجحت {n} فحوصات تقنية من 3",
     connectSignInNeeded: "يرجى تسجيل الدخول بحساب باي أولًا لإثبات ملكية النطاق.",
     appNotRegistered: "هذا النطاق غير مسجّل في بروف باس على هذه الشبكة بعد.",
     lblDomain: "النطاق",
@@ -154,8 +154,8 @@ window.PROOFPASS_I18N = {
     trustScoreLabel: "نقاط الثقة",
     passportIdLabel: "معرّف الجواز",
     qrCaption: "امسح للتحقق الفوري",
-    btnVerifyPi: `توثيق الهوية • ${__PP_IS_MAINNET ? "٠٫٠١ باي" : "٠٫١ باي تجريبي"}`,
-    btnStampMore: `ختم شهادة إضافية • ${__PP_IS_MAINNET ? "٠٫٠١ باي" : "٠٫١ باي تجريبي"}`,
+    btnVerifyPi: `توثيق الهوية • ${__PP_IS_MAINNET ? "0.01 باي" : "0.1 باي تجريبي"}`,
+    btnStampMore: `ختم شهادة إضافية • ${__PP_IS_MAINNET ? "0.01 باي" : "0.1 باي تجريبي"}`,
     btnCopyLink: "نسخ رابط التوثيق",
     credentialsTitle: "الشهادات والأختام الموثّقة",
     noCredentials: "لا توجد أختام بعد. اضغط على زر التوثيق لإصدار أول إثبات موثّق على البلوكتشين.",
@@ -199,8 +199,8 @@ window.PROOFPASS_I18N = {
     phase2Title: "المرحلة الثانية · مخطط لها",
     phase2Desc: "المرحلة الثانية (مخطط لها): دمج تواقيع مقاومة للحوسبة الكمّية وعقود سوروبان الذكية بعد اكتمال الاختبار.",
     toastCopied: "تم النسخ بنجاح",
-    toastPreviewMode: `وضع المعاينة الحية — افتح داخل متصفح باي لتفعيل الدفع الفعلي بـ ${__PP_IS_MAINNET ? "٠٫٠١ باي" : "٠٫١ باي تجريبي"}`,
-    toastVerifying: `جاري تأكيد معاملة ${__PP_IS_MAINNET ? "٠٫٠١ باي" : "٠٫١ باي تجريبي"} وتسجيل إثبات البلوكتشين...`,
+    toastPreviewMode: `وضع المعاينة الحية — افتح داخل متصفح باي لتفعيل الدفع الفعلي بـ ${__PP_IS_MAINNET ? "0.01 باي" : "0.1 باي تجريبي"}`,
+    toastVerifying: `جاري تأكيد معاملة ${__PP_IS_MAINNET ? "0.01 باي" : "0.1 باي تجريبي"} وتسجيل إثبات البلوكتشين...`,
     toastVerifiedOk: "تم توثيق جوازك بنجاح على البلوكتشين!",
     toastError: "تعذر إكمال العملية. حاول مجدداً.",
     loading: "جاري الفحص...",
@@ -440,7 +440,7 @@ window.applyProofPassConfig = function applyProofPassConfig(cfg) {
 
   if (window.PROOFPASS_I18N && window.PROOFPASS_I18N.ar) {
     const ar = window.PROOFPASS_I18N.ar;
-    const feeLabelAr = `${new Intl.NumberFormat("ar-u-nu-arab").format(feePi)} ${isMainnet ? ar.piCurrency : ar.testPiCurrency}`;
+    const feeLabelAr = `${feePi} ${isMainnet ? ar.piCurrency : ar.testPiCurrency}`;
     ar.networkBadge = isMainnet ? ar.mainBadge : ar.testBadge;
     ar.chainPi = isMainnet ? ar.chainPiMainLabel : ar.chainPiTestLabel;
     window.PROOFPASS_I18N.ar.btnVerifyPi = `توثيق الهوية • ${feeLabelAr}`;

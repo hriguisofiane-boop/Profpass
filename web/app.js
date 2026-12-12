@@ -140,12 +140,35 @@
     return state.sessionSeq;
   }
 
+  function getSessionStorageKey() {
+    return `proofpass_session_v1:${getCurrentNetKey()}`;
+  }
+
+  function saveBrowserSession(token, piUid) {
+    if (!token || typeof sessionStorage === "undefined") return;
+    try {
+      sessionStorage.setItem(getSessionStorageKey(), JSON.stringify({
+        sessionToken: String(token),
+        piUid: piUid ? String(piUid) : null,
+        savedAt: Date.now(),
+      }));
+    } catch (_) {}
+  }
+
+  function clearBrowserSession() {
+    if (typeof sessionStorage === "undefined") return;
+    try {
+      sessionStorage.removeItem(getSessionStorageKey());
+    } catch (_) {}
+  }
+
   function applyAuthenticatedSession(authData) {
     const seq = resetSessionPaymentState();
     state.authenticated = true;
     state.sessionToken = authData.sessionToken;
     state.piUid = (authData.user && authData.user.uid) || (authData.passport && authData.passport.piUid) || null;
     state.passport = authData.passport;
+    saveBrowserSession(state.sessionToken, state.piUid);
     resetPrivateAppState();
     if (state.activeTab === "ecosystem") void loadMyApps();
     if (authData.config && typeof window.applyProofPassConfig === "function") {
@@ -155,6 +178,42 @@
       renderPassport();
     }
     return seq;
+  }
+
+  async function restoreSavedSession() {
+    if (state.authenticated || typeof sessionStorage === "undefined") return false;
+    let saved = null;
+    try {
+      const raw = sessionStorage.getItem(getSessionStorageKey());
+      if (raw) saved = JSON.parse(raw);
+    } catch (_) {
+      saved = null;
+    }
+    if (!saved || !saved.sessionToken) return false;
+    try {
+      const res = await fetch("/api/v1/me/passport", {
+        headers: { Authorization: `Bearer ${saved.sessionToken}` },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok || !data.passport) {
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          clearBrowserSession();
+        }
+        return false;
+      }
+      applyAuthenticatedSession({
+        sessionToken: saved.sessionToken,
+        passport: data.passport,
+        user: { uid: saved.piUid || data.passport.piUid || null },
+      });
+      await restorePendingPaymentsAfterLogin();
+      if (data.passport.username) {
+        showToast(String(t("sessionActiveToast")).replace("{user}", data.passport.username), 2600);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function saveLocalPendingPayment(p, uidOverride, netOverride) {
@@ -528,6 +587,7 @@
       if (connectBtn) {
         connectBtn.textContent = t("connectPi");
         connectBtn.classList.add("btn-connect-glow");
+        connectBtn.classList.remove("is-connected");
       }
       if (copyBtn) copyBtn.classList.add("btn-dimmed");
       if (qrWrap) qrWrap.classList.add("qr-locked");
@@ -562,10 +622,11 @@
     if (connectBtn) {
       connectBtn.textContent = `✓ ${t("connectedAs")}`;
       connectBtn.classList.remove("btn-connect-glow");
+      connectBtn.classList.add("is-connected");
     }
     if (copyBtn) copyBtn.classList.remove("btn-dimmed");
     if (qrWrap) qrWrap.classList.remove("qr-locked");
-    if (qrCap) qrCap.textContent = t("qrCaption");
+    if (qrCap) qrCap.textContent = p.passportId || t("qrCaption");
     if (window.ProofPassQR && qrBox) {
       qrBox.innerHTML = window.ProofPassQR.renderSvg(getVerifyUrl(p.username), 104);
     }
@@ -633,6 +694,7 @@
       const data = await res.json();
       if (!res.ok || !data.ok || !data.passport || !data.sessionToken) {
         resetSessionPaymentState();
+        clearBrowserSession();
         state.authenticated = false;
         state.sessionToken = null;
         state.piUid = null;
@@ -1511,6 +1573,91 @@
       }
       copyText(getVerifyUrl(state.passport.username));
     });
+    function openModalById(modalId) {
+      const el = document.getElementById(modalId);
+      if (el) el.classList.remove("hidden");
+    }
+    function closeModalById(modalId) {
+      const el = document.getElementById(modalId);
+      if (el) el.classList.add("hidden");
+    }
+    document.querySelectorAll("[data-close-modal]").forEach((el) => {
+      el.addEventListener("click", () => closeModalById(el.getAttribute("data-close-modal")));
+    });
+    const closeLegalTop = document.getElementById("btnCloseLegalModal");
+    if (closeLegalTop) closeLegalTop.addEventListener("click", () => closeModalById("legalModal"));
+    const closeLegalBottom = document.getElementById("btnCloseLegalBottom");
+    if (closeLegalBottom) closeLegalBottom.addEventListener("click", () => closeModalById("legalModal"));
+    const closeShareBtn = document.getElementById("btnCloseShareSheet");
+    if (closeShareBtn) closeShareBtn.addEventListener("click", () => closeModalById("shareSheetModal"));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeModalById("legalModal");
+        closeModalById("shareSheetModal");
+      }
+    });
+
+    async function openLegalInModal(href, titleKey) {
+      const modal = document.getElementById("legalModal");
+      const titleEl = document.getElementById("legalModalTitle");
+      const bodyEl = document.getElementById("legalModalBody");
+      if (!modal || !bodyEl || typeof DOMParser === "undefined") {
+        window.location.href = href;
+        return;
+      }
+      if (titleEl) titleEl.textContent = t(titleKey);
+      bodyEl.innerHTML = `<p class="muted-note">${escapeHtml(t("loading"))}</p>`;
+      openModalById("legalModal");
+      try {
+        const res = await fetch(href, { cache: "no-cache" });
+        if (!res.ok) throw new Error("fetch_failed");
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const sec = doc.getElementById(state.lang === "en" ? "legal-en" : "legal-ar") || doc.querySelector("section");
+        if (!sec) throw new Error("section_missing");
+        const clone = sec.cloneNode(true);
+        clone.removeAttribute("hidden");
+        clone.querySelectorAll('a[href="/"]').forEach((a) => {
+          const parentP = a.closest("p");
+          if (parentP) parentP.remove();
+          else a.remove();
+        });
+        bodyEl.innerHTML = clone.innerHTML;
+        bodyEl.setAttribute("dir", state.lang === "en" ? "ltr" : "rtl");
+      } catch (_) {
+        closeModalById("legalModal");
+        window.location.href = href;
+      }
+    }
+
+    document.querySelectorAll(".legal-footer a").forEach((link) => {
+      link.addEventListener("click", (e) => {
+        const href = link.getAttribute("href") || "";
+        if (href === "/privacy.html" || href === "/terms.html") {
+          e.preventDefault();
+          void openLegalInModal(href, href.includes("privacy") ? "footerPrivacy" : "footerTerms");
+        }
+      });
+    });
+
+    function openQuickShareSheet(shareText, shareUrl) {
+      const wa = document.getElementById("shareWhatsApp");
+      const tg = document.getElementById("shareTelegram");
+      const tw = document.getElementById("shareTwitterX");
+      const cp = document.getElementById("btnShareCopyFallback");
+      const fullMsg = `${shareText}\n${shareUrl}`;
+      if (wa) wa.href = `https://wa.me/?text=${encodeURIComponent(fullMsg)}`;
+      if (tg) tg.href = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`;
+      if (tw) tw.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`;
+      if (cp) {
+        cp.onclick = () => {
+          closeModalById("shareSheetModal");
+          copyText(shareUrl);
+        };
+      }
+      openModalById("shareSheetModal");
+    }
+
     const shareBtn = document.getElementById("btnSharePassport");
     if (shareBtn) {
       shareBtn.addEventListener("click", async () => {
@@ -1519,11 +1666,18 @@
           return;
         }
         const shareUrl = getVerifyUrl(state.passport.username);
-        if (navigator.share) {
+        const shareText = `${t("sharePassportText")} (@${state.passport.username})`;
+        if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
+          try {
+            window.Pi.openShareDialog(t("brandName"), `${shareText}\n${shareUrl}`);
+            return;
+          } catch (_) {}
+        }
+        if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
           try {
             await navigator.share({
               title: t("brandName"),
-              text: `${t("sharePassportText")} (@${state.passport.username})`,
+              text: shareText,
               url: shareUrl,
             });
             return;
@@ -1531,7 +1685,7 @@
             if (err && err.name === "AbortError") return;
           }
         }
-        copyText(shareUrl);
+        openQuickShareSheet(shareText, shareUrl);
       });
     }
 
@@ -1632,6 +1786,7 @@
     applyLanguage();
     await loadServerConfig();
     await initPiSdk();
+    await restoreSavedSession();
 
     const params = new URLSearchParams(window.location.search);
     void loadConnectedAppsList();

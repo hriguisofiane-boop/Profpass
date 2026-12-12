@@ -2,17 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "proofpass-testnet",
   "main": "worker/index.js",
-  "compatibility_date": "2026-01-01",
+  "compatibility_date": "2025-03-01",
   "assets": {
     "directory": "./web",
     "binding": "ASSETS"
-  },
-  "vars": {
-    "PI_NETWORK": "testnet",
-    "PI_API_BASE": "https://api.minepi.com/v2",
-    "PI_HORIZON_URL": "https://api.testnet.minepi.com",
-    "STELLAR_HORIZON_URL": "https://horizon.stellar.org",
-    "PROOFPASS_FEE_PI": "0.1"
   },
   "d1_databases": [
     {
@@ -20,6 +13,12 @@
       "database_name": "proofpass-testnet",
       "database_id": "98e7f9b3-38da-4b8c-8704-2089df5603e4"
     }
-  ]
+  ],
+  "vars": {
+    "PI_NETWORK": "testnet",
+    "PI_API_BASE": "https://api.minepi.com/v2",
+    "PI_HORIZON_URL": "https://api.testnet.minepi.com",
+    "STELLAR_HORIZON_URL": "https://horizon.stellar.org",
+    "PROOFPASS_FEE_PI": "0.1"
+  }
 }
-

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check worker/index.js && node --check web/app.js && node --check web/i18n.js && node --check web/qr.js"
+    "check": "node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node tests/security.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^3.100.0"

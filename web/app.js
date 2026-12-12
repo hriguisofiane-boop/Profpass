@@ -5,11 +5,19 @@
     verifyMode: "pioneer",
     chain: "pi",
     piReady: false,
+    authenticated: false,
+    sessionToken: null,
+    piUid: null,
+    sessionSeq: 0,
+    pendingIncompletePayment: null,
+    pendingVerificationPayment: null,
+    completingPayment: false,
+    activePaymentSeq: null,
     passport: {
-      username: "Pepe08087",
-      passportId: "PP-8087-PI",
+      username: null,
+      passportId: "PP-XXXX-PI",
       verified: false,
-      trustScore: 35,
+      trustScore: 0,
       txid: null,
       ledger: null,
       proofHash: null,
@@ -29,6 +37,263 @@
     el.classList.add("show");
     clearTimeout(el._timer);
     el._timer = setTimeout(() => el.classList.remove("show"), duration);
+  }
+
+  function formatCredentialAmount(c) {
+    const amt = c && c.amount_pi !== undefined && c.amount_pi !== null ? Number(c.amount_pi) : 0;
+    const net = c && c.payment_network ? String(c.payment_network).toLowerCase() : "";
+    if (net === "pi-mainnet") return `${amt} Pi`;
+    if (net === "pi-testnet") return `${amt} Test-Pi`;
+    return `${amt} Pi · ${t("networkUnrecorded")}`;
+  }
+
+  async function loadServerConfig() {
+    try {
+      const res = await fetch("/api/config");
+      const data = await res.json();
+      if (data && data.ok && data.config && typeof window.applyProofPassConfig === "function") {
+        window.applyProofPassConfig(data.config);
+        applyLanguage();
+      }
+    } catch (_) {}
+  }
+
+  function getCurrentNetKey() {
+    return (window.PROOFPASS_NET && window.PROOFPASS_NET.network) || "pi-testnet";
+  }
+
+  function getActivePiUid() {
+    return String(state.piUid || (state.passport && state.passport.piUid) || "").trim();
+  }
+
+  function getPendingStorageKey(uidOverride, netOverride) {
+    const uid = String(uidOverride || getActivePiUid()).trim();
+    if (!uid) return null;
+    const net = String(netOverride || getCurrentNetKey()).trim();
+    return `proofpass_pending_payment_${net}_${uid.toLowerCase()}`;
+  }
+
+  function syncVerifyButtonState() {
+    const btn = document.getElementById("btnVerifyPi");
+    if (!btn) return;
+    btn.disabled = Boolean(state.completingPayment && state.activePaymentSeq === state.sessionSeq);
+  }
+
+  function resetSessionPaymentState() {
+    state.sessionSeq += 1;
+    state.pendingVerificationPayment = null;
+    state.pendingIncompletePayment = null;
+    state.completingPayment = false;
+    state.activePaymentSeq = null;
+    syncVerifyButtonState();
+    return state.sessionSeq;
+  }
+
+  function applyAuthenticatedSession(authData) {
+    const seq = resetSessionPaymentState();
+    state.authenticated = true;
+    state.sessionToken = authData.sessionToken;
+    state.piUid = (authData.user && authData.user.uid) || (authData.passport && authData.passport.piUid) || null;
+    state.passport = authData.passport;
+    if (authData.config && typeof window.applyProofPassConfig === "function") {
+      window.applyProofPassConfig(authData.config);
+      applyLanguage();
+    } else {
+      renderPassport();
+    }
+    return seq;
+  }
+
+  function saveLocalPendingPayment(p, uidOverride, netOverride) {
+    if (!p || !p.paymentId || !p.txid) return;
+    const uid = String(uidOverride || getActivePiUid()).trim();
+    const net = String(netOverride || getCurrentNetKey()).trim();
+    const key = getPendingStorageKey(uid, net);
+    const rec = {
+      paymentId: String(p.paymentId),
+      txid: String(p.txid),
+      piUid: uid,
+      network: net,
+      status: "pending_verification",
+      savedAt: p.savedAt || new Date().toISOString(),
+    };
+    state.pendingVerificationPayment = rec;
+    if (key) {
+      try {
+        localStorage.setItem(key, JSON.stringify(rec));
+      } catch (_) {}
+    }
+  }
+
+  function loadLocalPendingPayment(uidOverride, netOverride) {
+    const uid = String(uidOverride || getActivePiUid()).trim();
+    const net = String(netOverride || getCurrentNetKey()).trim();
+    const key = getPendingStorageKey(uid, net);
+    if (!key) return null;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed && parsed.paymentId && parsed.txid &&
+        parsed.network === net &&
+        (!parsed.piUid || String(parsed.piUid).toLowerCase() === uid.toLowerCase())
+      ) {
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function clearLocalPendingPayment(uidOverride, netOverride) {
+    state.pendingVerificationPayment = null;
+    const key = getPendingStorageKey(uidOverride, netOverride);
+    if (key) {
+      try {
+        localStorage.removeItem(key);
+      } catch (_) {}
+    }
+  }
+
+  async function restorePendingPaymentsAfterLogin() {
+    const mySeq = state.sessionSeq;
+    const myUid = getActivePiUid();
+    const myNet = getCurrentNetKey();
+    const myToken = state.sessionToken;
+
+    // Clear in-memory pending state before hydrating strictly for the current account+network
+    state.pendingVerificationPayment = null;
+    const localRec = loadLocalPendingPayment(myUid, myNet);
+    if (localRec) {
+      state.pendingVerificationPayment = localRec;
+    }
+    renderPassport();
+
+    if (state.authenticated && myToken && myUid) {
+      try {
+        const res = await fetch("/api/payments/pending", {
+          headers: { Authorization: `Bearer ${myToken}` },
+        });
+        if (mySeq !== state.sessionSeq) return { stale: true };
+        if (res.ok) {
+          const data = await res.json();
+          if (mySeq !== state.sessionSeq) return { stale: true };
+          if (data && data.ok && Array.isArray(data.pending) && data.pending.length > 0) {
+            saveLocalPendingPayment(data.pending[0], myUid, myNet);
+          } else if (data && data.ok && Array.isArray(data.pending) && data.pending.length === 0 && localRec) {
+            const p = state.passport || {};
+            const creds = Array.isArray(p.credentials) ? p.credentials : [];
+            const alreadySettled =
+              p.txid === localRec.txid ||
+              p.paymentId === localRec.paymentId ||
+              creds.some((c) => c.txid === localRec.txid || c.payment_id === localRec.paymentId);
+            if (alreadySettled) {
+              clearLocalPendingPayment(myUid, myNet);
+            }
+          }
+        }
+      } catch (_) {
+        if (mySeq !== state.sessionSeq) return { stale: true };
+        // Keep localRec if network is temporarily offline
+      }
+    }
+    if (mySeq !== state.sessionSeq) return { stale: true };
+    renderPassport();
+    return { stale: false, pending: state.pendingVerificationPayment };
+  }
+
+  async function submitPaymentCompletion(paymentId, txid) {
+    if (!paymentId || !txid || !state.authenticated || !state.sessionToken) return { ok: false };
+    if (state.completingPayment) return { ok: false, busy: true };
+    const mySeq = state.sessionSeq;
+    const myUid = getActivePiUid();
+    const myNet = getCurrentNetKey();
+    const myToken = state.sessionToken;
+
+    state.completingPayment = true;
+    state.activePaymentSeq = mySeq;
+    syncVerifyButtonState();
+
+    // Persist locally immediately so even a sudden network drop preserves paymentId & txid
+    saveLocalPendingPayment({ paymentId, txid }, myUid, myNet);
+    renderPassport();
+
+    try {
+      const res = await fetch("/api/payments/complete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${myToken}`,
+        },
+        body: JSON.stringify({ paymentId, txid }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (mySeq !== state.sessionSeq) return { ok: false, stale: true };
+
+      if (res.status === 202 || (data && (data.pending || data.status === "pending_verification"))) {
+        saveLocalPendingPayment({ paymentId, txid }, myUid, myNet);
+        renderPassport();
+        showToast(t("toastPendingVerification"), 4200);
+        return { ok: false, pending: true, status: 202, data };
+      }
+
+      if (res.status === 503 || (data && data.temporaryUnavailable)) {
+        saveLocalPendingPayment({ paymentId, txid }, myUid, myNet);
+        renderPassport();
+        showToast((state.lang === "ar" && data.errorAr) || data.error || t("toastPendingNetworkSaved"), 4200);
+        return { ok: false, pending: true, status: 503, data };
+      }
+
+      if (res.ok && data && data.ok && data.passport) {
+        clearLocalPendingPayment(myUid, myNet);
+        state.passport = data.passport;
+        renderPassport();
+        showToast(t("toastVerifiedOk"), 3600);
+        return { ok: true, status: 200, data };
+      }
+
+      if (data && data.cancelled) {
+        clearLocalPendingPayment(myUid, myNet);
+        renderPassport();
+        showToast(t("toastPaymentCancelled"), 4000);
+        return { ok: false, cancelled: true, status: res.status, data };
+      }
+
+      if (res.status === 400 || res.status === 403 || res.status === 409) {
+        clearLocalPendingPayment(myUid, myNet);
+        renderPassport();
+      }
+      showToast((data && data.error) || t("toastError"), 4000);
+      return { ok: false, status: res.status, data };
+    } catch (_) {
+      if (mySeq !== state.sessionSeq) return { ok: false, stale: true };
+      saveLocalPendingPayment({ paymentId, txid }, myUid, myNet);
+      renderPassport();
+      showToast(t("toastPendingNetworkSaved"), 4200);
+      return { ok: false, networkError: true, pending: true };
+    } finally {
+      if (mySeq === state.sessionSeq) {
+        state.completingPayment = false;
+        state.activePaymentSeq = null;
+        syncVerifyButtonState();
+      }
+    }
+  }
+
+  async function resumePendingVerification() {
+    const pending = state.pendingVerificationPayment || loadLocalPendingPayment();
+    if (!pending || !pending.paymentId || !pending.txid) return { ok: false };
+    showToast(t("resumingPayment"), 3000);
+    return submitPaymentCompletion(pending.paymentId, pending.txid);
+  }
+
+  async function resumePendingPayment() {
+    const pending = state.pendingIncompletePayment;
+    if (!pending || !state.authenticated || !state.sessionToken) return;
+    state.pendingIncompletePayment = null;
+    if (!pending.paymentId || !pending.txid) return;
+    showToast(t("resumingPayment"), 3600);
+    await submitPaymentCompletion(pending.paymentId, pending.txid);
   }
 
   function escapeHtml(str) {
@@ -89,26 +354,71 @@
 
   function renderPassport() {
     const p = state.passport;
+    const isAuth = Boolean(state.authenticated && p && p.username);
+    const connectBtn = document.getElementById("btnConnectPi");
+    const badgeEl = document.getElementById("ppBadge");
+    const verifyBtn = document.getElementById("btnVerifyPi");
+    const copyBtn = document.getElementById("btnCopyVerifyLink");
+    const qrBox = document.getElementById("ppQrContainer");
+    const qrWrap = qrBox ? qrBox.closest(".qr-wrap") : null;
+    const qrCap = document.getElementById("ppQrCaption");
+    const listEl = document.getElementById("ppCredList");
+
+    if (!isAuth) {
+      document.getElementById("ppUsername").textContent = "@Pioneer";
+      document.getElementById("ppPassportId").textContent = "PP-XXXX-PI";
+      document.getElementById("ppScore").textContent = "— / 100";
+      document.getElementById("ppScoreBar").style.width = "0%";
+      badgeEl.className = "status-chip guest";
+      badgeEl.textContent = t("guestBadge");
+      verifyBtn.textContent = t("guestSignInBtn");
+      if (connectBtn) {
+        connectBtn.textContent = t("connectPi");
+        connectBtn.classList.add("btn-connect-glow");
+      }
+      if (copyBtn) copyBtn.classList.add("btn-dimmed");
+      if (qrWrap) qrWrap.classList.add("qr-locked");
+      if (qrCap) qrCap.textContent = t("qrLockedCaption");
+      if (qrBox) {
+        qrBox.innerHTML = `<div class="qr-locked-box"><svg class="qr-lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>`;
+      }
+      document.getElementById("ppCredCount").textContent = "0";
+      if (listEl) listEl.innerHTML = `<p class="muted-note">${escapeHtml(t("noCredsGuest"))}</p>`;
+      const apiPreview = document.getElementById("apiEndpointPreview");
+      if (apiPreview) apiPreview.textContent = "GET /api/v1/verify/Pepe08087";
+      return;
+    }
+
     document.getElementById("ppUsername").textContent = `@${p.username}`;
     document.getElementById("ppPassportId").textContent = p.passportId || "PP-0000-PI";
     document.getElementById("ppScore").textContent = `${p.trustScore || 0} / 100`;
     document.getElementById("ppScoreBar").style.width = `${Math.min(100, Math.max(5, Number(p.trustScore || 0)))}%`;
 
-    const badgeEl = document.getElementById("ppBadge");
-    badgeEl.className = `status-chip ${p.verified ? "verified" : "unverified"}`;
-    badgeEl.textContent = p.verified ? t("verifiedBadge") : t("unverifiedBadge");
+    const hasPending = Boolean(state.pendingVerificationPayment && state.pendingVerificationPayment.paymentId && state.pendingVerificationPayment.txid);
+    if (hasPending) {
+      badgeEl.className = "status-chip unverified";
+      badgeEl.textContent = t("pendingVerificationBadge");
+      verifyBtn.textContent = t("btnResumeVerification");
+    } else {
+      badgeEl.className = `status-chip ${p.verified ? "verified" : "unverified"}`;
+      badgeEl.textContent = p.verified ? t("verifiedBadge") : t("unverifiedBadge");
+      verifyBtn.textContent = p.verified ? t("btnStampMore") : t("btnVerifyPi");
+    }
+    syncVerifyButtonState();
 
-    const verifyBtn = document.getElementById("btnVerifyPi");
-    verifyBtn.textContent = p.verified ? t("btnStampMore") : t("btnVerifyPi");
-
-    const qrBox = document.getElementById("ppQrContainer");
+    if (connectBtn) {
+      connectBtn.textContent = `✓ ${t("connectedAs")}`;
+      connectBtn.classList.remove("btn-connect-glow");
+    }
+    if (copyBtn) copyBtn.classList.remove("btn-dimmed");
+    if (qrWrap) qrWrap.classList.remove("qr-locked");
+    if (qrCap) qrCap.textContent = t("qrCaption");
     if (window.ProofPassQR && qrBox) {
       qrBox.innerHTML = window.ProofPassQR.renderSvg(getVerifyUrl(p.username), 104);
     }
 
     const creds = Array.isArray(p.credentials) ? p.credentials : [];
     document.getElementById("ppCredCount").textContent = String(creds.length);
-    const listEl = document.getElementById("ppCredList");
     if (!creds.length) {
       listEl.innerHTML = `<p class="muted-note">${escapeHtml(t("noCredentials"))}</p>`;
     } else {
@@ -116,7 +426,7 @@
         <div class="cred-item">
           <div class="cred-top">
             <span>✓ ${escapeHtml(c.title)}</span>
-            <span class="pill pill-net">${escapeHtml(c.amount_pi || 0.1)} Test-Pi</span>
+            <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
@@ -143,46 +453,54 @@
   async function authenticatePi() {
     if (!state.piReady || typeof window.Pi === "undefined") {
       showToast(t("toastPreviewMode"), 3600);
-      await loadPublicPassportIntoCard(state.passport.username);
       return;
     }
 
     try {
       const auth = await window.Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
-      if (!auth || !auth.user || !auth.user.username) return;
+      if (!auth || !auth.accessToken) {
+        state.authenticated = false;
+        state.sessionToken = null;
+        showToast(t("toastAuthRequired"), 3800);
+        return;
+      }
       const res = await fetch("/api/auth/pi", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accessToken: auth.accessToken,
-          username: auth.user.username,
-          uid: auth.user.uid,
-        }),
+        body: JSON.stringify({ accessToken: auth.accessToken }),
       });
       const data = await res.json();
-      if (data.ok && data.passport) {
-        state.passport = data.passport;
-        document.getElementById("btnConnectPi").textContent = `✓ ${t("connectedAs")}`;
+      if (!res.ok || !data.ok || !data.passport || !data.sessionToken) {
+        resetSessionPaymentState();
+        state.authenticated = false;
+        state.sessionToken = null;
+        state.piUid = null;
         renderPassport();
+        showToast((data && data.error) || t("toastAuthRequired"), 4000);
+        return;
+      }
+      const pendingSdkPayment = state.pendingIncompletePayment;
+      const mySeq = applyAuthenticatedSession(data);
+      await restorePendingPaymentsAfterLogin();
+      if (mySeq !== state.sessionSeq) return;
+      if (pendingSdkPayment) {
+        state.pendingIncompletePayment = pendingSdkPayment;
+        await resumePendingPayment();
       }
     } catch (_) {
-      showToast(t("toastError"));
+      state.authenticated = false;
+      state.sessionToken = null;
+      showToast(t("toastAuthRequired"), 3800);
     }
   }
 
   function onIncompletePaymentFound(payment) {
     if (!payment || !payment.identifier) return;
     const txid = payment.transaction && payment.transaction.txid;
-    if (txid) {
-      fetch("/api/payments/complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paymentId: payment.identifier,
-          txid,
-          username: state.passport.username,
-        }),
-      }).catch(() => {});
+    if (!txid) return;
+    state.pendingIncompletePayment = { paymentId: payment.identifier, txid };
+    if (state.authenticated && state.sessionToken) {
+      resumePendingPayment();
     }
   }
 
@@ -191,66 +509,77 @@
       showToast(t("toastPreviewMode"), 3800);
       return;
     }
+    if (state.completingPayment && state.activePaymentSeq === state.sessionSeq) return;
 
-    const btn = document.getElementById("btnVerifyPi");
-    btn.disabled = true;
+    const mySeq = state.sessionSeq;
+    const myToken = state.sessionToken;
+    const myUsername = state.passport && state.passport.username;
+    const myVerified = Boolean(state.passport && state.passport.verified);
+    state.completingPayment = true;
+    state.activePaymentSeq = mySeq;
+    syncVerifyButtonState();
+
+    const releaseIfCurrent = () => {
+      if (mySeq !== state.sessionSeq) return;
+      state.completingPayment = false;
+      state.activePaymentSeq = null;
+      syncVerifyButtonState();
+    };
+
     try {
       window.Pi.createPayment(
         {
-          amount: 0.1,
-          memo: state.passport.verified
-            ? `ProofPass Credential Stamp (@${state.passport.username})`
-            : `ProofPass Identity Verification (@${state.passport.username})`,
+          amount: (window.PROOFPASS_NET ? window.PROOFPASS_NET.feeAmount : 0.1),
+          memo: myVerified
+            ? `ProofPass Credential Stamp (@${myUsername})`
+            : `ProofPass Identity Verification (@${myUsername})`,
           metadata: {
-            type: state.passport.verified ? "credential_stamp" : "identity_verify",
-            username: state.passport.username,
+            type: myVerified ? "credential_stamp" : "identity_verify",
+            username: myUsername,
           },
         },
         {
           onReadyForServerApproval: async (paymentId) => {
+            if (mySeq !== state.sessionSeq) return;
             showToast(t("toastVerifying"), 4000);
-            await fetch("/api/payments/approve", {
+            const approveRes = await fetch("/api/payments/approve", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${myToken}`,
+              },
               body: JSON.stringify({ paymentId }),
             });
+            if (mySeq !== state.sessionSeq) return;
+            if (!approveRes.ok) {
+              const errData = await approveRes.json().catch(() => ({}));
+              showToast((errData && errData.error) || t("toastError"), 4000);
+              releaseIfCurrent();
+              throw new Error((errData && errData.error) || "Payment approval rejected");
+            }
           },
           onReadyForServerCompletion: async (paymentId, txid) => {
-            const res = await fetch("/api/payments/complete", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                paymentId,
-                txid,
-                username: state.passport.username,
-                type: state.passport.verified ? "credential_stamp" : "identity_verify",
-                title: state.passport.verified
-                  ? "Verified Ecosystem Credential"
-                  : "Verified Pioneer Passport",
-              }),
-            });
-            const data = await res.json();
-            if (data.ok && data.passport) {
-              state.passport = data.passport;
-              renderPassport();
-              showToast(t("toastVerifiedOk"), 3600);
-            } else {
-              showToast(data.error || t("toastError"), 3600);
-            }
-            btn.disabled = false;
+            if (mySeq !== state.sessionSeq) return;
+            // Hand off lock cleanly to submitPaymentCompletion for the same sessionSeq
+            state.completingPayment = false;
+            state.activePaymentSeq = null;
+            await submitPaymentCompletion(paymentId, txid);
+            syncVerifyButtonState();
           },
           onCancel: () => {
-            btn.disabled = false;
+            releaseIfCurrent();
           },
           onError: () => {
+            if (mySeq !== state.sessionSeq) return;
             showToast(t("toastError"));
-            btn.disabled = false;
+            releaseIfCurrent();
           },
         }
       );
     } catch (_) {
+      if (mySeq !== state.sessionSeq) return;
       showToast(t("toastError"));
-      btn.disabled = false;
+      releaseIfCurrent();
     }
   }
 
@@ -330,6 +659,19 @@
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml((data && data.error) || t("toastError"))}</p></div>`;
       return;
     }
+    if (data.found === false || data.registered === false) {
+      const msg = state.lang === "ar" ? (data.message || t("unregisteredMsg")) : (data.messageEn || t("unregisteredMsg"));
+      const attBadge = data.attestation && data.attestation.signed === false
+        ? `<div style="margin-top:8px;"><span class="status-chip guest">${escapeHtml(t("attestationUnsigned"))}</span></div>`
+        : "";
+      area.innerHTML = `
+        <div class="glass-card">
+          <div style="font-weight:800;font-size:1.05rem;direction:ltr;margin-bottom:6px;">@${escapeHtml(data.username)}</div>
+          <p class="muted-note" style="margin:0;">${escapeHtml(msg)}</p>
+          ${attBadge}
+        </div>`;
+      return;
+    }
 
     const verifiedClass = data.verified ? "verified" : "unverified";
     const badgeText = data.verified ? t("verifiedBadge") : t("unverifiedBadge");
@@ -345,6 +687,7 @@
         </div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono">${escapeHtml(data.passportId)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${escapeHtml(data.trustScore)} / 100</span></div>
+        ${data.attestation && data.attestation.signed === false ? `<div class="kv-row"><span class="kv-key">Attestation</span><span class="kv-val"><span class="status-chip guest">${escapeHtml(t("attestationUnsigned"))}</span></span></div>` : ""}
         ${!data.found ? `<p class="muted-note" style="margin-top:8px;">${escapeHtml(t("notFoundPioneer"))}</p>` : ""}
       </div>
       <div class="glass-card">
@@ -363,7 +706,7 @@
       return;
     }
 
-    const rows = data.type === "transaction"
+    const rows = (data.kind === "transaction" || data.type === "transaction")
       ? `
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("statusLabel"))}</span><span class="kv-val">${data.successful ? "✓ OK" : "Failed"}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono">#${escapeHtml(data.ledger)}</span></div>
@@ -385,11 +728,11 @@
   }
 
   function renderAppAuditResult(data, area) {
-    if (!data || !data.ok || !data.audit) {
+    const a = data && (data.audit || (data.appName ? data : null));
+    if (!data || !data.ok || !a) {
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml((data && data.error) || t("toastError"))}</p></div>`;
       return;
     }
-    const a = data.audit;
     const mark = (ok) => (ok ? "✓" : "✕");
     area.innerHTML = `
       <div class="glass-card">
@@ -404,21 +747,24 @@
 
   async function tryLiveApi() {
     const pre = document.getElementById("apiJsonPreview");
-    const u = state.passport.username || "Pepe08087";
+    const u = (state.authenticated && state.passport.username) ? state.passport.username : "Pepe08087";
     pre.textContent = t("loading");
     try {
       const res = await fetch(`/api/v1/verify/${encodeURIComponent(u)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       pre.textContent = JSON.stringify(data, null, 2);
     } catch (_) {
       pre.textContent = JSON.stringify({
-        ok: true,
-        username: u,
-        verified: state.passport.verified,
-        passportId: state.passport.passportId,
-        trustScore: state.passport.trustScore,
-        network: "pi-testnet",
-        phase2SorobanReady: true,
+        ok: false,
+        error: t("apiConnectionError"),
+        network: (window.PROOFPASS_NET ? window.PROOFPASS_NET.network : "pi-testnet"),
+        phase2SorobanReady: false,
+        phase2Roadmap: {
+          status: "planned",
+          label: state.lang === "ar" ? "المرحلة الثانية · مخطط لها" : "Phase 2 · Planned",
+          items: ["NIST ML-DSA (Dilithium)", "Soroban Rust/WASM"],
+        },
       }, null, 2);
     }
   }
@@ -443,8 +789,22 @@
     });
 
     document.getElementById("btnConnectPi").addEventListener("click", authenticatePi);
-    document.getElementById("btnVerifyPi").addEventListener("click", startVerificationPayment);
+    document.getElementById("btnVerifyPi").addEventListener("click", () => {
+      if (!state.authenticated || !state.passport.username) {
+        authenticatePi();
+        return;
+      }
+      if (state.pendingVerificationPayment && state.pendingVerificationPayment.paymentId && state.pendingVerificationPayment.txid) {
+        resumePendingVerification();
+        return;
+      }
+      startVerificationPayment();
+    });
     document.getElementById("btnCopyVerifyLink").addEventListener("click", () => {
+      if (!state.authenticated || !state.passport.username) {
+        showToast(t("toastSignInFirst"), 3200);
+        return;
+      }
       copyText(getVerifyUrl(state.passport.username));
     });
 
@@ -487,14 +847,15 @@
     document.getElementById("btnCopyApi").addEventListener("click", () => {
       const origin = window.location.origin && window.location.origin !== "null"
         ? window.location.origin
-        : "https://proofpass-testnet.hriguisofiane.workers.dev";
-      copyText(`${origin}/api/v1/verify/${encodeURIComponent(state.passport.username)}`);
+        : ((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) ? "https://proofpass-mainnet.hriguisofiane.workers.dev" : "https://proofpass-testnet.hriguisofiane.workers.dev");
+      copyText(`${origin}/api/v1/verify/${encodeURIComponent((state.authenticated && state.passport.username) ? state.passport.username : "Pepe08087")}`);
     });
   }
 
   async function boot() {
     bindEvents();
     applyLanguage();
+    await loadServerConfig();
     await initPiSdk();
 
     const params = new URLSearchParams(window.location.search);
@@ -502,8 +863,6 @@
     if (verifyUser) {
       switchTab("verify");
       runVerifyLookup(verifyUser);
-    } else {
-      loadPublicPassportIntoCard(state.passport.username);
     }
   }
 

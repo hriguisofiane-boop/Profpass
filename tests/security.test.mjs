@@ -5,6 +5,11 @@ import fs from "node:fs";
 import vm from "node:vm";
 import worker from "../worker/index.js";
 
+function uiTimeout(callback, delay, ...args) {
+  const timer = setTimeout(callback, delay, ...args);
+  return delay > 10_000 ? timer.unref() : timer;
+}
+
 // Lightweight transactional in-memory D1 mock supporting ProofPass SQL queries & UNIQUE constraints
 function createMockD1() {
   const state = {
@@ -17,10 +22,28 @@ function createMockD1() {
     connectedApps: new Map(), // key: network|domain
   };
 
+  function countPaidStamps(s, username, uid, network) {
+    const isPaid = (row, type) => /^[a-f0-9]{64}$/i.test(row.txid || "") && row.amount_pi > 0
+      && ["identity_verify", "credential_stamp"].includes(type);
+    const allSettlements = [...s.settlements.values()];
+    const settled = allSettlements.filter((row) => row.username === username && row.pi_uid === uid
+      && row.payment_network === network && isPaid(row, row.purchase_type));
+    const legacy = s.credentials.filter((row) => row.username === username && (!row.payment_network || row.payment_network === network)
+      && isPaid(row, row.type) && !allSettlements.some((a) => a.txid === row.txid || a.payment_id === row.payment_id));
+    return new Set([...settled, ...legacy].map((row) => row.txid.toLowerCase())).size;
+  }
+
   function execOne(sql, args, s) {
     const q = sql.replace(/\s+/g, " ").trim();
 
-    if (/^CREATE TABLE|^ALTER TABLE/i.test(q)) return { success: true };
+    if (/^CREATE (TABLE|INDEX)|^ALTER TABLE/i.test(q)) return { success: true };
+
+    if (/^SELECT \( SELECT COUNT\(\*\) FROM/i.test(q)) {
+      const [username, uid, network] = args;
+      const active = [...s.connectedApps.values()].filter((app) => app.owner_pi_uid === uid
+        && app.network === network && app.status === "verified" && Number.isFinite(Date.parse(app.expires_at)));
+      return { paid_count: countPaidStamps(s, username, uid, network), ownership_expires_at: active.map((a) => a.expires_at).sort().at(-1) || null };
+    }
 
     if (/^SELECT \* FROM passports WHERE username = \?/i.test(q)) {
       const row = s.passports.get(String(args[0] || "").toLowerCase()) || null;
@@ -93,7 +116,8 @@ function createMockD1() {
     }
 
     if (/^UPDATE passports SET pi_uid = \?, verified = 1/i.test(q)) {
-      const [pi_uid, trust_score, txid, ledger_number, payment_id, amount_pi, proof_hash, pq_hash_sha512, updated_at, username] = args;
+      const [pi_uid, txid, ledger_number, payment_id, amount_pi, proof_hash, pq_hash_sha512, updated_at, username] = args;
+      const trust_score = 85;
       const row = s.passports.get(username.toLowerCase());
       if (row) {
         row.pi_uid = pi_uid;
@@ -173,29 +197,19 @@ function createMockD1() {
     if (/^INSERT INTO connected_apps/i.test(q)) {
       const [id, domain, network, app_name, app_url, owner_username, owner_pi_uid, verification_token, token_expires_at, https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at] = args;
       const key = `${network}|${domain}`;
-      if (s.connectedApps.has(key)) throw new Error("UNIQUE constraint failed: connected_apps");
-      s.connectedApps.set(key, {
-        id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
+      const existing = s.connectedApps.get(key);
+      if (existing?.status === "verified" && Date.parse(existing.expires_at) > Date.parse(updated_at)) {
+        return { success: true, meta: { changes: 0 } };
+      }
+      const row = existing || {};
+      Object.assign(row, {
+        id: existing?.id || id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
         status: "pending_ownership", verification_token, token_expires_at,
         verified_at: null, expires_at: null,
         https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at,
       });
-      return { success: true };
-    }
-
-    if (/^UPDATE connected_apps SET app_name = \?/i.test(q)) {
-      const [app_name, app_url, owner_username, owner_pi_uid, verification_token, token_expires_at, https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, updated_at, domain, network, nowIso] = args;
-      const row = s.connectedApps.get(`${network}|${domain}`);
-      const canOverwrite = row && (row.status !== "verified" || (row.expires_at && row.expires_at <= nowIso));
-      if (canOverwrite) {
-        Object.assign(row, {
-          app_name, app_url, owner_username, owner_pi_uid,
-          status: "pending_ownership", verification_token, token_expires_at,
-          https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, updated_at,
-        });
-        return { success: true, meta: { changes: 1 } };
-      }
-      return { success: true, meta: { changes: 0 } };
+      s.connectedApps.set(key, row);
+      return { success: true, meta: { changes: 1 } };
     }
 
     if (/^UPDATE connected_apps SET status = 'verified'/i.test(q)) {
@@ -208,7 +222,7 @@ function createMockD1() {
         row.network === network &&
         row.app_url === app_url &&
         String(row.owner_pi_uid) === String(owner_pi_uid) &&
-        row.status === "pending_ownership" &&
+        ["verified", "pending_ownership"].includes(row.status) &&
         row.verification_token === expectedToken &&
         row.token_expires_at &&
         row.token_expires_at > nowIso
@@ -705,7 +719,7 @@ async function runTests() {
   assert.ok(!i18nCode.includes("PQ-Ready"));
   assert.ok(!i18nCode.includes("مقاومة كمّية"));
   assert.ok(i18nCode.includes("Proof Hash · SHA-512"));
-  assert.ok(i18nCode.includes("بصمة إثبات · SHA-512"));
+  assert.ok(i18nCode.includes("بصمة إثبات"));
   assert.ok(!appCode.includes("phase2SorobanReady: true"), "phase2SorobanReady must NEVER be true");
   assert.ok(appCode.includes("apiConnectionError"), "Offline API preview must use apiConnectionError");
   assert.ok(appCode.includes("data.audit || (data.appName ? data : null)"), "renderAppAuditResult must support data.audit and flat fallback");
@@ -728,7 +742,7 @@ async function runTests() {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async () => { throw new Error("Network offline"); },
     console,
-    setTimeout,
+    setTimeout: uiTimeout,
     clearTimeout,
   };
   vm.createContext(uiCtx);
@@ -737,7 +751,7 @@ async function runTests() {
   vm.runInContext(hookedAppCode, uiCtx);
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
   assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "App Audit UI must render app name");
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ ١٠٠"), "App Audit UI must render trust score");
 
   await uiCtx.window.__testHooks.tryLiveApi();
   const offlinePreview = JSON.parse(domNodes.apiJsonPreview.textContent);
@@ -822,7 +836,7 @@ async function runTests() {
       },
       fetch: fetchImpl,
       console,
-      setTimeout,
+      setTimeout: uiTimeout,
       clearTimeout,
     };
     vm.createContext(sandbox);
@@ -1180,7 +1194,7 @@ async function runTests() {
   assert.equal(okVerify.json.status, "verified");
   assert.ok(okVerify.json.embedHtml.includes("https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"));
   assert.ok(okVerify.json.embedHtml.includes("https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg"));
-  assert.ok(okVerify.json.embedHtml.includes("✓ نطاق موثّق عبر ProofPass"));
+  assert.ok(okVerify.json.embedHtml.includes("✓ نطاق موثّق عبر بروف باس"));
 
   // App appears automatically in GET /api/v1/apps
   const listAfterVerify = await req("/api/v1/apps", testnetEnv);
@@ -1207,7 +1221,7 @@ async function runTests() {
   assert.equal(svgActiveRes.status, 200);
   assert.ok(svgActiveRes.headers.get("Content-Type").includes("image/svg+xml"));
   const svgActiveText = await svgActiveRes.text();
-  assert.ok(svgActiveText.includes("✓ نطاق موثّق عبر ProofPass"), "Active SVG badge must show verified Arabic label");
+  assert.ok(svgActiveText.includes("✓ نطاق موثّق عبر بروف باس"), "Active SVG badge must show verified Arabic label");
 
   // Simulate expiration -> status & SVG must automatically switch to "يحتاج إعادة تحقق"
   const liveRow = db._state.connectedApps.get("pi-testnet|live-now.hriguisofiane.workers.dev");
@@ -1251,7 +1265,7 @@ async function runTests() {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: workerBackedFetch,
     console,
-    setTimeout,
+    setTimeout: uiTimeout,
     clearTimeout,
   };
   vm.createContext(v62Sandbox);
@@ -1263,7 +1277,7 @@ async function runTests() {
   vm.runInContext(hookedV62, v62Sandbox);
 
   await v62Sandbox.window.__v62.runConnectAppScan();
-  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت 3 فحوصات تقنية"), "UI scan result must show 3 technical checks passed");
+  assert.ok(uiNodes.connectScanResult.innerHTML.includes("نجحت ٣ فحوصات تقنية"), "UI scan result must show 3 technical checks passed");
 
   await v62Sandbox.window.__v62.openPublicAppVerification("live-now.hriguisofiane.workers.dev");
   assert.ok(uiNodes.publicAppVerifyBody.innerHTML.includes("live-now.hriguisofiane.workers.dev"), "Public verification UI must render domain");
@@ -1392,7 +1406,7 @@ async function runTests() {
       localStorage: { getItem: (k) => (k === "proofpass_lang" ? lang : null), setItem() {}, removeItem() {} },
       fetch: workerBackedFetch,
       console,
-      setTimeout,
+      setTimeout: uiTimeout,
       clearTimeout,
     };
     vm.createContext(sb);
@@ -1413,7 +1427,7 @@ async function runTests() {
 
   // 22b: Clipboard permission denied (AR) -> shows manual-copy message & selectable readonly field with full badge HTML
   const clipDenyAr = createClipboardSandbox({ clipboard: { writeText: async () => { throw new Error("NotAllowedError"); } } }, "ar");
-  const sampleBadge = '<a href="https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"><img src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg" alt="✓ نطاق موثّق عبر ProofPass" height="36" /></a>';
+  const sampleBadge = '<a href="https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev"><img src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg" alt="✓ نطاق موثّق عبر بروف باس" height="36" /></a>';
   const rDenyAr = await clipDenyAr.sb.window.__clip.copyText(sampleBadge);
   assert.equal(rDenyAr.ok, false);
   assert.equal(rDenyAr.manual, true);
@@ -1482,7 +1496,136 @@ async function runTests() {
   assert.ok(svcHits >= 2, "Expected LIVE_NOW_SERVICE.fetch to handle same-account requests");
   console.log("PASS 24: Same-account LIVE_NOW_SERVICE binding passes 3/3 technical checks cleanly");
 
-  console.log("\nALL 24 V6.2 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+  // 25. v6.3 Dual Ownership (<meta name="proofpass-verify">) fallback + Trust Score +5 bonus + pinetHint
+  {
+    const metaDb = createMockD1();
+    const metaEnv = { ...testnetEnv, DB: metaDb };
+    let metaChallengeToken = "";
+    const origFetch25 = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-meta-dev", username: "MetaDevPi" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u.includes("demoapp.pinet.com")) {
+        return new Response("<html><head><title>PiNet Wrapper</title></head></html>", { status: 200 });
+      }
+      if (u === "https://meta-only.example.com/validation-key.txt") {
+        return new Response("ab".repeat(32), { status: 200 });
+      }
+      if (u === "https://meta-only.example.com/.well-known/proofpass-verification.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://meta-only.example.com" || u === "https://meta-only.example.com/") {
+        const metaLine = metaChallengeToken ? `<meta content="${metaChallengeToken}" name="proofpass-verify" />` : "";
+        return new Response(`<html><head><title>Meta App</title>${metaLine}<script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>`, { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      return origFetch25(url, opts);
+    };
+    try {
+      const pinetScan = await req("/api/v1/apps/scan", metaEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.241" },
+        body: { url: "https://demoapp.pinet.com" },
+      });
+      assert.equal(pinetScan.status, 200);
+      assert.equal(pinetScan.json.pinetHint, true);
+
+      const authRes = await req("/api/auth/pi", metaEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.242" },
+        body: { accessToken: "tok_meta_dev", user: { uid: "uid-meta-dev", username: "MetaDevPi" } },
+      });
+      assert.equal(authRes.status, 200, JSON.stringify(authRes.json));
+      const bearer = authRes.json.sessionToken;
+
+      const chRes = await req("/api/v1/apps/challenge", metaEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.242" },
+        body: { url: "https://meta-only.example.com" },
+      });
+      assert.equal(chRes.status, 200, JSON.stringify(chRes.json));
+      metaChallengeToken = chRes.json.verificationToken;
+      assert.ok(chRes.json.verificationMetaTag.includes(metaChallengeToken), "Challenge must return verificationMetaTag");
+
+      const verRes = await req("/api/v1/apps/verify-ownership", metaEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.242" },
+        body: { domain: "meta-only.example.com" },
+      });
+      assert.equal(verRes.status, 200, JSON.stringify(verRes.json));
+      assert.equal(verRes.json.verifiedVia, "meta");
+      assert.equal(verRes.json.status, "verified");
+      const passport = await req("/api/v1/verify/MetaDevPi", metaEnv);
+      assert.equal(passport.json.trustScore, 40);
+    } finally {
+      globalThis.fetch = origFetch25;
+    }
+  }
+  console.log("PASS 25: v6.3 <meta name='proofpass-verify'> fallback & pinetHint work cleanly");
+
+  // 26. v6.3 Cross-origin redirect block on <meta> fallback + UI hooks verification
+  {
+    const redirDb = createMockD1();
+    const redirEnv = { ...testnetEnv, DB: redirDb };
+    const origFetch26 = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-redir-dev", username: "RedirDevPi" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u === "https://redir-meta.example.com/validation-key.txt") {
+        return new Response("ef".repeat(32), { status: 200 });
+      }
+      if (u === "https://redir-meta.example.com") {
+        return new Response('<html><head><title>Redir App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>', { status: 200 });
+      }
+      if (u === "https://redir-meta.example.com/.well-known/proofpass-verification.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://redir-meta.example.com/") {
+        return new Response("", { status: 302, headers: { Location: "https://evil.example.org/" } });
+      }
+      return origFetch26(url, opts);
+    };
+    try {
+      const authRes = await req("/api/auth/pi", redirEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.243" },
+        body: { accessToken: "tok_redir_dev", user: { uid: "uid-redir-dev", username: "RedirDevPi" } },
+      });
+      const bearer = authRes.json.sessionToken;
+      const chRes = await req("/api/v1/apps/challenge", redirEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.243" },
+        body: { url: "https://redir-meta.example.com" },
+      });
+      assert.equal(chRes.status, 200);
+      const verRes = await req("/api/v1/apps/verify-ownership", redirEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.243" },
+        body: { domain: "redir-meta.example.com" },
+      });
+      assert.equal(verRes.status, 403, `Expected 403 on cross-origin meta redirect, got ${verRes.status}`);
+      assert.equal(verRes.json.crossOriginRedirect, true);
+    } finally {
+      globalThis.fetch = origFetch26;
+    }
+
+    const htmlSrc = fs.readFileSync("web/index.html", "utf8");
+    const appSrc = fs.readFileSync("web/app.js", "utf8");
+    assert.ok(htmlSrc.includes('id="btnSharePassport"'), "Missing #btnSharePassport");
+    assert.ok(htmlSrc.includes('id="ownershipMetaTagBox"'), "Missing #ownershipMetaTagBox");
+    assert.ok(htmlSrc.includes('id="btnCopyOwnershipMeta"'), "Missing #btnCopyOwnershipMeta");
+    assert.ok(htmlSrc.includes('class="legal-footer"'), "Missing .legal-footer");
+    assert.ok(htmlSrc.includes('data-static-app-key="live-now"'), "Missing static live-now dedupe key");
+    assert.ok(htmlSrc.includes('placeholder="https://your-app.com"'), "Missing clean placeholder");
+    assert.ok(appSrc.includes('params.get("connect")'), "Missing ?connect=1 deep-link");
+    assert.ok(appSrc.includes('autoSwitchApp') && appSrc.includes('autoSwitchChain'), "Missing auto-detect verify mode");
+  }
+  console.log("PASS 26: v6.3 cross-origin redirect blocked on <meta> fallback & all UI hooks verified");
+
+  console.log("\nALL 26 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

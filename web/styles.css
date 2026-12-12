@@ -408,7 +408,7 @@ html, body {
 /* Verify Tab Controls */
 .mode-pills {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 10px;
 }
@@ -795,4 +795,97 @@ html, body {
 .connect-step-box .pill {
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* v6.3 additions */
+.passport-secondary-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.connect-option-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+.pinet-hint-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.legal-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px 18px;
+  font-size: 0.78rem;
+  color: rgba(203, 213, 225, 0.75);
+}
+.legal-footer a {
+  color: #93c5fd;
+  text-decoration: none;
+}
+.legal-footer a:hover {
+  text-decoration: underline;
+}
+
+.score-details summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.score-details[open] summary {
+  margin-bottom: 8px;
+}
+
+.compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.compact-actions a {
+  text-decoration: none;
+}
+
+.proof-value {
+  min-width: 0;
+  max-width: 68%;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  font-family: ui-monospace, monospace;
+}
+
+.score-actions-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.score-action {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.score-action .btn {
+  align-self: start;
+  margin-top: auto;
+}
+
+#nodeVerifyHelp {
+  margin-bottom: 8px;
+}
+
+@media (min-width: 520px) {
+  .score-actions-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

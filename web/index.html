@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>ProofPass — Universal Verification Gateway</title>
-  <link rel="stylesheet" href="/styles.css?v=3.0.0" />
+  <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
+  <link rel="stylesheet" href="/styles.css?v=6.5-testnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -18,13 +18,13 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">ProofPass</div>
+          <div class="brand-title" data-i18n="brandName">بروف باس</div>
           <div class="brand-sub" data-i18n="brandSubtitle">بوابة التوثيق الشاملة</div>
         </div>
       </div>
       <div class="topbar-actions">
-        <span class="pill pill-net"><span class="dot-live"></span><span data-i18n="networkBadge">Testnet</span></span>
-        <button id="btnLang" class="btn-lang" type="button">EN</button>
+        <span class="pill pill-net"><span class="dot-live"></span><span data-i18n="networkBadge">شبكة الاختبار</span></span>
+        <button id="btnLang" class="btn-lang" type="button" data-i18n="languageSwitch">الإنجليزية</button>
       </div>
     </header>
 
@@ -35,13 +35,13 @@
           <div class="passport-top">
             <div>
               <div class="passport-kicker" data-i18n="cardTitle">جواز الثقة الرقمي</div>
-              <div id="ppUsername" class="passport-username">@Pioneer</div>
+              <div id="ppUsername" class="passport-username">رائد</div>
               <div>
-                <span id="ppBadge" class="status-chip guest" data-i18n="guestBadge">وضع الضيف • Guest Mode</span>
-                <div style="margin-top:6px;"><span id="ppPqBadge" class="pill pill-pq" data-i18n="pqBadge">🛡️ بصمة إثبات · SHA-512</span></div>
+                <span id="ppBadge" class="status-chip guest" data-i18n="guestBadge">وضع الضيف</span>
+                <div style="margin-top:6px;"><span id="ppPqBadge" class="pill pill-pq" data-i18n="pqBadge">🛡️ بصمة إثبات</span></div>
               </div>
             </div>
-            <button id="btnConnectPi" class="btn btn-glass btn-sm" type="button" data-i18n="connectPi">دخول Pi</button>
+            <button id="btnConnectPi" class="btn btn-glass btn-sm" type="button" data-i18n="connectPi">دخول باي</button>
           </div>
 
           <div class="passport-body">
@@ -61,15 +61,45 @@
 
             <div class="qr-wrap">
               <div id="ppQrContainer"></div>
-              <div id="ppQrCaption" class="qr-caption" data-i18n="qrLockedCaption">سجّل الدخول لفتح QR</div>
+              <div id="ppQrCaption" class="qr-caption" data-i18n="qrLockedCaption">سجّل الدخول لفتح رمز الاستجابة السريعة</div>
             </div>
           </div>
         </div>
       </div>
 
+      <details id="scoreDetails" class="glass-card score-details hidden">
+        <summary data-i18n="scoreBreakdownTitle">كيف حُسبت درجتي؟</summary>
+        <div id="scoreDetailsBody"></div>
+      </details>
+
+      <section id="scoreActions" class="glass-card" aria-labelledby="scoreActionsTitle">
+        <h2 id="scoreActionsTitle" class="section-title" data-i18n="scoreActionsTitle">ارفع نقاط الثقة</h2>
+        <div class="score-actions-grid">
+          <div class="eco-card score-action">
+            <div class="eco-head">
+              <strong data-i18n="scoreDomainCard">ربط التطبيق</strong>
+              <bdi id="scoreDomainPoints" class="pill ltr-num">+٥</bdi>
+            </div>
+            <p id="scoreDomainStatus" class="muted-note" aria-live="polite"></p>
+            <button id="btnScoreDomain" class="btn btn-glass btn-sm" type="button" data-i18n="linkApp">اربط تطبيقك</button>
+          </div>
+          <div class="eco-card score-action">
+            <div class="eco-head">
+              <strong data-i18n="scoreNodeCard">ربط عقدة باي</strong>
+              <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+٥</bdi>
+            </div>
+            <p class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
+            <button id="btnScoreNode" class="btn btn-glass btn-sm" type="button" data-i18n="nodeSubmit">افحص عقدتك</button>
+          </div>
+        </div>
+      </section>
+
       <div class="action-stack">
-        <button id="btnVerifyPi" class="btn btn-primary" type="button" data-i18n="guestSignInBtn">تسجيل الدخول عبر Pi</button>
-        <button id="btnCopyVerifyLink" class="btn btn-glass" type="button" data-i18n="btnCopyLink">نسخ رابط التوثيق</button>
+        <button id="btnVerifyPi" class="btn btn-primary" type="button" data-i18n="guestSignInBtn">تسجيل الدخول عبر باي</button>
+        <div class="passport-secondary-actions">
+          <button id="btnCopyVerifyLink" class="btn btn-glass" type="button" data-i18n="btnCopyLink">نسخ رابط التوثيق</button>
+          <button id="btnSharePassport" class="btn btn-glass" type="button" data-i18n="btnSharePassport">مشاركة الجواز</button>
+        </div>
       </div>
 
       <div class="glass-card">
@@ -89,38 +119,40 @@
         <h2 class="section-title" data-i18n="verifyHeading">التحقق العام وإثبات البلوكتشين</h2>
 
         <div class="mode-pills">
-          <button class="mode-btn active" data-mode="pioneer" type="button" data-i18n="modePioneer">رائد Pi</button>
+          <button class="mode-btn active" data-mode="pioneer" type="button" data-i18n="modePioneer">رائد باي</button>
           <button class="mode-btn" data-mode="chain" type="button" data-i18n="modeChain">معاملة / محفظة</button>
           <button class="mode-btn" data-mode="app" type="button" data-i18n="modeApp">فحص تطبيق</button>
+          <button class="mode-btn" data-mode="node" type="button" data-i18n="nodeMode">فحص عقدة</button>
         </div>
 
         <div id="chainSwitchRow" class="chain-switch hidden">
-          <button class="mode-btn active" data-chain="pi" type="button" data-i18n="chainPi">Pi Testnet</button>
-          <button class="mode-btn" data-chain="stellar" type="button" data-i18n="chainStellar">Stellar</button>
+          <button class="mode-btn active" data-chain="pi" type="button" data-i18n="chainPi">شبكة اختبار باي</button>
+          <button class="mode-btn" data-chain="stellar" type="button" data-i18n="chainStellar">ستيلار</button>
         </div>
 
+        <p id="nodeVerifyHelp" class="muted-note hidden" data-i18n="nodeKeyHint">انسخ المفتاح العام من قسم العقدة في تطبيق باي للكمبيوتر.</p>
         <div class="search-row">
-          <input id="verifyInput" class="input-field" type="text" placeholder="أدخل اسم مستخدم Pi" />
+          <input id="verifyInput" class="input-field" type="text" placeholder="أدخل اسم مستخدم باي" />
           <button id="btnRunVerify" class="btn btn-primary btn-sm" type="button" data-i18n="btnSearch">فحص الآن</button>
         </div>
       </div>
 
-      <div id="verifyResultArea"></div>
+      <div id="verifyResultArea" aria-live="polite"></div>
     </section>
 
     <!-- TAB 3: ECOSYSTEM + API -->
     <section id="tab-ecosystem" class="tab-panel">
       <div class="eco-stats-grid">
         <div class="eco-stat-box">
-          <div id="statVerified" class="eco-stat-num">1</div>
+          <div id="statVerified" class="eco-stat-num">—</div>
           <div class="eco-stat-lbl" data-i18n="statVerified">رواد موثّقون</div>
         </div>
         <div class="eco-stat-box">
-          <div id="statCreds" class="eco-stat-num">1</div>
+          <div id="statCreds" class="eco-stat-num">—</div>
           <div class="eco-stat-lbl" data-i18n="statCreds">شهادات مصدرة</div>
         </div>
         <div class="eco-stat-box">
-          <div id="statAudits" class="eco-stat-num">2</div>
+          <div id="statAudits" class="eco-stat-num">—</div>
           <div class="eco-stat-lbl" data-i18n="statAudits">تطبيقات مفحوصة</div>
         </div>
       </div>
@@ -134,7 +166,13 @@
         <div id="publicAppVerifyBody"></div>
       </div>
 
-      <!-- CONNECT YOUR APP WIZARD (v6.2) -->
+      <div id="myAppsCard" class="glass-card">
+        <h2 class="section-title" data-i18n="myAppsTitle">تطبيقاتي</h2>
+        <button id="btnMyAppsSignIn" class="btn btn-glass btn-sm" type="button" data-i18n="myAppsSignIn">سجّل الدخول لعرض تطبيقاتك</button>
+        <div id="myAppsList" aria-live="polite"></div>
+      </div>
+
+      <!-- CONNECT YOUR APP WIZARD -->
       <div class="glass-card" id="connectAppCard">
         <h2 class="section-title" data-i18n="connectAppTitle">اربط تطبيقك بـ ProofPass</h2>
         <p class="muted-note" data-i18n="connectAppSubtitle">افحص تطبيقك، أثبت ملكية النطاق، واحصل على شارة تحقق جاهزة لصفحتك في خطوات بسيطة.</p>
@@ -142,7 +180,7 @@
         <!-- Step 1: Scan App -->
         <div id="connectStepScan">
           <div class="search-row" style="margin-top:8px;">
-            <input id="connectAppUrlInput" class="input-field" type="url" dir="ltr" placeholder="https://live-now.hriguisofiane.workers.dev" />
+            <input id="connectAppUrlInput" class="input-field" type="url" dir="ltr" placeholder="https://your-app.com" />
             <button id="btnScanConnectApp" class="btn btn-primary btn-sm" type="button" data-i18n="btnScanApp">افحص التطبيق</button>
           </div>
           <div id="connectScanResult" class="connect-result-box hidden"></div>
@@ -154,14 +192,19 @@
             <strong data-i18n="ownershipTitle">إثبات ملكية النطاق</strong>
             <span class="pill pill-warn" data-i18n="statusPendingOwnership">بانتظار إثبات الملكية</span>
           </div>
-          <p class="muted-note" data-i18n="ownershipDesc">أنشئ الملف التالي على نطاق تطبيقك وضع فيه رمز التحقق أدناه، ثم اضغط «تحقّق الآن»:</p>
+          <p class="muted-note" data-i18n="ownershipDesc">أثبت الملكية بإحدى الطريقتين أدناه، ثم اضغط «تحقّق الآن»:</p>
+          <div class="connect-option-label" data-i18n="ownershipOpt1">الطريقة 1 — ملف /.well-known (موصى به)</div>
           <div class="mono connect-code-line" id="ownershipFilePathBox">/.well-known/proofpass-verification.txt</div>
           <div class="mono connect-code-line" id="ownershipTokenBox"></div>
+          <div class="connect-option-label" data-i18n="ownershipOpt2">الطريقة 2 — وسم Meta داخل &lt;head&gt; الصفحة الرئيسية</div>
+          <div class="mono connect-code-line" id="ownershipMetaTagBox"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <button id="btnCopyOwnershipToken" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyToken">نسخ رمز التحقق</button>
+            <button id="btnCopyOwnershipMeta" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyMeta">نسخ وسم Meta</button>
             <button id="btnVerifyOwnershipNow" class="btn btn-primary btn-sm" type="button" data-i18n="btnVerifyNow">تحقّق الآن</button>
           </div>
-          <div id="ownershipStatusMsg" class="muted-note" style="margin-top:8px;"></div>
+          <div class="kv-row"><span class="kv-key" data-i18n="ownershipTokenExpires">انتهاء رمز التحقق</span><bdi id="ownershipTokenExpiry" class="kv-val"></bdi></div>
+          <div id="ownershipStatusMsg" class="muted-note" role="status"></div>
         </div>
 
         <!-- Step 3: App Connected + Copyable Badge -->
@@ -199,7 +242,7 @@
                 <text x="14" y="20" fill="#cbd5e1" font-family="monospace" font-size="8.5">&lt;footer&gt; ... &lt;a href="..."&gt;&lt;img ... /&gt;&lt;/a&gt;</text>
                 <rect x="34" y="32" width="152" height="26" rx="13" fill="#0f172a" stroke="#22c55e" stroke-width="1.4"/>
                 <circle cx="48" cy="45" r="3.5" fill="#34d399"/>
-                <text x="116" y="48.5" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5">✓ Verified by ProofPass</text>
+                <text x="116" y="48.5" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5" data-i18n="guideBadgeTitle">نطاق موثّق</text>
               </svg>
               <p class="muted-note" style="margin:6px 0 0;" data-i18n="guideStep2Text">2. الصق سطر الشارة داخل التذييل (Footer) أو صفحة «حول التطبيق»، أو أضف رابط التحقق كزر.</p>
             </div>
@@ -211,9 +254,9 @@
         <h2 class="section-title" data-i18n="ecoAppsTitle">التطبيقات المرتبطة بـ ProofPass</h2>
         <div id="connectedAppsDynamicList"></div>
 
-        <div class="eco-card">
+        <div class="eco-card" data-static-app-key="live-now">
           <div class="eco-head">
-            <div class="eco-name">LIVE NOW</div>
+            <div class="eco-name" data-i18n="liveNowName">لايف ناو</div>
             <span class="pill pill-net" data-i18n="statusConnected">متصل</span>
           </div>
           <p class="muted-note" data-i18n="liveNowDesc">بث مباشر، راديو، غرف صوتية، وشارة رائد موثّق عبر ProofPass</p>
@@ -223,9 +266,9 @@
           </div>
         </div>
 
-        <div class="eco-card" style="margin-bottom:0;">
+        <div class="eco-card" data-static-app-key="luxswap" style="margin-bottom:0;">
           <div class="eco-head">
-            <div class="eco-name">LuxSwap</div>
+            <div class="eco-name" data-i18n="luxSwapName">لوكس سواب</div>
             <span class="pill pill-net" data-i18n="statusConnected">متصل</span>
           </div>
           <p class="muted-note" data-i18n="luxSwapDesc">سوق المنتجات الفاخرة على Pi مع فحص موثوقية البائع والمشتري</p>
@@ -261,10 +304,16 @@
         <p class="muted-note" data-i18n="phase2Desc">المرحلة الثانية (مخطط لها): دمج تواقيع NIST ML-DSA وعقود Soroban الذكية (Rust/WASM) بعد اكتمال الاختبار.</p>
       </div>
     </section>
+
+    <footer class="legal-footer" aria-label="روابط السياسات" data-i18n-aria="legalNav">
+      <a href="/privacy.html" data-i18n="footerPrivacy">سياسة الخصوصية</a>
+      <span aria-hidden="true">·</span>
+      <a href="/terms.html" data-i18n="footerTerms">شروط الاستخدام</a>
+    </footer>
   </div>
 
   <!-- Bottom Tab Navigation -->
-  <nav class="bottom-nav" aria-label="Main navigation">
+  <nav class="bottom-nav" aria-label="التنقل الرئيسي" data-i18n-aria="mainNav">
     <button class="nav-btn active" data-tab="passport" type="button">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="11" r="2.2"/><path d="M14 10h4M14 14h4"/></svg>
       <span data-i18n="tabPassport">جوازي</span>
@@ -288,8 +337,8 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.2-testnet"></script>
+  <script src="/i18n.js?v=6.5-testnet"></script>
   <script src="/qr.js?v=3.0.0"></script>
-  <script src="/app.js?v=6.2-testnet"></script>
+  <script src="/app.js?v=6.5-testnet"></script>
 </body>
 </html>

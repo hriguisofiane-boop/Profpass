@@ -10,6 +10,8 @@
     apiPreviewOffline: false,
     chain: "pi",
     piReady: false,
+    piSdkAuthed: false,
+    authenticatingPi: false,
     authenticated: false,
     sessionToken: null,
     piUid: null,
@@ -127,7 +129,7 @@
   function syncVerifyButtonState() {
     const btn = document.getElementById("btnVerifyPi");
     if (!btn) return;
-    btn.disabled = Boolean(state.completingPayment && state.activePaymentSeq === state.sessionSeq);
+    btn.disabled = Boolean(state.authenticatingPi || (state.completingPayment && state.activePaymentSeq === state.sessionSeq));
   }
 
   function resetSessionPaymentState() {
@@ -673,19 +675,24 @@
   async function authenticatePi() {
     if (!state.piReady || typeof window.Pi === "undefined") {
       showToast(t("toastPreviewMode"), 3600);
-      return;
+      return false;
     }
+    if (state.authenticatingPi) return false;
+    state.authenticatingPi = true;
+    syncVerifyButtonState();
 
     try {
       const auth = await window.Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
       if (!auth || !auth.accessToken) {
+        state.piSdkAuthed = false;
         state.authenticated = false;
         state.sessionToken = null;
         resetPrivateAppState();
         renderPassport();
         showToast(t("toastAuthRequired"), 3800);
-        return;
+        return false;
       }
+      state.piSdkAuthed = true;
       const res = await fetch("/api/auth/pi", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -695,28 +702,35 @@
       if (!res.ok || !data.ok || !data.passport || !data.sessionToken) {
         resetSessionPaymentState();
         clearBrowserSession();
+        state.piSdkAuthed = false;
         state.authenticated = false;
         state.sessionToken = null;
         state.piUid = null;
         resetPrivateAppState();
         renderPassport();
         showToast(t(backendErrorKey(res.status, "toastAuthRequired", data)), 4000);
-        return;
+        return false;
       }
       const pendingSdkPayment = state.pendingIncompletePayment;
       const mySeq = applyAuthenticatedSession(data);
       await restorePendingPaymentsAfterLogin();
-      if (mySeq !== state.sessionSeq) return;
+      if (mySeq !== state.sessionSeq) return false;
       if (pendingSdkPayment) {
         state.pendingIncompletePayment = pendingSdkPayment;
         await resumePendingPayment();
       }
+      return true;
     } catch (_) {
+      state.piSdkAuthed = false;
       state.authenticated = false;
       state.sessionToken = null;
       resetPrivateAppState();
       renderPassport();
       showToast(t("toastAuthRequired"), 3800);
+      return false;
+    } finally {
+      state.authenticatingPi = false;
+      syncVerifyButtonState();
     }
   }
 
@@ -736,6 +750,19 @@
       return;
     }
     if (state.completingPayment && state.activePaymentSeq === state.sessionSeq) return;
+
+    if (!state.piSdkAuthed) {
+      const authed = await authenticatePi();
+      if (!authed || !state.authenticated || !state.sessionToken || !state.piSdkAuthed) {
+        return;
+      }
+      if (state.pendingVerificationPayment && state.pendingVerificationPayment.paymentId && state.pendingVerificationPayment.txid) {
+        return;
+      }
+      if (state.completingPayment && state.activePaymentSeq === state.sessionSeq) {
+        return;
+      }
+    }
 
     const mySeq = state.sessionSeq;
     const myToken = state.sessionToken;

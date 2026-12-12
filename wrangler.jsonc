@@ -12,7 +12,7 @@
     "PI_API_BASE": "https://api.minepi.com/v2",
     "PI_HORIZON_URL": "https://api.mainnet.minepi.com",
     "STELLAR_HORIZON_URL": "https://horizon.stellar.org",
-    "PROOFPASS_FEE_PI": "0.1"
+    "PROOFPASS_FEE_PI": "0.01"
   },
   "d1_databases": [
     {

@@ -1112,18 +1112,18 @@ html, body {
 }
 
 /* === ProofPass v6.6.1 Additions (Compact Score Actions, LTR Wrappable Guide, Active Nav Dot) === */
-.score-action-compact {
-  display: flex;
+.score-action.score-action-compact {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
   padding: 12px 14px;
+  text-align: start;
 }
 
 .score-action-info {
-  flex: 1 1 150px;
   min-inline-size: 0;
+  text-align: start;
 }
 
 .score-action-info strong {
@@ -1142,11 +1142,13 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 7px;
-  flex: 0 0 auto;
+  justify-content: center;
+  gap: 6px;
 }
 
 .score-action-cta .btn {
+  margin-top: 0 !important;
+  width: auto !important;
   white-space: nowrap;
 }
 

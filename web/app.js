@@ -208,7 +208,7 @@
       });
       await restorePendingPaymentsAfterLogin();
       if (data.passport.username) {
-        showToast(String(t("sessionActiveToast")).replace("{user}", data.passport.username), 2600);
+        showToast(String(t("sessionActiveToast")).replace("@{user}", `\u2066@${data.passport.username}\u2069`).replace("{user}", data.passport.username), 2600);
       }
       return true;
     } catch (_) {

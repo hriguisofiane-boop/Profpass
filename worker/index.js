@@ -2152,7 +2152,9 @@ async function handleListConnectedApps(env, rlHeaders) {
     const res = await env.DB.prepare(
       "SELECT * FROM connected_apps WHERE network = ? AND status = 'verified' ORDER BY verified_at DESC LIMIT 50"
     ).bind(cfg.network).all();
-    apps = (res && Array.isArray(res.results) ? res.results : []).map((r) => formatConnectedAppRow(r, env));
+    apps = (res && Array.isArray(res.results) ? res.results : [])
+      .filter((r) => computeEffectiveAppStatus(r) === "verified")
+      .map((r) => formatConnectedAppRow(r, env));
   }
   return jsonResponse({ ok: true, network: cfg.network, apps }, 200, rlHeaders);
 }

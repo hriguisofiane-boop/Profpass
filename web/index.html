@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.6-testnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.6.1-testnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -136,21 +136,25 @@
       <section id="scoreActions" class="glass-card" aria-labelledby="scoreActionsTitle">
         <h2 id="scoreActionsTitle" class="section-title" data-i18n="scoreActionsTitle">ارفع نقاط الثقة</h2>
         <div class="score-actions-grid">
-          <div class="eco-card score-action">
-            <div class="eco-head">
+          <div class="eco-card score-action score-action-compact">
+            <div class="score-action-info">
               <strong data-i18n="scoreDomainCard">ربط التطبيق</strong>
+              <p id="scoreDomainStatus" class="muted-note" aria-live="polite"></p>
+            </div>
+            <div class="score-action-cta">
               <bdi id="scoreDomainPoints" class="pill ltr-num">+5</bdi>
+              <button id="btnScoreDomain" class="btn btn-glass btn-sm" type="button" data-i18n="linkApp">اربط تطبيقك</button>
             </div>
-            <p id="scoreDomainStatus" class="muted-note" aria-live="polite"></p>
-            <button id="btnScoreDomain" class="btn btn-glass btn-sm" type="button" data-i18n="linkApp">اربط تطبيقك</button>
           </div>
-          <div class="eco-card score-action">
-            <div class="eco-head">
+          <div class="eco-card score-action score-action-compact">
+            <div class="score-action-info">
               <strong data-i18n="scoreNodeCard">ربط عقدة باي</strong>
-              <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+5</bdi>
+              <p class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
             </div>
-            <p class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
-            <button id="btnScoreNode" class="btn btn-glass btn-sm" type="button" data-i18n="nodeSubmit">افحص عقدتك</button>
+            <div class="score-action-cta">
+              <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+5</bdi>
+              <button id="btnScoreNode" class="btn btn-glass btn-sm" type="button" data-i18n="nodeSubmit">افحص عقدتك</button>
+            </div>
           </div>
         </div>
       </section>
@@ -294,24 +298,19 @@
           <summary class="guide-summary" data-i18n="guideToggleTitle">دليل مصوّر سريع: أين تضع الرمز والشارة؟</summary>
           <div class="guide-grid">
             <div class="guide-step-card">
-              <svg class="guide-svg" viewBox="0 0 220 72" aria-hidden="true">
-                <rect x="2" y="2" width="216" height="68" rx="10" fill="#0b1224" stroke="#38bdf8" stroke-opacity="0.45"/>
-                <rect x="12" y="12" width="196" height="16" rx="4" fill="#1e293b"/>
-                <text x="20" y="23" fill="#38bdf8" font-family="monospace" font-size="9">/.well-known/proofpass-verification.txt</text>
-                <rect x="12" y="36" width="196" height="24" rx="4" fill="#0f172a" stroke="#22c55e" stroke-opacity="0.5"/>
-                <text x="20" y="51" fill="#34d399" font-family="monospace" font-size="9">proofpass-verify=a8f9c2...</text>
-              </svg>
-              <p class="muted-note" style="margin:6px 0 0;" data-i18n="guideStep1Text">1. أنشئ ملف proofpass-verification.txt داخل مجلد .well-known في موقعك والصق الرمز داخله.</p>
+              <div class="guide-code-label" data-i18n="guidePathLabel">مسار ملف التحقق</div>
+              <code class="guide-code guide-code-path" dir="ltr">/.well-known/proofpass-verification.txt</code>
+              <div class="guide-code-label" data-i18n="guideTokenLabel">مثال رمز التحقق</div>
+              <code class="guide-code guide-code-token" dir="ltr">proofpass-verify=a8f9c2e4b7d1036f5e8a9c1b2d4f6081</code>
+              <p class="muted-note" style="margin:8px 0 0;" data-i18n="guideStep1Text">1. أنشئ ملف proofpass-verification.txt داخل مجلد .well-known في موقعك والصق الرمز داخله.</p>
             </div>
             <div class="guide-step-card">
-              <svg class="guide-svg" viewBox="0 0 220 72" aria-hidden="true">
-                <rect x="2" y="2" width="216" height="68" rx="10" fill="#0b1224" stroke="#a855f7" stroke-opacity="0.45"/>
-                <text x="14" y="20" fill="#cbd5e1" font-family="monospace" font-size="8.5">&lt;footer&gt; ... &lt;a href="..."&gt;&lt;img ... /&gt;&lt;/a&gt;</text>
-                <rect x="34" y="32" width="152" height="26" rx="13" fill="#0f172a" stroke="#22c55e" stroke-width="1.4"/>
-                <circle cx="48" cy="45" r="3.5" fill="#34d399"/>
-                <text x="116" y="48.5" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="9.5" data-i18n="guideBadgeTitle">نطاق موثّق</text>
-              </svg>
-              <p class="muted-note" style="margin:6px 0 0;" data-i18n="guideStep2Text">2. الصق سطر الشارة داخل التذييل (Footer) أو صفحة «حول التطبيق»، أو أضف رابط التحقق كزر.</p>
+              <div class="guide-code-label" data-i18n="guideBadgeCodeLabel">مثال سطر HTML للشارة</div>
+              <code class="guide-code guide-code-html" dir="ltr">&lt;a href="https://proofpass-testnet.hriguisofiane.workers.dev/?app=your-app.com" target="_blank" rel="noopener noreferrer"&gt;&lt;img src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/your-app.com.svg" alt="Verified Domain" height="36" /&gt;&lt;/a&gt;</code>
+              <div class="guide-badge-preview">
+                <span class="guide-badge-pill"><span class="dot-live" aria-hidden="true"></span><span data-i18n="guideBadgeTitle">نطاق موثّق</span></span>
+              </div>
+              <p class="muted-note" style="margin:8px 0 0;" data-i18n="guideStep2Text">2. الصق سطر الشارة داخل التذييل (Footer) أو صفحة «حول التطبيق»، أو أضف رابط التحقق كزر.</p>
             </div>
           </div>
         </details>
@@ -320,30 +319,6 @@
       <div class="glass-card">
         <h2 class="section-title" data-i18n="ecoAppsTitle">التطبيقات المرتبطة بـ ProofPass</h2>
         <div id="connectedAppsDynamicList"></div>
-
-        <div class="eco-card" data-static-app-key="live-now">
-          <div class="eco-head">
-            <div class="eco-name" data-i18n="liveNowName">لايف ناو</div>
-            <span class="pill pill-net" data-i18n="statusConnected">متصل</span>
-          </div>
-          <p class="muted-note" data-i18n="liveNowDesc">بث مباشر، راديو، غرف صوتية، وشارة رائد موثّق عبر ProofPass</p>
-          <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;">
-            <span class="mono">livenow2769.pinet.com</span>
-            <button class="btn btn-glass btn-sm btn-quick-audit" data-url="https://livenow2769.pinet.com" type="button" data-i18n="btnAuditQuick">فحص أمان</button>
-          </div>
-        </div>
-
-        <div class="eco-card" data-static-app-key="luxswap" style="margin-bottom:0;">
-          <div class="eco-head">
-            <div class="eco-name" data-i18n="luxSwapName">لوكس سواب</div>
-            <span class="pill pill-net" data-i18n="statusConnected">متصل</span>
-          </div>
-          <p class="muted-note" data-i18n="luxSwapDesc">سوق المنتجات الفاخرة على Pi مع فحص موثوقية البائع والمشتري</p>
-          <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;">
-            <span class="mono">luxswap-mainnet.netlify.app</span>
-            <button class="btn btn-glass btn-sm btn-quick-audit" data-url="https://luxswap-mainnet.netlify.app" type="button" data-i18n="btnAuditQuick">فحص أمان</button>
-          </div>
-        </div>
       </div>
 
       <div class="glass-card">
@@ -382,15 +357,37 @@
   <!-- Bottom Tab Navigation -->
   <nav class="bottom-nav" aria-label="التنقل الرئيسي" data-i18n-aria="mainNav">
     <button class="nav-btn active" data-tab="passport" type="button">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="11" r="2.2"/><path d="M14 10h4M14 14h4"/></svg>
+      <svg class="nav-icon-passport" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 5.5L16.5 3.5V5.5"/>
+        <rect x="5" y="5.5" width="13.5" height="16" rx="2.2"/>
+        <circle cx="11.75" cy="12" r="3.2"/>
+        <path d="M8.6 12h6.3M11.75 8.8c1 1.1 1 5.3 0 6.4M11.75 8.8c-1 1.1-1 5.3 0 6.4"/>
+        <path d="M9.2 18h5.1"/>
+      </svg>
       <span data-i18n="tabPassport">جوازي</span>
     </button>
     <button class="nav-btn" data-tab="verify" type="button">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+      <svg class="nav-icon-verify" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8"/>
+        <path d="M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8"/>
+        <path d="M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16"/>
+        <path d="M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>
+        <path d="M12 7.2L8.2 8.8v3.1c0 2.5 1.6 4.6 3.8 5.4 2.2-.8 3.8-2.9 3.8-5.4V8.8L12 7.2Z"/>
+        <path d="M10.2 12.1l1.2 1.2 2.5-2.6"/>
+      </svg>
       <span data-i18n="tabVerify">فحص</span>
     </button>
     <button class="nav-btn" data-tab="ecosystem" type="button">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2z"/><path d="M12 12l8-4.5M12 12v10M12 12L4 7.5"/></svg>
+      <svg class="nav-icon-ecosystem" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.6"/>
+        <path d="M10.1 10.7h3.8M11 10.7v2.9M13 10.7v2.9"/>
+        <circle cx="12" cy="3.2" r="1.4"/><line x1="12" y1="4.6" x2="12" y2="7.4"/>
+        <circle cx="12" cy="20.8" r="1.4"/><line x1="12" y1="16.6" x2="12" y2="19.4"/>
+        <circle cx="4.4" cy="7.6" r="1.4"/><line x1="5.6" y1="8.3" x2="8" y2="9.7"/>
+        <circle cx="19.6" cy="7.6" r="1.4"/><line x1="18.4" y1="8.3" x2="16" y2="9.7"/>
+        <circle cx="4.4" cy="16.4" r="1.4"/><line x1="5.6" y1="15.7" x2="8" y2="14.3"/>
+        <circle cx="19.6" cy="16.4" r="1.4"/><line x1="18.4" y1="15.7" x2="16" y2="14.3"/>
+      </svg>
       <span data-i18n="tabEcosystem">النظام البيئي</span>
     </button>
   </nav>
@@ -437,8 +434,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.6-testnet"></script>
+  <script src="/i18n.js?v=6.6.1-testnet"></script>
   <script src="/qr.js?v=3.0.0"></script>
-  <script src="/app.js?v=6.6-testnet"></script>
+  <script src="/app.js?v=6.6.1-testnet"></script>
 </body>
 </html>

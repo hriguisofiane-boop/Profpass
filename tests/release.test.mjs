@@ -303,6 +303,39 @@ try {
   assert.equal(downgraded.trustScore, 85);
   assert.equal(downgraded.trustScoreDetails.domainNeedsReverification, true);
   console.log("PASS 34: Ranking lookup distinguishes invalid, listed, unlisted and unavailable keys without crediting a bonus");
+
+  // PASS 35: LuxSwap pending / verified / expired consistency across /api/v1/apps, /api/v1/apps/mine, and /api/v1/apps/:domain
+  {
+    const luxDomain = "luxswap-mainnet.netlify.app";
+    const luxApp = makeApp(luxDomain);
+    const authRes = await api("/api/auth/pi", { method: "POST", body: { accessToken: "owner" } });
+    const bearer = authRes.json.sessionToken;
+
+    const ch = await api("/api/v1/apps/challenge", { method: "POST", token: bearer, body: { url: `https://${luxDomain}` } });
+    assert.equal(ch.status, 200);
+    luxApp.proof = ch.json.verificationToken;
+
+    const listPending = await api("/api/v1/apps");
+    assert.equal(listPending.json.apps.some((a) => a.domain === luxDomain), false);
+    const pubPending = await api(`/api/v1/apps/${luxDomain}`);
+    assert.equal(pubPending.json.app.status, "pending_ownership");
+    const minePending = await api("/api/v1/apps/mine", { token: bearer });
+    assert.equal(minePending.json.apps.find((a) => a.domain === luxDomain)?.status, "pending_ownership");
+
+    const ver = await api("/api/v1/apps/verify-ownership", { method: "POST", token: bearer, body: { domain: luxDomain } });
+    assert.equal(ver.status, 200);
+    const listVerified = await api("/api/v1/apps");
+    assert.equal(listVerified.json.apps.some((a) => a.domain === luxDomain && a.status === "verified"), true);
+
+    sqlite.prepare("UPDATE connected_apps SET expires_at = ? WHERE domain = ?").run(expired, luxDomain);
+    const listExpired = await api("/api/v1/apps");
+    assert.equal(listExpired.json.apps.some((a) => a.domain === luxDomain), false);
+    const pubExpired = await api(`/api/v1/apps/${luxDomain}`);
+    assert.equal(pubExpired.json.app.status, "needs_reverification");
+    const mineExpired = await api("/api/v1/apps/mine", { token: bearer });
+    assert.equal(mineExpired.json.apps.find((a) => a.domain === luxDomain)?.status, "needs_reverification");
+  }
+  console.log("PASS 35: LuxSwap pending, verified & expired states stay consistent across public list, My Apps & verification page");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

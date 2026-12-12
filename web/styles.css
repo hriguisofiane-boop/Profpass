@@ -1110,3 +1110,128 @@ html, body {
   text-decoration: none;
   font-weight: 700;
 }
+
+/* === ProofPass v6.6.1 Additions (Compact Score Actions, LTR Wrappable Guide, Active Nav Dot) === */
+.score-action-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+
+.score-action-info {
+  flex: 1 1 150px;
+  min-inline-size: 0;
+}
+
+.score-action-info strong {
+  display: block;
+  font-size: 0.94rem;
+  margin-bottom: 3px;
+}
+
+.score-action-info .muted-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.score-action-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.score-action-cta .btn {
+  white-space: nowrap;
+}
+
+.guide-code-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin: 6px 0 4px;
+}
+
+.guide-code-label:first-child {
+  margin-top: 0;
+}
+
+.guide-code {
+  display: block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(11, 18, 36, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.guide-code-token {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.guide-code-html {
+  color: #e2e8f0;
+  border-color: rgba(168, 85, 247, 0.38);
+}
+
+.guide-badge-preview {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.guide-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1.4px solid rgba(34, 197, 94, 0.7);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+#publicAppVerifyBody .eco-head,
+#connectedAppsDynamicList .eco-head {
+  flex-wrap: wrap;
+}
+
+#publicAppVerifyBody .eco-head > .pill,
+#connectedAppsDynamicList .eco-head > .pill {
+  display: inline-block;
+  flex: none;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  border-radius: 8px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.bottom-nav .nav-btn.active::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
+  margin-top: 2px;
+}

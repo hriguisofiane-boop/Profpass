@@ -1028,7 +1028,7 @@
     area.innerHTML = `
       <div class="glass-card">
         <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="pill pill-net ltr-num">${numberText(a.trustScore)} / ${numberText(100)}</span></h3>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(a.appName)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(a.piSdkOk)}</span></div>
@@ -1107,6 +1107,35 @@
   }
 
 
+  const KNOWN_APP_NAMES = {
+    "live-now.hriguisofiane.workers.dev": { ar: "مباشر الآن", en: "LIVE NOW" },
+    "live-now-mainnet.hriguisofiane.workers.dev": { ar: "مباشر الآن", en: "LIVE NOW" },
+    "livenow2769.pinet.com": { ar: "مباشر الآن", en: "LIVE NOW" },
+    "luxswap-mainnet.netlify.app": { ar: "لوكس سواب", en: "LuxSwap" },
+    "luxswap.netlify.app": { ar: "لوكس سواب", en: "LuxSwap" },
+    "luxswap.pinet.com": { ar: "لوكس سواب", en: "LuxSwap" },
+  };
+
+  function formatDisplayAppName(domain, rawName) {
+    const cleanDomain = String(domain || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/.*$/, "");
+    const known = KNOWN_APP_NAMES[cleanDomain];
+    if (known) {
+      return state.lang === "en" ? known.en : known.ar;
+    }
+    const candidate = String(rawName || "").trim();
+    if (candidate) {
+      const hasArabic = /[\u0600-\u06FF]/.test(candidate);
+      const hasLatin = /[A-Za-z]/.test(candidate);
+      if (state.lang === "ar" && hasArabic) return candidate;
+      if (state.lang === "en" && hasLatin && !hasArabic) return candidate;
+    }
+    return cleanDomain || candidate || "—";
+  }
+
   function formatAppStatusLabel(status) {
     if (status === "verified") return t("statusDomainVerified");
     if (status === "needs_reverification") return t("statusNeedsReverify");
@@ -1134,7 +1163,7 @@
 
     box.innerHTML = `
       <div class="eco-head" style="margin-bottom:6px;">
-        <strong>${escapeHtml(data.appName || data.domain)}</strong>
+        <strong>${escapeHtml(formatDisplayAppName(data.domain, data.appName))}</strong>
         <span class="pill ${data.allChecksPassed ? "pill-net" : "pill-warn"}">${escapeHtml(summary)}</span>
       </div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(data.httpsOk)}</span></div>
@@ -1329,7 +1358,7 @@
     list.innerHTML = state.myApps.map((app, index) => `
       <div class="eco-card">
         <div class="eco-head">
-          <strong>${escapeHtml(app.appName)}</strong>
+          <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
           <span class="pill ${app.verified ? "pill-net" : "pill-warn"}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
         </div>
         <div class="mono" dir="ltr">${escapeHtml(app.domain)}</div>
@@ -1410,32 +1439,25 @@
   function renderConnectedAppsList(apps) {
     const container = document.getElementById("connectedAppsDynamicList");
     if (!container) return;
-    const list = Array.isArray(apps) ? apps : [];
-    const hasLiveNow = list.some((a) => /live[-]?now/i.test(`${a.domain || ""} ${a.appName || ""}`));
-    const hasLuxSwap = list.some((a) => /luxswap/i.test(`${a.domain || ""} ${a.appName || ""}`));
-    const staticLiveNow = document.querySelector('[data-static-app-key="live-now"]');
-    const staticLuxSwap = document.querySelector('[data-static-app-key="luxswap"]');
-    if (staticLiveNow) staticLiveNow.classList.toggle("hidden", hasLiveNow);
-    if (staticLuxSwap) staticLuxSwap.classList.toggle("hidden", hasLuxSwap);
-    if (!list.length) {
-      container.innerHTML = "";
+    const activeApps = (Array.isArray(apps) ? apps : []).filter(
+      (app) => app && app.status === "verified" && app.verified !== false
+    );
+    if (!activeApps.length) {
+      container.innerHTML = `<p class="muted-note" style="margin:0;">${escapeHtml(t("connectedAppsEmpty"))}</p>`;
       return;
     }
-    container.innerHTML = apps.map((app) => {
-      const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
-      return `
+    container.innerHTML = activeApps.map((app) => `
         <div class="eco-card">
           <div class="eco-head">
-            <div class="eco-name">${escapeHtml(app.appName)}</div>
-            <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+            <div class="eco-name">${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</div>
+            <span class="pill pill-net">${escapeHtml(formatAppStatusLabel(app.status))}</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
-            <span class="mono">${escapeHtml(app.domain)}</span>
+            <span class="mono" dir="ltr">${escapeHtml(app.domain)}</span>
             <button class="btn btn-glass btn-sm btn-open-app-verify" data-domain="${escapeHtml(app.domain)}" type="button">${escapeHtml(t("btnOpenVerifyPage"))}</button>
           </div>
         </div>
-      `;
-    }).join("");
+      `).join("");
     container.querySelectorAll(".btn-open-app-verify").forEach((btn) => {
       btn.addEventListener("click", () => openPublicAppVerification(btn.getAttribute("data-domain")));
     });
@@ -1466,7 +1488,7 @@
     const expiresDate = displayDate(app.expiresAt, true);
     body.innerHTML = `
       <div class="eco-head" style="margin-bottom:8px;">
-        <strong>${escapeHtml(app.appName)}</strong>
+        <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
         <span class="pill ${pillClass}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
       </div>
       <div class="badge-preview-box" style="margin-bottom:10px;">

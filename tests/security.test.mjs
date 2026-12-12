@@ -186,6 +186,13 @@ function createMockD1() {
       return row ? { ...row } : null;
     }
 
+    if (/^SELECT \* FROM connected_apps WHERE owner_pi_uid = \? AND network = \?/i.test(q)) {
+      const [ownerUid, net] = args;
+      const rows = [...s.connectedApps.values()]
+        .filter((r) => r.owner_pi_uid === ownerUid && r.network === net)
+        .map((r) => ({ ...r }));
+      return { results: rows };
+    }
     if (/^SELECT \* FROM connected_apps WHERE network = \? AND status = 'verified'/i.test(q)) {
       const [net] = args;
       const rows = [...s.connectedApps.values()]
@@ -749,10 +756,19 @@ async function runTests() {
   };
   vm.createContext(uiCtx);
   vm.runInContext(i18nCode, uiCtx);
-  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { renderAppAuditResult, tryLiveApi, renderScoreDetails, renderEcosystemStats, displayDate }; })();");
+  const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { state, renderAppAuditResult, tryLiveApi, renderScoreDetails, renderEcosystemStats, displayDate, formatDisplayAppName }; })();");
   vm.runInContext(hookedAppCode, uiCtx);
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "App Audit UI must render app name");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("proofpass5029.pinet.com"), "Arabic App Audit UI must fall back to domain when title is English-only");
+  uiCtx.window.__testHooks.state.lang = "en";
+  uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "English App Audit UI must render English app name");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "مباشر الآن | دليل البث"), "LIVE NOW");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "لوكس سواب"), "LuxSwap");
+  uiCtx.window.__testHooks.state.lang = "ar";
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "مباشر الآن");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "لوكس سواب");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("other-app.example.com", "English Only App"), "other-app.example.com");
   assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score with 0–9 digits");
 
   const { renderScoreDetails, renderEcosystemStats, displayDate } = uiCtx.window.__testHooks;
@@ -1631,14 +1647,95 @@ async function runTests() {
     assert.ok(htmlSrc.includes('id="ownershipMetaTagBox"'), "Missing #ownershipMetaTagBox");
     assert.ok(htmlSrc.includes('id="btnCopyOwnershipMeta"'), "Missing #btnCopyOwnershipMeta");
     assert.ok(htmlSrc.includes('class="legal-footer"'), "Missing .legal-footer");
-    assert.ok(htmlSrc.includes('data-static-app-key="live-now"'), "Missing static live-now dedupe key");
+    assert.ok(!htmlSrc.includes('data-static-app-key="luxswap"'), "Hardcoded static LuxSwap connected card must be removed");
+    assert.ok(!htmlSrc.includes('data-static-app-key="live-now"'), "Hardcoded static LIVE NOW connected card must be removed");
+    assert.ok(htmlSrc.includes('<code class="guide-code guide-code-path" dir="ltr">/.well-known/proofpass-verification.txt</code>'), "Guide must show full LTR path");
+    assert.ok(htmlSrc.includes('class="score-action-cta"'), "Score actions must use compact CTA layout under +5");
+    assert.ok(htmlSrc.includes('class="nav-icon-passport"') && htmlSrc.includes('class="nav-icon-verify"') && htmlSrc.includes('class="nav-icon-ecosystem"'), "Bottom nav must include upgraded SVG icons");
     assert.ok(htmlSrc.includes('placeholder="https://your-app.com"'), "Missing clean placeholder");
     assert.ok(appSrc.includes('params.get("connect")'), "Missing ?connect=1 deep-link");
     assert.ok(appSrc.includes('autoSwitchApp') && appSrc.includes('autoSwitchChain'), "Missing auto-detect verify mode");
   }
   console.log("PASS 26: v6.3 cross-origin redirect blocked on <meta> fallback & all UI hooks verified");
 
-  console.log("\nALL 26 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+  // 27. v6.6.1 LuxSwap pending / verified / expired consistency across /api/v1/apps, /api/v1/apps/mine, and /api/v1/apps/:domain
+  {
+    const luxDb = createMockD1();
+    const luxEnv = { ...testnetEnv, DB: luxDb };
+    const luxDomain = "luxswap-mainnet.netlify.app";
+    const luxUrl = `https://${luxDomain}`;
+    const origFetch27 = globalThis.fetch;
+    let luxTok = "";
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.minepi.com/v2/me")) {
+        return new Response(JSON.stringify({ uid: "uid-lux-27", username: "Pepe08087" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (u === `${luxUrl}/validation-key.txt`) {
+        return new Response("ab".repeat(32), { status: 200 });
+      }
+      if (u === luxUrl || u === `${luxUrl}/`) {
+        return new Response('<html><head><title>LuxSwap</title><script src="https://sdk.minepi.com/pi-sdk.js"></script></head></html>', { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      if (u === `${luxUrl}/.well-known/proofpass-verification.txt`) {
+        return new Response(luxTok || "none", { status: 200, headers: { "Content-Type": "text/plain" } });
+      }
+      return origFetch27(url, opts);
+    };
+    try {
+      const authRes = await req("/api/auth/pi", luxEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.244" },
+        body: { accessToken: "tok_lux_27" },
+      });
+      assert.equal(authRes.status, 200);
+      const bearer = authRes.json.sessionToken;
+
+      // Pending state
+      const chRes = await req("/api/v1/apps/challenge", luxEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" },
+        body: { url: luxUrl },
+      });
+      assert.equal(chRes.status, 200, JSON.stringify(chRes.json));
+      luxTok = chRes.json.verificationToken;
+
+      const listPending = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listPending.json.apps.some((a) => a.domain === luxDomain), false, "Pending LuxSwap must NOT appear in connected apps list");
+      const pubPending = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubPending.json.app.status, "pending_ownership");
+      const minePending = await req("/api/v1/apps/mine", luxEnv, { headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(minePending.json.apps.find((a) => a.domain === luxDomain)?.status, "pending_ownership");
+
+      // Verified (active) state
+      const verRes = await req("/api/v1/apps/verify-ownership", luxEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" },
+        body: { domain: luxDomain },
+      });
+      assert.equal(verRes.status, 200, JSON.stringify(verRes.json));
+      const listVerified = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listVerified.json.apps.some((a) => a.domain === luxDomain && a.status === "verified"), true, "Verified LuxSwap must appear in connected apps list");
+      const pubVerified = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubVerified.json.app.status, "verified");
+
+      // Expired state
+      for (const row of luxDb._state.connectedApps.values()) {
+        if (row.domain === luxDomain) row.expires_at = new Date(Date.now() - 86400_000).toISOString();
+      }
+      const listExpired = await req("/api/v1/apps", luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(listExpired.json.apps.some((a) => a.domain === luxDomain), false, "Expired LuxSwap must NOT appear in connected apps list");
+      const pubExpired = await req(`/api/v1/apps/${luxDomain}`, luxEnv, { headers: { "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(pubExpired.json.app.status, "needs_reverification");
+      const mineExpired = await req("/api/v1/apps/mine", luxEnv, { headers: { Authorization: `Bearer ${bearer}`, "CF-Connecting-IP": "198.51.100.244" } });
+      assert.equal(mineExpired.json.apps.find((a) => a.domain === luxDomain)?.status, "needs_reverification");
+    } finally {
+      globalThis.fetch = origFetch27;
+    }
+  }
+  console.log("PASS 27: LuxSwap pending, verified & expired states stay consistent across public list, My Apps & verification page");
+
+  console.log("\nALL 27 TESTNET SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

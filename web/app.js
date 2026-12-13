@@ -677,7 +677,7 @@
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
           ${/^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0 ? `
             <div class="compact-actions">
-              <a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}">${escapeHtml(t("credentialOpen"))}</a>
+              <a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}" data-open-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialOpen"))}</a>
               <button class="btn btn-glass btn-sm" type="button" data-copy-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialCopy"))}</button>
             </div>` : ""}
         </div>
@@ -1603,6 +1603,21 @@
       if (state.activeTab === "ecosystem") void loadMyApps();
     });
     document.addEventListener("click", (event) => {
+      const openLink = event.target.closest("[data-open-credential]");
+      if (openLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        const cid = openLink.dataset.openCredential;
+        if (cid) {
+          try {
+            if (window.history && typeof window.history.replaceState === "function") {
+              window.history.replaceState(null, "", `/?credential=${encodeURIComponent(cid)}`);
+            }
+          } catch (_) {}
+          void openPublicCredential(cid);
+          try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
+        }
+        return;
+      }
       const copyButton = event.target.closest("[data-copy-credential]");
       if (copyButton) void copyText(credentialLink(copyButton.dataset.copyCredential));
     });

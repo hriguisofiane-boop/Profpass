@@ -1237,3 +1237,70 @@ html, body {
   box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
   margin-top: 2px;
 }
+
+/* === ProofPass v6.6.5 Narrow-Screen & Large-Font Layout Protection === */
+.topbar {
+  gap: 8px;
+}
+
+.brand {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  gap: 8px;
+}
+
+.brand > div {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.brand-title {
+  font-size: clamp(0.9rem, 3.8vw, 1.08rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-sub {
+  font-size: clamp(0.62rem, 2.6vw, 0.72rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-actions {
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+.topbar-actions .pill,
+.topbar-actions .btn-lang {
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-size: clamp(0.65rem, 2.7vw, 0.74rem);
+}
+
+.passport-top {
+  gap: 10px;
+}
+
+.passport-top > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.passport-username {
+  font-size: clamp(1.04rem, 4.7vw, 1.38rem);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.22;
+}
+
+#btnConnectPi {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 7px 12px;
+  font-size: clamp(0.72rem, 2.9vw, 0.8rem);
+}

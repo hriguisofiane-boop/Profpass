@@ -1,4 +1,4 @@
-# ProofPass v6.6.4 · Mainnet
+# ProofPass v6.6.5 · Mainnet
 
 ProofPass provides a Pi-authenticated passport, paid verification stamps, public transaction and credential lookups, and a directory of linked apps.
 

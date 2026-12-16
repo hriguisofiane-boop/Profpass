@@ -1237,3 +1237,296 @@ html, body {
   box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
   margin-top: 2px;
 }
+
+/* === ProofPass v6.6.5 Narrow-Screen & Large-Font Layout Protection === */
+.topbar {
+  gap: 8px;
+}
+
+.brand {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  gap: 8px;
+}
+
+.brand > div {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.brand-title {
+  font-size: clamp(0.9rem, 3.8vw, 1.08rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brand-sub {
+  font-size: clamp(0.62rem, 2.6vw, 0.72rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-actions {
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+.topbar-actions .pill,
+.topbar-actions .btn-lang {
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-size: clamp(0.65rem, 2.7vw, 0.74rem);
+}
+
+.passport-top {
+  gap: 10px;
+}
+
+.passport-top > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.passport-username {
+  font-size: clamp(1.04rem, 4.7vw, 1.38rem);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.22;
+}
+
+#btnConnectPi {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 7px 12px;
+  font-size: clamp(0.72rem, 2.9vw, 0.8rem);
+}
+
+/* === ProofPass v6.6.6 Full Glassmorphism + Floating Glass Dock + Realistic Nav Icons === */
+html, body {
+  background:
+    radial-gradient(circle at 14% 8%, rgba(16, 185, 129, 0.2), transparent 38%),
+    radial-gradient(circle at 86% 14%, rgba(99, 102, 241, 0.24), transparent 40%),
+    radial-gradient(circle at 18% 58%, rgba(56, 189, 248, 0.14), transparent 44%),
+    radial-gradient(circle at 82% 86%, rgba(139, 92, 246, 0.18), transparent 42%),
+    #050914;
+  background-attachment: fixed;
+}
+
+.app-shell {
+  padding: 12px 14px calc(108px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Sleek Frosted-Glass Header Capsule */
+.topbar {
+  padding: 9px 12px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.085) 0%, rgba(15, 23, 42, 0.52) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  box-shadow: 0 10px 28px rgba(2, 6, 18, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  margin-bottom: 14px;
+  gap: 8px;
+}
+
+.brand-sub {
+  display: none;
+}
+
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.26) 0%, rgba(139, 92, 246, 0.3) 55%, rgba(16, 185, 129, 0.26) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.32);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.brand-title {
+  font-size: clamp(1rem, 4.2vw, 1.15rem);
+  letter-spacing: 0.1px;
+}
+
+.topbar-actions .btn-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 5px 10px;
+}
+
+.topbar-actions .pill-net {
+  background: rgba(16, 185, 129, 0.13);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  padding: 5px 10px;
+}
+
+/* Unified Frosted-Glass Surfaces for All Cards & Panels */
+.passport-card {
+  background:
+    linear-gradient(145deg, rgba(56, 189, 248, 0.16) 0%, rgba(139, 92, 246, 0.18) 52%, rgba(16, 185, 129, 0.15) 100%),
+    rgba(13, 22, 46, 0.56);
+  border: 1px solid rgba(186, 230, 253, 0.3);
+  box-shadow: 0 16px 38px rgba(2, 6, 18, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+}
+
+.metric-box {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.08) 0%, rgba(10, 17, 36, 0.48) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.glass-card,
+.score-details,
+.phase2-banner,
+.eco-stat-box,
+.connect-step-box {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.072) 0%, rgba(13, 21, 44, 0.52) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.17);
+  box-shadow: 0 12px 30px rgba(2, 6, 18, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+.eco-card,
+.cred-item,
+.connect-result-box,
+.guide-step-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(11, 18, 38, 0.44) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.15);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.input-field {
+  background: rgba(15, 23, 46, 0.48);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 18, 0.35);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.input-field:focus {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15), inset 0 1px 2px rgba(2, 6, 18, 0.35);
+}
+
+.btn-glass {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.095) 0%, rgba(18, 28, 56, 0.46) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Verify Mode Glass Tiles with Icons */
+.mode-pills .mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 6px;
+  border-radius: 15px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.075) 0%, rgba(15, 23, 46, 0.46) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.mode-pills .mode-btn .mode-icon {
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+.mode-pills .mode-btn.active {
+  background: linear-gradient(155deg, rgba(56, 189, 248, 0.22) 0%, rgba(16, 185, 129, 0.12) 100%);
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.mode-pills .mode-btn.active .mode-icon {
+  opacity: 1;
+  color: #7dd3fc;
+}
+
+/* Floating Rounded Frosted-Glass Bottom Navigation Dock */
+.bottom-nav {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(calc(100% - 20px), 420px);
+  max-width: 420px;
+  border-radius: 24px;
+  padding: 6px 8px;
+  background: linear-gradient(180deg, rgba(22, 33, 62, 0.74) 0%, rgba(8, 14, 30, 0.86) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.24);
+  box-shadow: 0 16px 36px rgba(2, 6, 18, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+}
+
+.bottom-nav .nav-btn {
+  border-radius: 18px;
+  padding: 7px 6px 6px;
+  gap: 3px;
+  position: relative;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.bottom-nav .nav-btn svg {
+  opacity: 0.78;
+  filter: saturate(0.75) drop-shadow(0 2px 5px rgba(2, 6, 18, 0.55));
+  transition: opacity 0.2s ease, filter 0.2s ease, transform 0.2s ease;
+}
+
+.bottom-nav .nav-btn.active {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.16) 0%, rgba(16, 185, 129, 0.08) 100%);
+}
+
+.bottom-nav .nav-btn.active svg {
+  opacity: 1;
+  transform: translateY(-1px) scale(1.04);
+  filter: saturate(1.18) drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
+}
+
+.bottom-nav .nav-btn.active::before {
+  top: 0;
+  width: 34px;
+  height: 2.5px;
+  border-radius: 999px;
+}
+
+.app-modal-sheet {
+  background: linear-gradient(160deg, rgba(24, 34, 64, 0.88) 0%, rgba(9, 14, 30, 0.94) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
+/* v6.6.7: Semantic audit check marks */
+.audit-mark-ok {
+  color: #34d399;
+  font-weight: 800;
+}
+.audit-mark-fail {
+  color: #f87171;
+  font-weight: 800;
+}

@@ -17,7 +17,7 @@ window.PROOFPASS_I18N = {
   ar: {
     brandName: "بروف باس",
     pageTitle: "بروف باس — بوابة التوثيق",
-    languageSwitch: "الإنجليزية",
+    languageSwitch: "EN",
     legalNav: "روابط السياسات",
     mainNav: "التنقل الرئيسي",
     linkApp: "اربط تطبيقك",
@@ -226,7 +226,7 @@ window.PROOFPASS_I18N = {
   en: {
     brandName: "ProofPass",
     pageTitle: "ProofPass — Universal Verification Gateway",
-    languageSwitch: "Arabic",
+    languageSwitch: "عربي",
     legalNav: "Legal links",
     mainNav: "Main navigation",
     linkApp: "Connect your app",

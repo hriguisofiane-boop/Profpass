@@ -450,7 +450,7 @@
   function applyLanguage() {
     document.documentElement.lang = state.lang;
     document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
-    document.getElementById("btnLang").textContent = t("languageSwitch");
+    const langBtn = document.getElementById("btnLang"); const langLabelEl = langBtn && typeof langBtn.querySelector === "function" ? langBtn.querySelector("[data-i18n='languageSwitch']") : null; if (langLabelEl) langLabelEl.textContent = t("languageSwitch"); else if (langBtn) langBtn.textContent = t("languageSwitch");
     document.getElementById("toast")?.classList.remove("show");
     document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
@@ -677,7 +677,7 @@
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
           ${/^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0 ? `
             <div class="compact-actions">
-              <a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}">${escapeHtml(t("credentialOpen"))}</a>
+              <a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}" data-open-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialOpen"))}</a>
               <button class="btn btn-glass btn-sm" type="button" data-copy-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialCopy"))}</button>
             </div>` : ""}
         </div>
@@ -1081,14 +1081,25 @@
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t("toastError"))}</p></div>`;
       return;
     }
-    const mark = (ok) => (ok ? "✓" : "✕");
+    const score = Number(a.trustScore || 0);
+    const scorePillClass = score >= 75 ? "pill pill-net ltr-num" : "pill pill-warn ltr-num";
+    const mark = (ok) => (ok
+      ? `<span class="audit-mark-ok">✓</span>`
+      : `<span class="audit-mark-fail">✕</span>`);
+    const pinetHint = Boolean(
+      a.pinetHint || (/(^|\.)pinet\.com$/i.test(String(a.domain || a.url || data.url || "")) && score < 85)
+    );
+    const pinetNoticeHtml = pinetHint
+      ? `<div class="pinet-hint-box" style="margin-top:12px;">⚠ ${escapeHtml(t("pinetHintMsg"))}</div>`
+      : "";
     area.innerHTML = `
       <div class="glass-card">
-        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="pill pill-net ltr-num">${numberText(a.trustScore)} / ${numberText(100)}</span></h3>
+        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="${scorePillClass}">${numberText(score)} / ${numberText(100)}</span></h3>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(a.piSdkOk)}</span></div>
+        ${pinetNoticeHtml}
       </div>
     `;
   }
@@ -1603,6 +1614,21 @@
       if (state.activeTab === "ecosystem") void loadMyApps();
     });
     document.addEventListener("click", (event) => {
+      const openLink = event.target.closest("[data-open-credential]");
+      if (openLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        const cid = openLink.dataset.openCredential;
+        if (cid) {
+          try {
+            if (window.history && typeof window.history.replaceState === "function") {
+              window.history.replaceState(null, "", `/?credential=${encodeURIComponent(cid)}`);
+            }
+          } catch (_) {}
+          void openPublicCredential(cid);
+          try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
+        }
+        return;
+      }
       const copyButton = event.target.closest("[data-copy-credential]");
       if (copyButton) void copyText(credentialLink(copyButton.dataset.copyCredential));
     });

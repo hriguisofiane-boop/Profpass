@@ -877,7 +877,7 @@ async function runTests() {
     vm.runInContext(i18nCode, sandbox);
     const hooked = appCode.replace(
       /boot\(\);\s*\}\)\(\);\s*$/,
-      "window.__hooks = { state, renderPassport, initPiSdk, restoreSavedSession, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList }; })();"
+      "window.__hooks = { state, renderPassport, initPiSdk, restoreSavedSession, applyAuthenticatedSession, restorePendingPaymentsAfterLogin, submitPaymentCompletion, resumePendingVerification, startVerificationPayment, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, openPublicAppVerification, loadConnectedAppsList, renderAppAuditResult }; })();"
     );
     vm.runInContext(hooked, sandbox);
     return { sandbox, nodes };
@@ -1945,7 +1945,109 @@ async function runTests() {
   }
   console.log("PASS 30: Expired session clears storage cleanly & restored pending payment blocks duplicate createPayment");
 
-  console.log("\nALL 30 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+
+  // TEST 31 (v6.6.7): Sub-path URL scanning, same-origin JS bundle Pi SDK detection, cross-origin script blocking, and pinetHint UI
+  {
+    const origFetch31 = globalThis.fetch;
+    let crossOriginScriptFetched = false;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://mobileworld.onlypi.me/app") {
+        return new Response(
+          '<!doctype html><html><head><title>Mobile World</title></head><body><div id="root"></div><script src="/assets/app.bundle.js"></script></body></html>',
+          { status: 200, headers: { "Content-Type": "text/html" } }
+        );
+      }
+      if (u === "https://mobileworld.onlypi.me/assets/app.bundle.js") {
+        return new Response(
+          'window.addEventListener("load",()=>{ window.Pi.init({ version: "2.0" }); });',
+          { status: 200, headers: { "Content-Type": "application/javascript" } }
+        );
+      }
+      if (u === "https://mobileworld.onlypi.me/validation-key.txt") {
+        return new Response("ab".repeat(32), { status: 200, headers: { "Content-Type": "text/plain" } });
+      }
+      if (u === "https://cross-script.example.com" || u === "https://cross-script.example.com/") {
+        return new Response(
+          '<html><head><title>Cross Script</title><script src="https://evil-cdn.other.com/fake-pi.js"></script></head></html>',
+          { status: 200, headers: { "Content-Type": "text/html" } }
+        );
+      }
+      if (u === "https://evil-cdn.other.com/fake-pi.js") {
+        crossOriginScriptFetched = true;
+        return new Response('Pi.init({ version: "2.0" });', { status: 200 });
+      }
+      if (u === "https://cross-script.example.com/validation-key.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://mobileworld9290.pinet.com" || u === "https://mobileworld9290.pinet.com/") {
+        return new Response('<html><head><title>PiNet</title></head><body>wrapper</body></html>', { status: 200 });
+      }
+      if (u === "https://mobileworld9290.pinet.com/validation-key.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      return origFetch31(url, opts);
+    };
+    try {
+      const subAudit = await req("/api/v1/audit-app", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.251" },
+        body: { url: "https://mobileworld.onlypi.me/app" },
+      });
+      assert.equal(subAudit.status, 200, JSON.stringify(subAudit.json));
+      assert.equal(subAudit.json.piSdkOk, true, "Must detect Pi.init in same-origin JS bundle on sub-path");
+      assert.equal(subAudit.json.validationKeyOk, true, "Must still check validation-key.txt at origin root");
+      assert.equal(subAudit.json.trustScore, 100);
+      assert.equal(subAudit.json.pinetHint, false);
+
+      const subScan = await req("/api/v1/apps/scan", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.252" },
+        body: { url: "https://mobileworld.onlypi.me/app" },
+      });
+      assert.equal(subScan.status, 200, JSON.stringify(subScan.json));
+      assert.equal(subScan.json.piSdkOk, true, "apps/scan must detect Pi SDK in same-origin JS bundle on sub-path");
+      assert.equal(subScan.json.validationKeyOk, true);
+      assert.equal(subScan.json.checksPassed, 3);
+      assert.equal(subScan.json.allChecksPassed, true);
+
+      const crossAudit = await req("/api/v1/audit-app", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.253" },
+        body: { url: "https://cross-script.example.com" },
+      });
+      assert.equal(crossAudit.status, 200);
+      assert.equal(crossOriginScriptFetched, false, "Must NEVER fetch cross-origin script URLs");
+      assert.equal(crossAudit.json.piSdkOk, false);
+
+      const pinetAudit = await req("/api/v1/audit-app", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.254" },
+        body: { url: "https://mobileworld9290.pinet.com" },
+      });
+      assert.equal(pinetAudit.status, 200);
+      assert.equal(pinetAudit.json.pinetHint, true, "Non-registry *.pinet.com failing checks must set pinetHint: true");
+      assert.equal(pinetAudit.json.trustScore, 45);
+
+      // Verify renderAppAuditResult renders pill-warn + pinet-hint-box + colored marks
+      const area31 = { innerHTML: "" };
+      const ui31 = createClientSandbox({}, workerBackedFetch);
+      ui31.sandbox.window.__hooks.renderAppAuditResult(pinetAudit.json, area31);
+      assert.ok(area31.innerHTML.includes("pill-warn"), "Score < 75 must render amber pill-warn");
+      assert.ok(area31.innerHTML.includes("pinet-hint-box"), "pinetHint must render warning box in Verify tab");
+      assert.ok(area31.innerHTML.includes("audit-mark-ok") && area31.innerHTML.includes("audit-mark-fail"));
+
+      const area31Ok = { innerHTML: "" };
+      ui31.sandbox.window.__hooks.renderAppAuditResult(subAudit.json, area31Ok);
+      assert.ok(area31Ok.innerHTML.includes("pill-net"), "Score 100 must render emerald pill-net");
+      assert.ok(!area31Ok.innerHTML.includes("pinet-hint-box"), "Non-pinet passing app must not render pinet-hint-box");
+    } finally {
+      globalThis.fetch = origFetch31;
+    }
+  }
+  console.log("PASS 31: Sub-path & same-origin JS bundle Pi SDK detection, cross-origin script blocking & pinetHint UI");
+
+  console.log("\nALL 31 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

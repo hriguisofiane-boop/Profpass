@@ -1342,6 +1342,49 @@ async function handleVerifyAttestation(request, env, rlHeaders) {
   }, 200, rlHeaders);
 }
 
+function hasPiSdkSignature(text) {
+  if (!text) return false;
+  return /sdk\.minepi\.com\/pi-sdk\.js/i.test(text) || /\bPi\.(init|authenticate)\s*\(/i.test(text);
+}
+
+function extractSameOriginScriptUrls(html, baseUrl, origin, limit = 3) {
+  if (!html || !baseUrl || !origin) return [];
+  const urls = [];
+  const seen = new Set();
+  const scriptTagRe = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+  let match;
+  while ((match = scriptTagRe.exec(html)) !== null && urls.length < limit) {
+    const rawSrc = (match[1] || match[2] || match[3] || "").trim();
+    if (!rawSrc || rawSrc.startsWith("data:") || rawSrc.startsWith("javascript:")) continue;
+    try {
+      const resolved = new URL(rawSrc, baseUrl);
+      if (resolved.protocol !== "https:" || resolved.origin !== origin) continue;
+      const href = resolved.toString();
+      if (!seen.has(href)) {
+        seen.add(href);
+        urls.push(href);
+      }
+    } catch (_) {}
+  }
+  return urls;
+}
+
+async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limit = 3) {
+  const scriptUrls = extractSameOriginScriptUrls(html, baseUrl, origin, limit);
+  for (const scriptUrl of scriptUrls) {
+    const res = await safePublicHttpsFetch(scriptUrl, {
+      env,
+      expectedOrigin: origin,
+      maxBodyBytes: 300_000,
+      headers: { Accept: "application/javascript,text/javascript,*/*" },
+    }, 2500);
+    if (res.ok && res.text && hasPiSdkSignature(res.text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function handleAuditApp(request, env, rlHeaders) {
   let body = {};
   try { body = await request.json(); } catch (_) {
@@ -1388,24 +1431,48 @@ async function handleAuditApp(request, env, rlHeaders) {
   let appName = registryHit ? registryHit.appName : parsed.hostname;
   let securityHeadersOk = false;
 
+  const targetUrl = (parsed.pathname && parsed.pathname !== "/") || parsed.search ? parsed.href : origin;
+  const scannerHeaders = {
+    Accept: "text/html,*/*",
+    "User-Agent": `ProofPass-TrustScanner/3.0 (+https://${cfg.appHost})`,
+  };
+
   try {
-    const htmlRes = await fetchJsonWithTimeout(origin, {
-      headers: { "User-Agent": `ProofPass-TrustScanner/3.0 (+https://${cfg.appHost})` },
-    }, 6000);
+    let htmlRes;
+    if (httpsOk) {
+      htmlRes = await safePublicHttpsFetch(targetUrl, { env, headers: scannerHeaders }, 6000);
+      if (htmlRes.blocked) {
+        return jsonResponse({ ok: false, error: htmlRes.error }, 403, rlHeaders);
+      }
+      if (targetUrl !== origin && (!htmlRes.ok || !htmlRes.text)) {
+        const rootRes = await safePublicHttpsFetch(origin, { env, headers: scannerHeaders }, 6000);
+        if (rootRes.blocked) {
+          return jsonResponse({ ok: false, error: rootRes.error }, 403, rlHeaders);
+        }
+        if (rootRes.ok && rootRes.text) htmlRes = rootRes;
+      }
+    } else {
+      htmlRes = await fetchJsonWithTimeout(targetUrl, { headers: scannerHeaders }, 6000);
+    }
     reachable = htmlRes.ok || (htmlRes.status >= 200 && htmlRes.status < 400);
     if (htmlRes.text) {
-      piSdkOk = /sdk\.minepi\.com\/pi-sdk\.js|Pi\.init\(/i.test(htmlRes.text);
+      piSdkOk = hasPiSdkSignature(htmlRes.text);
       const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
         appName = titleMatch[1].trim();
       }
       securityHeadersOk = reachable;
+      if (!piSdkOk && httpsOk && reachable) {
+        piSdkOk = await inspectSameOriginScriptsForPiSdk(htmlRes.text, htmlRes.finalUrl || targetUrl, origin, env, 3);
+      }
     }
   } catch (_) {}
 
   try {
-    const vkRes = await fetchJsonWithTimeout(`${origin}/validation-key.txt`, {}, 5000);
-    if (vkRes.ok && vkRes.text && /^[a-fA-F0-9]{32,256}$/.test(vkRes.text.trim())) {
+    const vkRes = httpsOk
+      ? await safePublicHttpsFetch(`${origin}/validation-key.txt`, { env, headers: { Accept: "text/plain,*/*" } }, 5000)
+      : await fetchJsonWithTimeout(`${origin}/validation-key.txt`, {}, 5000);
+    if (vkRes && !vkRes.blocked && vkRes.ok && vkRes.text && /^[a-fA-F0-9]{32,256}$/.test(vkRes.text.trim())) {
       validationKeyOk = true;
     }
   } catch (_) {}
@@ -1440,8 +1507,12 @@ async function handleAuditApp(request, env, rlHeaders) {
     ).run();
   }
 
+  const pinetHint = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !(validationKeyOk && piSdkOk);
+
   const auditObj = {
     url: origin,
+    domain: host,
+    scannedUrl: targetUrl,
     appName,
     httpsOk,
     reachable,
@@ -1450,6 +1521,7 @@ async function handleAuditApp(request, env, rlHeaders) {
     securityHeadersOk,
     registryVerified: Boolean(registryHit),
     trustScore,
+    pinetHint,
     status,
     checkedAt: now,
   };
@@ -1772,23 +1844,33 @@ async function performTechnicalAppScan(rawUrl, env) {
   const norm = normalizePublicHttpsUrl(rawUrl);
   if (!norm.ok) return norm;
 
-  const { domain, origin } = norm;
+  const { parsed, domain, origin } = norm;
+  const targetUrl = (parsed.pathname && parsed.pathname !== "/") || parsed.search ? parsed.href : origin;
   const httpsOk = true;
   let piSdkOk = false;
   let validationKeyOk = false;
   let appName = domain;
 
-  const pageRes = await safePublicHttpsFetch(origin, { env, headers: { Accept: "text/html,*/*" } }, 6500);
+  let pageRes = await safePublicHttpsFetch(targetUrl, { env, headers: { Accept: "text/html,*/*" } }, 6500);
   if (pageRes.blocked) {
     return { ok: false, status: 403, error: pageRes.error };
+  }
+  if (targetUrl !== origin && (!pageRes.ok || !pageRes.text)) {
+    const rootRes = await safePublicHttpsFetch(origin, { env, headers: { Accept: "text/html,*/*" } }, 6500);
+    if (rootRes.blocked) {
+      return { ok: false, status: 403, error: rootRes.error };
+    }
+    if (rootRes.ok && rootRes.text) pageRes = rootRes;
   }
   if (pageRes.ok && pageRes.text) {
     const titleMatch = pageRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
     if (titleMatch && titleMatch[1] && titleMatch[1].trim()) {
       appName = titleMatch[1].trim();
     }
-    if (/sdk\.minepi\.com\/pi-sdk\.js/i.test(pageRes.text) || /\bPi\.init\s*\(/i.test(pageRes.text)) {
+    if (hasPiSdkSignature(pageRes.text)) {
       piSdkOk = true;
+    } else {
+      piSdkOk = await inspectSameOriginScriptsForPiSdk(pageRes.text, pageRes.finalUrl || targetUrl, origin, env, 3);
     }
   }
 
@@ -1811,6 +1893,7 @@ async function performTechnicalAppScan(rawUrl, env) {
     domain,
     appName,
     appUrl: origin,
+    scannedUrl: targetUrl,
     httpsOk,
     validationKeyOk,
     piSdkOk,

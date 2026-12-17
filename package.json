@@ -1,6 +1,6 @@
 {
   "name": "proofpass-gateway",
-  "version": "6.6.5",
+  "version": "6.6.10",
   "private": true,
   "description": "ProofPass — Universal Verification Gateway for Pi Network (Phase 1 MVP)",
   "scripts": {

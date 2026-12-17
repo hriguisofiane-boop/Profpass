@@ -180,6 +180,23 @@ function createMockD1() {
       return { success: true };
     }
 
+    if (/^SELECT \* FROM connected_apps WHERE pinet_domain = \? AND network = \? AND status = 'verified'/i.test(q)) {
+      const [pinetDomain, net] = args;
+      const row = [...s.connectedApps.values()].find((r) => r.pinet_domain === pinetDomain && r.network === net && r.status === "verified") || null;
+      return row ? { ...row } : null;
+    }
+    if (/^UPDATE connected_apps SET pinet_domain = \?, updated_at = \? WHERE domain = \? AND network = \? AND owner_pi_uid = \?/i.test(q)) {
+      const [pinetDomain, updatedAt, domain, net, ownerUid] = args;
+      const key = `${net}|${domain}`;
+      const row = s.connectedApps.get(key);
+      if (row && row.owner_pi_uid === ownerUid) {
+        row.pinet_domain = pinetDomain;
+        row.updated_at = updatedAt;
+        return { success: true, meta: { changes: 1 } };
+      }
+      return { success: true, meta: { changes: 0 } };
+    }
+
     if (/^SELECT \* FROM connected_apps WHERE domain = \? AND network = \?/i.test(q)) {
       const [domain, net] = args;
       const row = s.connectedApps.get(`${net}|${domain}`) || null;
@@ -537,21 +554,21 @@ async function runTests() {
 
   mockPayments.set("pay-wrong-uid", {
     identifier: "pay-wrong-uid", user_uid: "uid-someone-else", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID }, status: {},
   });
   assert.equal((await req("/api/payments/approve", testnetEnv, { method: "POST", headers: sessionHeader, body: { paymentId: "pay-wrong-uid" } })).status, 403);
 
   mockPayments.set("pay-wrong-amt", {
     identifier: "pay-wrong-amt", user_uid: "uid-alice-123", amount: 0.001,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID }, status: {},
   });
   assert.equal((await req("/api/payments/approve", testnetEnv, { method: "POST", headers: sessionHeader, body: { paymentId: "pay-wrong-amt" } })).status, 400);
 
   mockPayments.set("pay-wrong-dir", {
     identifier: "pay-wrong-dir", user_uid: "uid-alice-123", amount: 0.1,
-    direction: "app_to_user", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "app_to_user", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID }, status: {},
   });
   assert.equal((await req("/api/payments/approve", testnetEnv, { method: "POST", headers: sessionHeader, body: { paymentId: "pay-wrong-dir" } })).status, 400);
@@ -565,7 +582,7 @@ async function runTests() {
 
   mockPayments.set("pay-valid-1", {
     identifier: "pay-valid-1", user_uid: "uid-alice-123", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID }, status: {},
   });
   assert.equal((await req("/api/payments/approve", testnetEnv, { method: "POST", headers: sessionHeader, body: { paymentId: "pay-valid-1" } })).status, 200);
@@ -575,7 +592,7 @@ async function runTests() {
   // TEST 4: Unconfirmed Pi transaction & explicit Horizon conflict return 202 pending_verification
   mockPayments.set("pay-unverified", {
     identifier: "pay-unverified", user_uid: "uid-alice-123", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID_UNCONFIRMED }, status: {}, _unverifiedTx: true,
   });
   const unvRes = await req("/api/payments/complete", testnetEnv, {
@@ -587,7 +604,7 @@ async function runTests() {
 
   mockPayments.set("pay-horizon-fail", {
     identifier: "pay-horizon-fail", user_uid: "uid-alice-123", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID_HORIZON_FAIL }, status: {},
   });
   const horFailRes = await req("/api/payments/complete", testnetEnv, {
@@ -649,7 +666,7 @@ async function runTests() {
   const racerHeader = { Authorization: `Bearer ${racerAuth.json.sessionToken}` };
   mockPayments.set("pay-race-1", {
     identifier: "pay-race-1", user_uid: "uid-racer-999", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: MOCK_TXID_RACE }, status: {},
   });
   const [r1, r2] = await Promise.all([
@@ -801,7 +818,7 @@ async function runTests() {
   const RESUME_TXID = "2".repeat(64);
   mockPayments.set("pay-resume-202", {
     identifier: "pay-resume-202", user_uid: "uid-resume-777", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: RESUME_TXID }, status: {}, _unverifiedTx: true,
   });
 
@@ -930,7 +947,7 @@ async function runTests() {
   const OFFLINE_TXID = "3".repeat(64);
   mockPayments.set("pay-offline-net", {
     identifier: "pay-offline-net", user_uid: "uid-offline-888", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: OFFLINE_TXID }, status: {},
   });
 
@@ -973,7 +990,7 @@ async function runTests() {
 
   mockPayments.set("pay-delayed-race", {
     identifier: "pay-delayed-race", user_uid: "uid-delayed-555", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: DELAYED_TXID }, status: {},
     _onFetchGate: async () => {
       gateCalls += 1;
@@ -1022,7 +1039,7 @@ async function runTests() {
   const ACCT1_TXID = "5".repeat(64);
   mockPayments.set("pay-acct1-pending", {
     identifier: "pay-acct1-pending", user_uid: "uid-acct-1", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: ACCT1_TXID }, status: {}, _unverifiedTx: true,
   });
   // Put Account 1's payment into pending_verification in D1
@@ -1080,7 +1097,7 @@ async function runTests() {
 
   mockPayments.set("pay-acct2-active", {
     identifier: "pay-acct2-active", user_uid: "uid-acct-2", amount: 0.1,
-    direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+    direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
     transaction: { txid: ACCT2_TXID }, status: {},
   });
 
@@ -1896,7 +1913,7 @@ async function runTests() {
     const PEND30_TXID = "9".repeat(64);
     mockPayments.set("pay-acct2-pending-30", {
       identifier: "pay-acct2-pending-30", user_uid: "uid-acct-2", amount: 0.1,
-      direction: "user_to_app", network: "Pi Testnet", metadata: { type: "identity_verify" },
+      direction: "user_to_app", network: "pi-testnet", metadata: { type: "identity_verify" },
       transaction: { txid: PEND30_TXID }, status: {}, _unverifiedTx: true,
     });
     const seed30 = await req("/api/payments/complete", testnetEnv, {
@@ -2035,7 +2052,7 @@ async function runTests() {
       ui31.sandbox.window.__hooks.renderAppAuditResult(pinetAudit.json, area31);
       assert.ok(area31.innerHTML.includes("pill-warn"), "Score < 75 must render amber pill-warn");
       assert.ok(area31.innerHTML.includes("pinet-hint-box"), "pinetHint must render warning box in Verify tab");
-      assert.ok(area31.innerHTML.includes("audit-mark-ok") && area31.innerHTML.includes("audit-mark-fail"));
+      assert.ok(area31.innerHTML.includes("audit-mark-ok") && area31.innerHTML.includes("audit-mark-pinet"));
 
       const area31Ok = { innerHTML: "" };
       ui31.sandbox.window.__hooks.renderAppAuditResult(subAudit.json, area31Ok);
@@ -2047,7 +2064,122 @@ async function runTests() {
   }
   console.log("PASS 31: Sub-path & same-origin JS bundle Pi SDK detection, cross-origin script blocking & pinetHint UI");
 
-  console.log("\nALL 31 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
+
+  // TEST 32 (v6.6.11): PiNet wrapper limited-scan UI + verified developer PiNet domain linking & anti-spoofing
+  {
+    // 32a: Unlinked *.pinet.com returns pinetWrapperLimited=true & visitor-friendly UI (no scary red ✕)
+    const origFetch32 = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://mobileworld9290.pinet.com" || u === "https://mobileworld9290.pinet.com/") {
+        return new Response("<html><head><title>PiNet</title></head><body>wrapper</body></html>", { status: 200 });
+      }
+      if (u === "https://mobileworld9290.pinet.com/validation-key.txt") {
+        return new Response("Not Found", { status: 404 });
+      }
+      return origFetch32(url, opts);
+    };
+    try {
+      const unlinkedPinet = await req("/api/v1/audit-app", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.255" },
+        body: { url: "https://mobileworld9290.pinet.com" },
+      });
+      assert.equal(unlinkedPinet.status, 200);
+      assert.equal(unlinkedPinet.json.pinetWrapperLimited, true);
+      assert.equal(unlinkedPinet.json.linkedDomain, null);
+
+      const area32a = { innerHTML: "" };
+      const ui32 = createClientSandbox({}, workerBackedFetch);
+      ui32.sandbox.window.__hooks.renderAppAuditResult(unlinkedPinet.json, area32a);
+      assert.ok(area32a.innerHTML.includes("بوابة PiNet"), "Unlinked *.pinet.com must show PiNet Gateway pill");
+      assert.ok(area32a.innerHTML.includes("audit-mark-pinet"), "Unlinked *.pinet.com must show amber hidden label");
+      assert.ok(!area32a.innerHTML.includes("audit-mark-fail"), "Unlinked *.pinet.com must not show harsh red fail marks");
+
+      // 32b: Verified owner links mobileworld9290.pinet.com to their verified app (mobileworld.onlypi.me)
+      db._state.connectedApps.set("pi-testnet|mobileworld.onlypi.me", {
+        id: "app-mw-32",
+        domain: "mobileworld.onlypi.me",
+        network: "pi-testnet",
+        app_name: "Mobile World",
+        app_url: "https://mobileworld.onlypi.me",
+        owner_username: "AccountOne",
+        owner_pi_uid: "uid-acct-1",
+        status: "verified",
+        verified_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+        https_ok: 1, validation_key_ok: 1, pi_sdk_ok: 1, checks_passed: 3, trust_score: 100,
+        pinet_domain: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+      const linkBad = await req("/api/v1/apps/pinet-link", testnetEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${acct1Auth.json.sessionToken}` },
+        body: { domain: "mobileworld.onlypi.me", pinetUrl: "https://not-pinet.example.com" },
+      });
+      assert.equal(linkBad.status, 400, "Non-pinet.com URL must be rejected");
+
+      const linkOk = await req("/api/v1/apps/pinet-link", testnetEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${acct1Auth.json.sessionToken}` },
+        body: { domain: "mobileworld.onlypi.me", pinetUrl: "https://mobileworld9290.pinet.com" },
+      });
+      assert.equal(linkOk.status, 200, JSON.stringify(linkOk.json));
+      assert.equal(linkOk.json.pinetDomain, "mobileworld9290.pinet.com");
+      assert.equal(linkOk.json.app.pinetDomain, "mobileworld9290.pinet.com");
+
+      // 32c: Scanning mobileworld9290.pinet.com now resolves automatically to the linked verified app (100/100)!
+      const linkedAudit = await req("/api/v1/audit-app", testnetEnv, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.250" },
+        body: { url: "https://mobileworld9290.pinet.com" },
+      });
+      assert.equal(linkedAudit.status, 200);
+      assert.equal(linkedAudit.json.pinetWrapperLimited, false);
+      assert.equal(linkedAudit.json.linkedDomain, "mobileworld.onlypi.me");
+      assert.equal(linkedAudit.json.linkedOwner, "AccountOne");
+      assert.equal(linkedAudit.json.pinetSelfDeclared, true);
+      assert.equal(linkedAudit.json.trustScore, 100);
+
+      const area32c = { innerHTML: "" };
+      ui32.sandbox.window.__hooks.renderAppAuditResult(linkedAudit.json, area32c);
+      assert.ok(area32c.innerHTML.includes("pill-net"), "Linked verified *.pinet.com must show emerald pill-net");
+      assert.ok(area32c.innerHTML.includes("mobileworld.onlypi.me"), "Must display linked verified origin domain");
+      assert.ok(area32c.innerHTML.includes("@AccountOne"), "Must display linked verified owner username");
+      assert.ok(area32c.innerHTML.includes("pinet-declared-note"), "Must display self-declared transparency note");
+      assert.ok(!area32c.innerHTML.includes("pinet-hint-box"), "Linked verified *.pinet.com must not show limited-scan warning");
+
+      // 32d: Another verified app cannot steal/spoof an already-linked PiNet URL (409 Conflict)
+      db._state.connectedApps.set("pi-testnet|other-verified.example.com", {
+        id: "app-other-32",
+        domain: "other-verified.example.com",
+        network: "pi-testnet",
+        app_name: "Other App",
+        app_url: "https://other-verified.example.com",
+        owner_username: "AccountTwo",
+        owner_pi_uid: "uid-acct-2",
+        status: "verified",
+        verified_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+        https_ok: 1, validation_key_ok: 1, pi_sdk_ok: 1, checks_passed: 3, trust_score: 100,
+        pinet_domain: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+      const linkSpoof = await req("/api/v1/apps/pinet-link", testnetEnv, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${acct2Auth.json.sessionToken}` },
+        body: { domain: "other-verified.example.com", pinetUrl: "https://mobileworld9290.pinet.com" },
+      });
+      assert.equal(linkSpoof.status, 409, "Must reject duplicate PiNet URL already linked to another verified app");
+    } finally {
+      globalThis.fetch = origFetch32;
+    }
+  }
+  console.log("PASS 32: PiNet wrapper limited-scan UI, verified PiNet URL linking & anti-spoofing");
+
+  console.log("\nALL 32 SECURITY, OWNERSHIP & UI TEST SUITES PASSED!");
 }
 
 runTests().catch((err) => {

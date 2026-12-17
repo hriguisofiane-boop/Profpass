@@ -342,6 +342,7 @@ async function ensureSchema(env) {
         pi_sdk_ok INTEGER NOT NULL DEFAULT 0,
         checks_passed INTEGER NOT NULL DEFAULT 0,
         trust_score INTEGER NOT NULL DEFAULT 0,
+        pinet_domain TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         UNIQUE(domain, network)
@@ -357,6 +358,8 @@ async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN pq_hash_sha512 TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_id TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_network TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE connected_apps ADD COLUMN pinet_domain TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_connected_apps_pinet ON connected_apps(pinet_domain, network)").run(); } catch (_) {}
   return true;
 }
 
@@ -1477,10 +1480,29 @@ async function handleAuditApp(request, env, rlHeaders) {
     }
   } catch (_) {}
 
+  let linkedVerifiedApp = null;
+  if (!registryHit && /(^|\.)pinet\.com$/i.test(host) && hasValidDb(env)) {
+    try {
+      await ensureSchema(env);
+      const linkedRow = await env.DB.prepare(
+        "SELECT * FROM connected_apps WHERE pinet_domain = ? AND network = ? AND status = 'verified'"
+      ).bind(host, cfg.network).first();
+      if (linkedRow && computeEffectiveAppStatus(linkedRow) === "verified") {
+        linkedVerifiedApp = linkedRow;
+      }
+    } catch (_) {}
+  }
+
   if (registryHit) {
     reachable = true;
     piSdkOk = piSdkOk || registryHit.piSdkOk;
     validationKeyOk = validationKeyOk || registryHit.validationKeyOk;
+    securityHeadersOk = true;
+  } else if (linkedVerifiedApp) {
+    reachable = true;
+    appName = linkedVerifiedApp.app_name || appName;
+    piSdkOk = piSdkOk || Boolean(linkedVerifiedApp.pi_sdk_ok);
+    validationKeyOk = validationKeyOk || Boolean(linkedVerifiedApp.validation_key_ok);
     securityHeadersOk = true;
   }
 
@@ -1507,21 +1529,27 @@ async function handleAuditApp(request, env, rlHeaders) {
     ).run();
   }
 
-  const pinetHint = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !(validationKeyOk && piSdkOk);
+  const pinetWrapperLimited = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !linkedVerifiedApp && !(validationKeyOk && piSdkOk);
+  const pinetHint = pinetWrapperLimited;
+  if (pinetWrapperLimited) status = "PiNet Gateway (Limited Scan)";
 
   const auditObj = {
     url: origin,
     domain: host,
     scannedUrl: targetUrl,
+    linkedDomain: linkedVerifiedApp ? linkedVerifiedApp.domain : null,
+    linkedOwner: linkedVerifiedApp ? (linkedVerifiedApp.owner_username || null) : null,
+    pinetSelfDeclared: Boolean(linkedVerifiedApp),
     appName,
     httpsOk,
     reachable,
     piSdkOk,
     validationKeyOk,
     securityHeadersOk,
-    registryVerified: Boolean(registryHit),
+    registryVerified: Boolean(registryHit || linkedVerifiedApp),
     trustScore,
     pinetHint,
+    pinetWrapperLimited,
     status,
     checkedAt: now,
   };
@@ -1818,6 +1846,7 @@ function formatConnectedAppRow(row, env) {
     network: row.network,
     appName: row.app_name,
     appUrl: row.app_url,
+    pinetDomain: row.pinet_domain || null,
     ownerUsername: row.owner_username || null,
     status: effectiveStatus,
     storedStatus: row.status,
@@ -1919,6 +1948,80 @@ function hasProofPassMetaToken(html, expectedToken) {
     && node.sourceCodeLocation?.startOffset >= start && node.sourceCodeLocation?.endOffset <= end
     && node.attrs.some((attr) => attr.name === "name" && attr.value === "proofpass-verify")
     && node.attrs.some((attr) => attr.name === "content" && attr.value === expectedToken));
+}
+
+
+function normalizePinetDomain(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { ok: true, pinetDomain: null };
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(withProto);
+  } catch (_) {
+    return { ok: false, error: "Invalid PiNet URL format." };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.pinet\.com$/.test(host)) {
+    return { ok: false, error: "PiNet URL must be a valid *.pinet.com subdomain." };
+  }
+  return { ok: true, pinetDomain: host };
+}
+
+async function handleLinkAppPinet(request, env, rlHeaders) {
+  rlHeaders = { ...rlHeaders, "Cache-Control": "no-store" };
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error }, auth.status, rlHeaders);
+  }
+  const dbCheck = await requireDbReady(env);
+  if (!dbCheck.ok) {
+    return jsonResponse({ ok: false, error: dbCheck.error }, dbCheck.status, rlHeaders);
+  }
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+  }
+  const normDomain = normalizePublicHttpsUrl(body.domain || body.url || "");
+  if (!normDomain.ok) {
+    return jsonResponse({ ok: false, error: normDomain.error }, normDomain.status || 400, rlHeaders);
+  }
+  const normPinet = normalizePinetDomain(body.pinetUrl ?? body.pinetDomain ?? "");
+  if (!normPinet.ok) {
+    return jsonResponse({ ok: false, error: normPinet.error }, 400, rlHeaders);
+  }
+  const cfg = getNetworkConfig(env);
+  const existing = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(normDomain.domain, cfg.network).first();
+  if (!existing || existing.owner_pi_uid !== auth.session.uid) {
+    return jsonResponse({ ok: false, error: "Verified app not found for this account." }, 404, rlHeaders);
+  }
+  if (computeEffectiveAppStatus(existing) !== "verified") {
+    return jsonResponse({ ok: false, error: "App ownership must be verified before linking a PiNet URL." }, 403, rlHeaders);
+  }
+  if (normPinet.pinetDomain) {
+    const conflict = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE pinet_domain = ? AND network = ? AND status = 'verified'"
+    ).bind(normPinet.pinetDomain, cfg.network).first();
+    if (conflict && conflict.domain !== normDomain.domain && computeEffectiveAppStatus(conflict) === "verified") {
+      return jsonResponse({ ok: false, error: "This PiNet URL is already linked to another verified app." }, 409, rlHeaders);
+    }
+  }
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "UPDATE connected_apps SET pinet_domain = ?, updated_at = ? WHERE domain = ? AND network = ? AND owner_pi_uid = ?"
+  ).bind(normPinet.pinetDomain, now, normDomain.domain, cfg.network, auth.session.uid).run();
+
+  const updated = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
+  ).bind(normDomain.domain, cfg.network).first();
+
+  return jsonResponse({
+    ok: true,
+    pinetDomain: normPinet.pinetDomain,
+    app: formatConnectedAppRow(updated || { ...existing, pinet_domain: normPinet.pinetDomain, updated_at: now }, env),
+  }, 200, rlHeaders);
 }
 
 async function handleAppConnectScan(request, env, rlHeaders) {
@@ -2491,6 +2594,9 @@ export default {
       }
       if (pathname === "/api/v1/apps/verify-ownership" && request.method === "POST") {
         return handleAppVerifyOwnership(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/apps/pinet-link" && request.method === "POST") {
+        return handleLinkAppPinet(request, env, rlHeaders);
       }
       if (pathname === "/api/v1/apps/mine" && request.method === "GET") {
         return handleListMyApps(request, env, rlHeaders);

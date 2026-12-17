@@ -1082,23 +1082,40 @@
       return;
     }
     const score = Number(a.trustScore || 0);
-    const scorePillClass = score >= 75 ? "pill pill-net ltr-num" : "pill pill-warn ltr-num";
+    const isPinetLimited = Boolean(
+      a.pinetWrapperLimited || (a.pinetHint && !a.linkedDomain && score < 85)
+    );
+    const pillHtml = isPinetLimited
+      ? `<span class="pill pill-warn">${escapeHtml(t("pinetLimitedPill"))}</span>`
+      : `<span class="${score >= 75 ? "pill pill-net ltr-num" : "pill pill-warn ltr-num"}">${numberText(score)} / ${numberText(100)}</span>`;
     const mark = (ok) => (ok
       ? `<span class="audit-mark-ok">✓</span>`
       : `<span class="audit-mark-fail">✕</span>`);
-    const pinetHint = Boolean(
-      a.pinetHint || (/(^|\.)pinet\.com$/i.test(String(a.domain || a.url || data.url || "")) && score < 85)
-    );
-    const pinetNoticeHtml = pinetHint
-      ? `<div class="pinet-hint-box" style="margin-top:12px;">⚠ ${escapeHtml(t("pinetHintMsg"))}</div>`
+    const pinetCheckVal = (ok) => (ok
+      ? `<span class="audit-mark-ok">✓</span>`
+      : (isPinetLimited
+        ? `<span class="audit-mark-pinet">${escapeHtml(t("pinetHiddenLabel"))}</span>`
+        : `<span class="audit-mark-fail">✕</span>`));
+    const linkedOriginHtml = a.linkedDomain
+      ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("auditLinkedOrigin"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(a.linkedDomain)}</span></div>`
       : "";
+    const linkedOwnerHtml = a.linkedOwner
+      ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("auditLinkedOwner"))}</span><span class="kv-val mono" dir="ltr">@${escapeHtml(String(a.linkedOwner).replace(/^@+/, ""))}</span></div>`
+      : "";
+    const pinetNoticeHtml = isPinetLimited
+      ? `<div class="pinet-hint-box" style="margin-top:12px;">⚠ ${escapeHtml(t("pinetVisitorHintMsg"))}</div>`
+      : (a.pinetSelfDeclared
+        ? `<div class="pinet-declared-note">ℹ ${escapeHtml(t("pinetSelfDeclaredNote"))}</div>`
+        : "");
     area.innerHTML = `
       <div class="glass-card">
-        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} <span class="${scorePillClass}">${numberText(score)} / ${numberText(100)}</span></h3>
+        <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} ${pillHtml}</h3>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
+        ${linkedOriginHtml}
+        ${linkedOwnerHtml}
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(a.validationKeyOk)}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(a.piSdkOk)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${pinetCheckVal(a.validationKeyOk)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${pinetCheckVal(a.piSdkOk)}</span></div>
         ${pinetNoticeHtml}
       </div>
     `;
@@ -1430,14 +1447,52 @@
           <span class="pill ${app.verified ? "pill-net" : "pill-warn"}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
         </div>
         <div class="mono" dir="ltr">${escapeHtml(app.domain)}</div>
+        ${app.pinetDomain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblPinetLink"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.pinetDomain)}</span></div>` : ""}
         ${app.expiresAt ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><bdi class="kv-val">${escapeHtml(displayDate(app.expiresAt))}</bdi></div>` : ""}
         ${app.challengePending ? `<p class="muted-note">${escapeHtml(t("appRenewalPending"))}</p>` : ""}
         <div class="compact-actions">
           <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending || app.status === "pending_ownership" ? "btnRestartAppProof" : "btnRenewApp"))}</button>
           ${app.verified ? `<button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="copy">${escapeHtml(t("btnCopyBadge"))}</button>` : ""}
+          ${app.verified ? `<button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="pinet-toggle">${escapeHtml(t(app.pinetDomain ? "btnEditPinet" : "btnLinkPinet"))}</button>` : ""}
           <a class="btn btn-glass btn-sm" href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenVerifyPage"))}</a>
         </div>
+        ${app.verified ? `<div class="pinet-link-row hidden" data-pinet-editor="${index}">
+          <input type="url" class="input-field pinet-link-input" dir="ltr" data-pinet-input="${index}" value="${escapeHtml(app.pinetDomain ? `https://${app.pinetDomain}` : "")}" placeholder="https://yourapp1234.pinet.com" />
+          <button type="button" class="btn btn-primary btn-sm" data-app-index="${index}" data-app-action="pinet-save">${escapeHtml(t("btnSavePinet"))}</button>
+        </div>` : ""}
       </div>`).join("");
+  }
+
+
+  async function saveAppPinetLink(index, button) {
+    const app = state.myApps?.[index];
+    if (!app || !state.authenticated || !state.sessionToken) return;
+    const input = document.querySelector(`[data-pinet-input="${index}"]`);
+    const pinetUrl = input ? input.value.trim() : "";
+    if (button) button.disabled = true;
+    try {
+      const res = await fetch("/api/v1/apps/pinet-link", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.sessionToken}`,
+        },
+        body: JSON.stringify({ domain: app.domain, pinetUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        const msgKey = res.status === 409 ? "pinetLinkConflict" : (res.status === 400 ? "pinetLinkInvalid" : "toastError");
+        showToast(t(msgKey), 3400);
+        return;
+      }
+      if (data.app) state.myApps[index] = data.app;
+      renderMyApps();
+      showToast(t(data.pinetDomain ? "pinetLinkSaved" : "pinetLinkCleared"), 2800);
+    } catch (_) {
+      showToast(t("apiConnectionError"), 3000);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async function loadMyApps() {
@@ -1648,6 +1703,11 @@
       if (!app) return;
       if (button.dataset.appAction === "renew") void startDomainOwnershipChallenge(app.appUrl, true, button);
       if (button.dataset.appAction === "copy") void copyText(badgeMarkup(app));
+      if (button.dataset.appAction === "pinet-toggle") {
+        const ed = document.querySelector(`[data-pinet-editor="${button.dataset.appIndex}"]`);
+        if (ed) ed.classList.toggle("hidden");
+      }
+      if (button.dataset.appAction === "pinet-save") void saveAppPinetLink(Number(button.dataset.appIndex), button);
     });
     document.getElementById("btnLang").addEventListener("click", () => {
       state.lang = state.lang === "ar" ? "en" : "ar";

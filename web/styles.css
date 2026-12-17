@@ -1529,3 +1529,21 @@ html, body {
   color: #f87171;
   font-weight: 800;
 }
+
+.audit-mark-pinet {
+  color: #fbbf24;
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+.pinet-link-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.pinet-link-row .pinet-link-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 0.84rem;
+}

@@ -2138,12 +2138,16 @@ async function runTests() {
       assert.equal(linkedAudit.status, 200);
       assert.equal(linkedAudit.json.pinetWrapperLimited, false);
       assert.equal(linkedAudit.json.linkedDomain, "mobileworld.onlypi.me");
+      assert.equal(linkedAudit.json.linkedOwner, "AccountOne");
+      assert.equal(linkedAudit.json.pinetSelfDeclared, true);
       assert.equal(linkedAudit.json.trustScore, 100);
 
       const area32c = { innerHTML: "" };
       ui32.sandbox.window.__hooks.renderAppAuditResult(linkedAudit.json, area32c);
       assert.ok(area32c.innerHTML.includes("pill-net"), "Linked verified *.pinet.com must show emerald pill-net");
       assert.ok(area32c.innerHTML.includes("mobileworld.onlypi.me"), "Must display linked verified origin domain");
+      assert.ok(area32c.innerHTML.includes("@AccountOne"), "Must display linked verified owner username");
+      assert.ok(area32c.innerHTML.includes("pinet-declared-note"), "Must display self-declared transparency note");
       assert.ok(!area32c.innerHTML.includes("pinet-hint-box"), "Linked verified *.pinet.com must not show limited-scan warning");
 
       // 32d: Another verified app cannot steal/spoof an already-linked PiNet URL (409 Conflict)

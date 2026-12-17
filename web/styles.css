@@ -1547,3 +1547,14 @@ html, body {
   padding: 8px 10px;
   font-size: 0.84rem;
 }
+
+.pinet-declared-note {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #bae6fd;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}

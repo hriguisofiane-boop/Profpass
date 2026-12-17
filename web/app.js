@@ -1099,14 +1099,20 @@
     const linkedOriginHtml = a.linkedDomain
       ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("auditLinkedOrigin"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(a.linkedDomain)}</span></div>`
       : "";
+    const linkedOwnerHtml = a.linkedOwner
+      ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("auditLinkedOwner"))}</span><span class="kv-val mono" dir="ltr">@${escapeHtml(String(a.linkedOwner).replace(/^@+/, ""))}</span></div>`
+      : "";
     const pinetNoticeHtml = isPinetLimited
       ? `<div class="pinet-hint-box" style="margin-top:12px;">⚠ ${escapeHtml(t("pinetVisitorHintMsg"))}</div>`
-      : "";
+      : (a.pinetSelfDeclared
+        ? `<div class="pinet-declared-note">ℹ ${escapeHtml(t("pinetSelfDeclaredNote"))}</div>`
+        : "");
     area.innerHTML = `
       <div class="glass-card">
         <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} ${pillHtml}</h3>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
         ${linkedOriginHtml}
+        ${linkedOwnerHtml}
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${pinetCheckVal(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${pinetCheckVal(a.piSdkOk)}</span></div>

@@ -1538,6 +1538,8 @@ async function handleAuditApp(request, env, rlHeaders) {
     domain: host,
     scannedUrl: targetUrl,
     linkedDomain: linkedVerifiedApp ? linkedVerifiedApp.domain : null,
+    linkedOwner: linkedVerifiedApp ? (linkedVerifiedApp.owner_username || null) : null,
+    pinetSelfDeclared: Boolean(linkedVerifiedApp),
     appName,
     httpsOk,
     reachable,

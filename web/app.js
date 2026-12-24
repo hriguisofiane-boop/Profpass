@@ -175,6 +175,7 @@
       button.removeAttribute?.("aria-busy");
       button.classList?.remove("is-busy");
       const restore = labelText || (button.dataset && button.dataset.idleLabel) || "";
+      if (button.dataset && "idleLabel" in button.dataset) delete button.dataset.idleLabel;
       if (restore) button.textContent = restore;
     }
   }
@@ -2059,7 +2060,7 @@
 
     const proveBtn = document.getElementById("btnStartOwnership");
     if (proveBtn) {
-      proveBtn.addEventListener("click", () => startDomainOwnershipChallenge());
+      proveBtn.addEventListener("click", () => startDomainOwnershipChallenge(state.connectScan?.appUrl, false, proveBtn));
     }
   }
 
@@ -2070,11 +2071,13 @@
       showToast(t("toastError"), 2800);
       return { ok: false };
     }
+    const scanBtn = document.getElementById("btnScanConnectApp");
     const stepOwn = document.getElementById("connectStepOwnership");
     const stepDone = document.getElementById("connectStepDone");
     if (stepOwn) stepOwn.classList.add("hidden");
     if (stepDone) stepDone.classList.add("hidden");
 
+    setButtonBusy(scanBtn, true, t("btnScanningApp"));
     try {
       const res = await fetch("/api/v1/apps/scan", {
         method: "POST",
@@ -2089,20 +2092,23 @@
       state.connectScan = { messageKey: "apiConnectionError" };
       renderConnectScanResult(state.connectScan);
       return { ok: false };
+    } finally {
+      setButtonBusy(scanBtn, false, t("btnScanApp"));
     }
   }
 
   async function startDomainOwnershipChallenge(url = state.connectScan?.appUrl, renew = false, button = null) {
     if (!url || (!renew && !state.connectScan?.allChecksPassed)) return { ok: false };
-    if (!state.authenticated || !state.sessionToken) {
-      showToast(t("connectSignInNeeded"), 3600);
-      await authenticatePi();
-      if (!state.authenticated || !state.sessionToken) return { ok: false, authRequired: true };
-    }
-
-    const token = state.sessionToken;
-    if (button) button.disabled = true;
+    const restoreLabel = button ? (button.dataset?.idleLabel || button.textContent || t(renew ? "btnRenewApp" : "btnProveOwnership")) : "";
+    setButtonBusy(button, true, t("loading"));
     try {
+      if (!state.authenticated || !state.sessionToken) {
+        showToast(t("connectSignInNeeded"), 3600);
+        await authenticatePi();
+        if (!state.authenticated || !state.sessionToken) return { ok: false, authRequired: true };
+      }
+
+      const token = state.sessionToken;
       const res = await fetch("/api/v1/apps/challenge", {
         method: "POST",
         headers: {
@@ -2140,7 +2146,7 @@
       showToast(t("apiConnectionError"), 3600);
       return { ok: false };
     } finally {
-      if (button) button.disabled = false;
+      setButtonBusy(button, false, restoreLabel);
     }
   }
 
@@ -2177,7 +2183,7 @@
     const button = document.getElementById("btnVerifyOwnershipNow");
     const token = state.sessionToken;
     const challenge = state.connectChallenge;
-    button.disabled = true;
+    setButtonBusy(button, true, t("loading"));
     state.ownershipStatusKey = "loading";
     renderOwnershipStatus();
     try {
@@ -2209,7 +2215,7 @@
       showToast(t("apiConnectionError"), 3600);
       return { ok: false };
     } finally {
-      button.disabled = false;
+      setButtonBusy(button, false, t("btnVerifyNow"));
     }
   }
 
@@ -2276,7 +2282,7 @@
     if (!app || !state.authenticated || !state.sessionToken) return;
     const input = document.querySelector(`[data-pinet-input="${index}"]`);
     const pinetUrl = input ? input.value.trim() : "";
-    if (button) button.disabled = true;
+    setButtonBusy(button, true, t("loading"));
     try {
       const res = await fetch("/api/v1/apps/pinet-link", {
         method: "POST",
@@ -2298,7 +2304,7 @@
     } catch (_) {
       showToast(t("apiConnectionError"), 3000);
     } finally {
-      if (button) button.disabled = false;
+      setButtonBusy(button, false, t("btnSavePinet"));
     }
   }
 

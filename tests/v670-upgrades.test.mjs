@@ -179,6 +179,12 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     btnVerifyPi: makeEl("btnVerifyPi"),
     btnRunVerify: makeEl("btnRunVerify"),
     verifyInput: makeEl("verifyInput"),
+    connectAppUrlInput: makeEl("connectAppUrlInput"),
+    btnScanConnectApp: makeEl("btnScanConnectApp"),
+    connectScanResult: makeEl("connectScanResult"),
+    connectStepOwnership: makeEl("connectStepOwnership"),
+    connectStepDone: makeEl("connectStepDone"),
+    btnVerifyOwnershipNow: makeEl("btnVerifyOwnershipNow"),
     btnCopyVerifyLink: makeEl("btnCopyVerifyLink"),
     goldPartnerCard: makeEl("goldPartnerCard"),
     goldBadgePreview: makeEl("goldBadgePreview"),
@@ -255,7 +261,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -529,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.3-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.4-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -682,7 +688,7 @@ try {
     "appAlreadyCertifiedBtn", "btnFreeScoreRefresh", "tierGoldPartner", "footerPrivacy", "footerTerms",
     "phishingHighTitle", "phishingHighBanner", "btnSharePhishingWarning", "attestationModalTitle",
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
-    "authConnecting", "authVerifyingIdentity",
+    "authConnecting", "authVerifyingIdentity", "btnScanningApp",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -1008,6 +1014,50 @@ try {
   assert.ok(loginUi.nodes.verifyResultArea.innerHTML.includes("✓ تم ختم هذا التطبيق — عرض الشهادة"));
   assert.ok(loginUi.nodes.verifyResultArea.innerHTML.includes("تحديث النتيجة مجاناً"));
   assert.ok(!loginUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Verify tab must suppress pay CTA for already-certified domain");
+
+  // 9e. Ecosystem action buttons (#btnScanConnectApp, Generate Token & Renew Verification) show 0ms spinner & reset cleanly in finally
+  let resolveScanFetch;
+  const ecoSpinUi = makeSandbox({
+    navLang: "ar-SA",
+    fetchImpl: (url) => new Promise((resolve) => {
+      resolveScanFetch = () => resolve(Response.json(
+        String(url).includes("/apps/challenge")
+          ? { ok: true, domain: "alpha.piapp.test", verificationToken: "tok", verificationFilePath: "/.well-known/proofpass-verification.txt", tokenExpiresAt: new Date(Date.now() + 3600_000).toISOString() }
+          : { ok: true, domain: "alpha.piapp.test", appUrl: "https://alpha.piapp.test", appName: "Alpha", httpsOk: true, validationKeyOk: true, piSdkOk: true, checksPassed: 3, allChecksPassed: true }
+      ));
+    }),
+  });
+  ecoSpinUi.nodes.connectAppUrlInput.value = "https://alpha.piapp.test";
+  ecoSpinUi.nodes.btnScanConnectApp.textContent = "افحص التطبيق";
+  const scanPromise = ecoSpinUi.hooks.runConnectAppScan();
+  // Immediately (0ms): disabled + localized "جاري الفحص..."
+  assert.equal(ecoSpinUi.nodes.btnScanConnectApp.disabled, true);
+  assert.equal(ecoSpinUi.nodes.btnScanConnectApp.textContent, "جاري الفحص...");
+  resolveScanFetch();
+  await scanPromise;
+  assert.equal(ecoSpinUi.nodes.btnScanConnectApp.disabled, false);
+  assert.equal(ecoSpinUi.nodes.btnScanConnectApp.textContent, "افحص التطبيق");
+
+  // Challenge / Renew button immediately disables + shows loading state, then resets cleanly in finally
+  ecoSpinUi.hooks.state.authenticated = true;
+  ecoSpinUi.hooks.state.sessionToken = token1;
+  const renewBtn = {
+    disabled: false,
+    textContent: "تجديد التحقق",
+    innerHTML: "",
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    removeAttribute() {},
+  };
+  const renewPromise = ecoSpinUi.hooks.startDomainOwnershipChallenge("https://alpha.piapp.test", true, renewBtn);
+  assert.equal(renewBtn.disabled, true);
+  assert.equal(renewBtn.textContent, "جاري الفحص...");
+  resolveScanFetch();
+  await renewPromise;
+  assert.equal(renewBtn.disabled, false);
+  assert.equal(renewBtn.textContent, "تجديد التحقق");
+
   console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners & Verify duplicate guard");
 
   console.log("\nALL V6.8.2 UPGRADE, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");

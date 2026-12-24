@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.6.12-testnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.7.0-testnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -33,13 +33,16 @@
       </div>
       <div class="topbar-actions">
         <span class="pill pill-net"><span class="dot-live"></span><span data-i18n="networkBadge">شبكة الاختبار</span></span>
-        <button id="btnLang" class="btn-lang" type="button" aria-label="Switch language"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg><span data-i18n="languageSwitch">EN</span></button>
+        <div class="lang-picker">
+          <button id="btnLang" class="btn-lang" type="button" aria-label="Switch language" data-i18n-aria="langSwitchAria" aria-haspopup="menu" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg><span data-i18n="languageSwitch">AR</span></button>
+          <div id="langDropdown" class="lang-dropdown hidden" role="menu" aria-labelledby="btnLang"></div>
+        </div>
       </div>
     </header>
 
     <!-- TAB 1: PASSPORT -->
     <section id="tab-passport" class="tab-panel active">
-      <div class="passport-card">
+      <div id="passportCard" class="passport-card">
         <svg class="passport-circuit-bg" viewBox="0 0 420 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <defs>
             <radialGradient id="ppCardGlow" cx="50%" cy="46%" r="58%">
@@ -84,22 +87,14 @@
             <circle r="22" fill="rgba(56,189,248,0.08)" stroke="#38bdf8" stroke-width="1.2"/>
             <text x="0" y="8" text-anchor="middle" fill="#7dd3fc" font-family="Georgia,serif" font-size="25" font-weight="700">π</text>
           </g>
-          <!-- Bottom-center digital fingerprint chip emblem -->
-          <g transform="translate(210 218)" stroke="#22d3ee" stroke-width="1.25" fill="none" opacity="0.28">
-            <rect x="-17" y="-17" width="34" height="34" rx="8" fill="rgba(15,23,42,0.5)" stroke="#38bdf8" stroke-opacity="0.5"/>
-            <path d="M-8 6 C-8 -5 -5 -10 0 -10 C5 -10 8 -5 8 6"/>
-            <path d="M-4.5 8 C-4.5 -2 -3 -6 0 -6 C3 -6 4.5 -2 4.5 8"/>
-            <path d="M0 -2 V8"/>
-          </g>
         </svg>
         <div class="passport-inner">
           <div class="passport-top">
             <div>
               <div class="passport-kicker" data-i18n="cardTitle">جواز الثقة الرقمي</div>
               <div id="ppUsername" class="passport-username">رائد</div>
-              <div>
+              <div class="passport-rank-row">
                 <span id="ppBadge" class="status-chip guest" data-i18n="guestBadge">وضع الضيف</span>
-                <div style="margin-top:6px;"><span id="ppPqBadge" class="pill pill-pq" data-i18n="pqBadge">🛡️ بصمة إثبات</span></div>
               </div>
             </div>
             <button id="btnConnectPi" class="btn btn-glass btn-sm" type="button" data-i18n="connectPi">دخول باي</button>
@@ -114,9 +109,24 @@
                   <div id="ppScoreBar" class="score-bar-fill" style="width: 0%;"></div>
                 </div>
               </div>
-              <div class="metric-box">
-                <div class="metric-label" data-i18n="passportIdLabel">معرّف الجواز</div>
-                <div id="ppPassportId" class="metric-val">PP-XXXX-PI</div>
+              <div class="metric-box metric-box-id">
+                <div class="passport-id-row">
+                  <div class="passport-id-text">
+                    <div class="metric-label" data-i18n="passportIdLabel">معرّف الجواز</div>
+                    <div id="ppPassportId" class="metric-val">PP-XXXX-PI</div>
+                    <div id="ppAttestationSub" class="attestation-subline hidden" data-i18n="verifiedAttestationSub">✓ بصمة إثبات</div>
+                  </div>
+                  <div id="ppFingerprintChip" class="passport-fp-chip" aria-hidden="true">
+                    <svg width="28" height="28" viewBox="0 0 34 34" fill="none">
+                      <rect x="1" y="1" width="32" height="32" rx="8" fill="rgba(15,23,42,0.58)" stroke="#38bdf8" stroke-opacity="0.48" stroke-width="1.2"/>
+                      <g transform="translate(17 17)" stroke="#22d3ee" stroke-width="1.35" stroke-linecap="round" fill="none">
+                        <path d="M-7.5 6 C-7.5 -4.5 -4.8 -9.5 0 -9.5 C4.8 -9.5 7.5 -4.5 7.5 6"/>
+                        <path d="M-4.2 7.5 C-4.2 -1.8 -2.8 -5.8 0 -5.8 C2.8 -5.8 4.2 -1.8 4.2 7.5"/>
+                        <path d="M0 -2 V7.5"/>
+                      </g>
+                    </svg>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -127,6 +137,17 @@
           </div>
         </div>
       </div>
+
+      <section id="goldPartnerCard" class="glass-card gold-partner-card hidden" aria-labelledby="goldPartnerTitle">
+        <div class="eco-head" style="margin-bottom:6px;">
+          <strong id="goldPartnerTitle" class="gold-title" data-i18n="goldPartnerCardTitle">ميزة شريك النظام البيئي الذهبي</strong>
+          <span class="pill pill-gold" data-i18n="tierGoldPartner">★ شريك النظام البيئي</span>
+        </div>
+        <p class="muted-note" data-i18n="goldPartnerCardDesc">تهانينا! حققت 95 / 100 وفتحت شارة الثقة الذهبية القابلة للتضمين وعلامة الشريك الذهبي في قائمة النظام البيئي.</p>
+        <div id="goldBadgePreview" class="badge-preview-box gold-badge-preview" style="margin-top:10px;"></div>
+        <pre id="goldBadgeEmbedCode" class="code-box" dir="ltr" style="margin-top:8px;font-size:11px;"></pre>
+        <button id="btnCopyGoldBadge" class="btn btn-gold btn-sm" type="button" style="margin-top:10px;width:100%;" data-i18n="btnCopyGoldBadge">نسخ كود الشارة الذهبية</button>
+      </section>
 
       <details id="scoreDetails" class="glass-card score-details hidden">
         <summary data-i18n="scoreBreakdownTitle">كيف حُسبت درجتي؟</summary>
@@ -149,7 +170,7 @@
           <div class="eco-card score-action score-action-compact">
             <div class="score-action-info">
               <strong data-i18n="scoreNodeCard">ربط عقدة باي</strong>
-              <p class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
+              <p id="scoreNodeStatus" class="muted-note" data-i18n="scoreNodePending">ربط الحساب قيد الإعداد</p>
             </div>
             <div class="score-action-cta">
               <bdi id="scoreNodePoints" class="pill pill-warn ltr-num">+5</bdi>
@@ -462,7 +483,7 @@
     <div class="app-modal-sheet">
       <div class="app-modal-header">
         <strong id="legalModalTitle" data-i18n="footerPrivacy">سياسة الخصوصية</strong>
-        <button id="btnCloseLegalModal" class="modal-x-btn" type="button" aria-label="Close">✕</button>
+        <button id="btnCloseLegalModal" class="modal-x-btn" type="button" aria-label="Close" data-i18n-aria="btnCloseAria">✕</button>
       </div>
       <div id="legalModalBody" class="app-modal-body"></div>
       <div class="app-modal-footer">
@@ -477,7 +498,7 @@
     <div class="app-modal-sheet app-modal-sheet-compact">
       <div class="app-modal-header">
         <strong id="shareSheetTitle" data-i18n="shareSheetTitle">مشاركة جواز بروف باس</strong>
-        <button id="btnCloseShareSheet" class="modal-x-btn" type="button" aria-label="Close">✕</button>
+        <button id="btnCloseShareSheet" class="modal-x-btn" type="button" aria-label="Close" data-i18n-aria="btnCloseAria">✕</button>
       </div>
       <p class="muted-note" id="shareSheetDesc" data-i18n="shareSheetDesc">اختر التطبيق الذي تريد مشاركة رابط جوازك عليه:</p>
       <div class="share-app-grid">
@@ -491,8 +512,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.6.12-testnet"></script>
-  <script src="/qr.js?v=3.0.0"></script>
-  <script src="/app.js?v=6.6.12-testnet"></script>
+  <script src="/i18n.js?v=6.7.0-testnet"></script>
+  <script src="/qr.js?v=3.0.1"></script>
+  <script src="/app.js?v=6.7.0-testnet"></script>
 </body>
 </html>

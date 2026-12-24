@@ -1,12 +1,15 @@
 (function () {
   const state = {
-    lang: localStorage.getItem("proofpass_lang") === "en" ? "en" : "ar",
+    lang: typeof window.detectProofPassLanguage === "function"
+      ? window.detectProofPassLanguage()
+      : (localStorage.getItem("proofpass_lang") === "en" ? "en" : "ar"),
     activeTab: "passport",
     verifyMode: "pioneer",
     verifyRequest: 0,
     verifyResult: null,
     ownershipStatusKey: null,
     publicAppMessage: null,
+    openLegalKind: null,
     apiPreviewOffline: false,
     chain: "pi",
     piReady: false,
@@ -42,8 +45,12 @@
   };
 
   function t(key) {
-    const dict = (window.PROOFPASS_I18N && window.PROOFPASS_I18N[state.lang]) || {};
-    return dict[key] || key;
+    const dicts = window.PROOFPASS_I18N || {};
+    const dict = dicts[state.lang] || {};
+    if (dict[key] !== undefined && dict[key] !== "") return dict[key];
+    const enDict = dicts.en || {};
+    if (enDict[key] !== undefined && enDict[key] !== "") return enDict[key];
+    return key;
   }
 
   const numberFormatter = new Intl.NumberFormat("en", {
@@ -68,7 +75,28 @@
     return credential.title;
   }
 
+  const ERROR_CODE_I18N_MAP = {
+    auth_required: "backendAuth",
+    session_expired: "backendAuth",
+    rate_limited: "backendRateLimit",
+    db_unavailable: "backendUnavailable",
+    passport_already_verified: "passportAlreadyVerifiedToast",
+    domain_already_certified: "domainAlreadyCertifiedToast",
+    credential_not_found: "credentialNotFound",
+    invalid_url: "domainScanError",
+    ssrf_blocked: "errSsrfBlocked",
+    domain_checks_failed: "errDomainChecksFailed",
+    domain_already_verified: "domainProofAlready",
+    pinet_invalid: "pinetLinkInvalid",
+    pinet_conflict: "pinetLinkConflict",
+    payment_cancelled: "toastPaymentCancelled",
+    payment_mismatch: "errPaymentMismatch",
+  };
+
   function backendErrorKey(status, fallback, data) {
+    if (data?.errorCode && ERROR_CODE_I18N_MAP[data.errorCode]) {
+      return ERROR_CODE_I18N_MAP[data.errorCode];
+    }
     if (status === 401) return "backendAuth";
     if (status === 429) return "backendRateLimit";
     if (status >= 500 || data?.temporaryUnavailable) return "backendUnavailable";
@@ -447,13 +475,79 @@
       .replace(/"/g, "&quot;");
   }
 
+  function renderLangDropdown() {
+    const dd = document.getElementById("langDropdown");
+    if (!dd) return;
+    const langs = Array.isArray(window.PROOFPASS_LANGS) ? window.PROOFPASS_LANGS : [
+      { code: "ar", short: "AR", nativeName: "العربية" },
+      { code: "en", short: "EN", nativeName: "English" },
+    ];
+    dd.innerHTML = langs.map((item) => {
+      const active = item.code === state.lang;
+      return `<button type="button" class="lang-option${active ? " active" : ""}" role="menuitemradio" aria-checked="${active ? "true" : "false"}" data-select-lang="${escapeHtml(item.code)}"><span>${escapeHtml(item.nativeName)}</span><span class="lang-option-code">${active ? "✓ " : ""}${escapeHtml(item.short)}</span></button>`;
+    }).join("");
+  }
+
+  function closeLangDropdown() {
+    const dd = document.getElementById("langDropdown");
+    const btn = document.getElementById("btnLang");
+    if (dd && dd.classList) dd.classList.add("hidden");
+    if (btn && typeof btn.setAttribute === "function") btn.setAttribute("aria-expanded", "false");
+  }
+
+  function setLanguage(code) {
+    const normalized = typeof window.normalizeProofPassLang === "function"
+      ? window.normalizeProofPassLang(code)
+      : (code === "en" ? "en" : "ar");
+    if (!normalized) return;
+    state.lang = normalized;
+    try { localStorage.setItem("proofpass_lang", state.lang); } catch (_) {}
+    closeLangDropdown();
+    applyLanguage();
+  }
+
+  function renderLegalModalContent(kind) {
+    const titleEl = document.getElementById("legalModalTitle");
+    const bodyEl = document.getElementById("legalModalBody");
+    if (!bodyEl) return false;
+    const legalRoot = window.PROOFPASS_LEGAL && window.PROOFPASS_LEGAL[kind];
+    const entry = legalRoot && (legalRoot[state.lang] || legalRoot.en);
+    if (!entry) return false;
+    if (titleEl) titleEl.textContent = t(kind === "terms" ? "footerTerms" : "footerPrivacy");
+    const sectionsHtml = (entry.sections || []).map((s) => `
+      <h2>${escapeHtml(s.heading)}</h2>
+      ${s.body ? `<p>${escapeHtml(s.body)}</p>` : ""}
+      ${Array.isArray(s.bullets) ? `<ul>${s.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>` : ""}
+    `).join("");
+    bodyEl.innerHTML = `
+      <h1>${escapeHtml(entry.title)}</h1>
+      <p><strong>${escapeHtml(entry.effectiveLabel)}</strong> ${escapeHtml(entry.effectiveDate)}</p>
+      <p>${escapeHtml(entry.intro)}</p>
+      ${sectionsHtml}
+    `;
+    bodyEl.setAttribute("dir", state.lang === "ar" ? "rtl" : "ltr");
+    return true;
+  }
+
   function applyLanguage() {
     document.documentElement.lang = state.lang;
     document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
-    const langBtn = document.getElementById("btnLang"); const langLabelEl = langBtn && typeof langBtn.querySelector === "function" ? langBtn.querySelector("[data-i18n='languageSwitch']") : null; if (langLabelEl) langLabelEl.textContent = t("languageSwitch"); else if (langBtn) langBtn.textContent = t("languageSwitch");
-    document.getElementById("toast")?.classList.remove("show");
+    if (typeof document.title === "string") document.title = t("pageTitle");
+    const langBtn = document.getElementById("btnLang");
+    const langLabelEl = langBtn && typeof langBtn.querySelector === "function" ? langBtn.querySelector("[data-i18n='languageSwitch']") : null;
+    if (langLabelEl) langLabelEl.textContent = t("languageSwitch");
+    else if (langBtn) langBtn.textContent = t("languageSwitch");
+    renderLangDropdown();
+    const toastEl = document.getElementById("toast");
+    if (toastEl) {
+      toastEl.classList.remove("show");
+      toastEl.textContent = "";
+    }
     document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
     });
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const k = el.getAttribute("data-i18n");
@@ -470,7 +564,7 @@
     renderOwnershipStatus();
     const expiry = document.getElementById("ownershipTokenExpiry");
     if (expiry && state.connectChallenge) expiry.textContent = displayDate(state.connectChallenge.tokenExpiresAt);
-    if (Array.isArray(state.connectedApps) && state.connectedApps.length) {
+    if (Array.isArray(state.connectedApps)) {
       renderConnectedAppsList(state.connectedApps);
     }
     const pubCard = document.getElementById("publicAppVerifyCard");
@@ -486,6 +580,10 @@
     const doneBox = document.getElementById("connectStepDone");
     if (state.connectVerifiedApp && doneBox && !doneBox.classList.contains("hidden")) {
       renderConnectedAppSuccess(state.connectVerifiedApp);
+    }
+    const legalModal = document.getElementById("legalModal");
+    if (state.openLegalKind && legalModal && !legalModal.classList.contains("hidden")) {
+      renderLegalModalContent(state.openLegalKind);
     }
   }
 
@@ -565,17 +663,146 @@
     }
   }
 
+  function normalizeDomainClient(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return "";
+    if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+    try {
+      return new URL(s).hostname.toLowerCase();
+    } catch (_) {
+      return s.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    }
+  }
+
+  function findUserDomainCertificate(domain) {
+    const target = normalizeDomainClient(domain);
+    if (!target || !state.authenticated || !state.passport) return null;
+    const creds = Array.isArray(state.passport.credentials) ? state.passport.credentials : [];
+    return creds.find((c) => c && c.type === "credential_stamp" && normalizeDomainClient(c.domain || "") === target) || null;
+  }
+
+  function computeClientReputationTier(passport) {
+    const p = passport || {};
+    const details = p.trustScoreDetails || {};
+    const serverTier = p.reputationTier || details.reputationTier || null;
+    const verified = Boolean(p.verified);
+    const score = Number(p.trustScore ?? details.total ?? 0);
+    const domainBonus = Number(details.domainBonus || 0);
+    const nodeBonus = Number(details.nodeBonus || 0);
+    const appsCount = Number(
+      p.verifiedAppsCount ??
+      details.verifiedAppsCount ??
+      serverTier?.verifiedAppsCount ??
+      (domainBonus > 0 ? 1 : 0)
+    );
+
+    if (!verified || score < 85) {
+      return {
+        tier: "unverified",
+        cardClass: "",
+        badgeClass: "",
+        badgeText: "",
+        verifiedAppsCount: appsCount,
+        isGoldPartner: false,
+        hasFreeScoreRefresh: false,
+      };
+    }
+
+    const resolvedTier = serverTier?.tier || (
+      score >= 95 || (domainBonus > 0 && nodeBonus > 0)
+        ? "gold"
+        : score >= 90
+          ? (appsCount > 0 || domainBonus > 0 ? "silver_builder" : "silver_node")
+          : "blue"
+    );
+
+    if (resolvedTier === "gold") {
+      return {
+        tier: "gold",
+        cardClass: "tier-gold",
+        badgeClass: "tier-gold",
+        badgeText: t("tierGoldPartner"),
+        verifiedAppsCount: Math.max(1, appsCount),
+        isGoldPartner: true,
+        hasFreeScoreRefresh: true,
+      };
+    }
+    if (resolvedTier === "silver_builder") {
+      const n = Math.max(1, appsCount);
+      const tpl = n === 1 ? t("tierSilverBuilderSingle") : t("tierSilverBuilderPlural");
+      return {
+        tier: "silver_builder",
+        cardClass: "tier-silver",
+        badgeClass: "tier-silver",
+        badgeText: String(tpl).replace("{n}", numberText(n)),
+        verifiedAppsCount: n,
+        isGoldPartner: false,
+        hasFreeScoreRefresh: true,
+      };
+    }
+    if (resolvedTier === "silver_node") {
+      return {
+        tier: "silver_node",
+        cardClass: "tier-silver",
+        badgeClass: "tier-silver",
+        badgeText: t("tierSilverNode"),
+        verifiedAppsCount: 0,
+        isGoldPartner: false,
+        hasFreeScoreRefresh: false,
+      };
+    }
+    return {
+      tier: "blue",
+      cardClass: "tier-blue",
+      badgeClass: "tier-blue",
+      badgeText: t("tierBluePioneer"),
+      verifiedAppsCount: appsCount,
+      isGoldPartner: false,
+      hasFreeScoreRefresh: false,
+    };
+  }
+
+  function buildGoldPartnerBadgeMarkup(username) {
+    const origin = window.location.origin && window.location.origin !== "null"
+      ? window.location.origin
+      : ((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet)
+          ? "https://proofpass-mainnet.hriguisofiane.workers.dev"
+          : "https://proofpass-testnet.hriguisofiane.workers.dev");
+    const safeUser = encodeURIComponent(username);
+    const verifyHref = getVerifyUrl(username);
+    const svgSrc = `${origin}/api/v1/badge/partner/${safeUser}.svg?lang=${encodeURIComponent(state.lang)}`;
+    return `<a href="${escapeHtml(verifyHref)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(svgSrc)}" alt="${escapeHtml(t("tierGoldPartner"))}" height="38" /></a>`;
+  }
+
+  function renderGoldPartnerCard(p, tierInfo) {
+    const card = document.getElementById("goldPartnerCard");
+    if (!card) return;
+    const unlocked = Boolean(state.authenticated && p && p.username && tierInfo && tierInfo.isGoldPartner);
+    card.classList.toggle("hidden", !unlocked);
+    if (!unlocked) return;
+    const markup = buildGoldPartnerBadgeMarkup(p.username);
+    const preview = document.getElementById("goldBadgePreview");
+    const codeBox = document.getElementById("goldBadgeEmbedCode");
+    if (preview) preview.innerHTML = markup;
+    if (codeBox) codeBox.textContent = markup;
+  }
+
   function renderScoreActions(details) {
     const domainPoints = document.getElementById("scoreDomainPoints");
     const nodePoints = document.getElementById("scoreNodePoints");
     const label = document.getElementById("scoreDomainStatus");
+    const nodeStatus = document.getElementById("scoreNodeStatus");
     const action = document.getElementById("btnScoreDomain");
     if (!domainPoints || !nodePoints || !label || !action) return;
     const credited = Number(details?.domainBonus) > 0;
     const expired = Boolean(details?.domainNeedsReverification);
+    const nodeCredited = Number(details?.nodeBonus) > 0;
     domainPoints.textContent = `+${numberText(details?.domainBonusAvailable || 5)}`;
     domainPoints.classList.toggle("pill-net", credited);
     nodePoints.textContent = `+${numberText(details?.nodeBonusAvailable || 5)}`;
+    nodePoints.classList.toggle("pill-net", nodeCredited);
+    nodePoints.classList.toggle("pill-warn", !nodeCredited);
+    if (nodeStatus) nodeStatus.textContent = t(nodeCredited ? "scoreNodeVerified" : "scoreNodePending");
     label.textContent = t(credited ? "scoreDomainCredited" : expired ? "scoreDomainExpired" : "scoreDomainOffer");
     action.textContent = t(credited || expired ? "manageApp" : "linkApp");
   }
@@ -596,8 +823,10 @@
   function renderPassport() {
     const p = state.passport;
     const isAuth = Boolean(state.authenticated && p && p.username);
+    const cardEl = document.getElementById("passportCard");
     const connectBtn = document.getElementById("btnConnectPi");
     const badgeEl = document.getElementById("ppBadge");
+    const attSubEl = document.getElementById("ppAttestationSub");
     const verifyBtn = document.getElementById("btnVerifyPi");
     const copyBtn = document.getElementById("btnCopyVerifyLink");
     const qrBox = document.getElementById("ppQrContainer");
@@ -607,6 +836,10 @@
     renderScoreDetails(isAuth ? p.trustScoreDetails : null);
     renderScoreActions(isAuth ? p.trustScoreDetails : null);
 
+    if (cardEl && cardEl.classList) {
+      cardEl.classList.remove("tier-blue", "tier-silver", "tier-gold");
+    }
+
     if (!isAuth) {
       document.getElementById("ppUsername").textContent = t("guestUsername");
       document.getElementById("ppPassportId").textContent = "PP-XXXX-PI";
@@ -614,7 +847,10 @@
       document.getElementById("ppScoreBar").style.width = "0%";
       badgeEl.className = "status-chip guest";
       badgeEl.textContent = t("guestBadge");
+      if (attSubEl && attSubEl.classList) attSubEl.classList.add("hidden");
+      verifyBtn.className = "btn btn-primary";
       verifyBtn.textContent = t("guestSignInBtn");
+      renderGoldPartnerCard(null, null);
       if (connectBtn) {
         connectBtn.textContent = t("connectPi");
         connectBtn.classList.add("btn-connect-glow");
@@ -638,15 +874,33 @@
     document.getElementById("ppScore").textContent = `${numberText(p.trustScore || 0)} / ${numberText(100)}`;
     document.getElementById("ppScoreBar").style.width = `${Math.min(100, Math.max(5, Number(p.trustScore || 0)))}%`;
 
+    const tierInfo = computeClientReputationTier(p);
+    if (cardEl && cardEl.classList && tierInfo.cardClass) {
+      cardEl.classList.add(tierInfo.cardClass);
+    }
+    if (attSubEl) {
+      attSubEl.textContent = t("verifiedAttestationSub");
+      if (attSubEl.classList) attSubEl.classList.toggle("hidden", !p.verified);
+    }
+    renderGoldPartnerCard(p, tierInfo);
+
     const hasPending = Boolean(state.pendingVerificationPayment && state.pendingVerificationPayment.paymentId && state.pendingVerificationPayment.txid);
     if (hasPending) {
       badgeEl.className = "status-chip unverified";
       badgeEl.textContent = t("pendingVerificationBadge");
+      verifyBtn.className = "btn btn-primary";
       verifyBtn.textContent = t("btnResumeVerification");
+    } else if (p.verified) {
+      badgeEl.className = `status-chip ${tierInfo.badgeClass || "tier-blue"}`;
+      badgeEl.textContent = tierInfo.badgeText || t("tierBluePioneer");
+      verifyBtn.className = "btn btn-verified-pill";
+      verifyBtn.textContent = t("passportAlreadyVerifiedBtn");
     } else {
-      badgeEl.className = `status-chip ${p.verified ? "verified" : "unverified"}`;
-      badgeEl.textContent = p.verified ? t("verifiedBadge") : t("unverifiedBadge");
-      verifyBtn.textContent = p.verified ? t("btnStampMore") : t("btnVerifyPi");
+      // 35 / 100 Unverified: no rank badge under @username
+      badgeEl.className = "status-chip hidden";
+      badgeEl.textContent = "";
+      verifyBtn.className = "btn btn-primary";
+      verifyBtn.textContent = t("btnVerifyPi");
     }
     syncVerifyButtonState();
 
@@ -667,21 +921,30 @@
     if (!creds.length) {
       listEl.innerHTML = `<p class="muted-note">${escapeHtml(t("noCredentials"))}</p>`;
     } else {
-      listEl.innerHTML = creds.map((c) => `
+      listEl.innerHTML = creds.map((c) => {
+        const hasValidId = /^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0;
+        const isDomainCert = c.type === "credential_stamp" && Boolean(c.domain);
+        const scoreBadge = isDomainCert && c.trust_score !== null && c.trust_score !== undefined
+          ? `<span class="pill ${Number(c.trust_score) >= 75 ? "pill-net" : "pill-warn"} ltr-num">${numberText(Number(c.trust_score))} / ${numberText(100)}</span>`
+          : "";
+        return `
         <div class="cred-item">
           <div class="cred-top">
             <span>✓ ${escapeHtml(credentialTitle(c))}</span>
             <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
+          ${isDomainCert ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
+          ${scoreBadge ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialScoreLabel"))}</span><span class="kv-val">${scoreBadge}</span></div>` : ""}
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
-          ${/^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0 ? `
+          ${(hasValidId || isDomainCert) ? `
             <div class="compact-actions">
-              <a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}" data-open-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialOpen"))}</a>
-              <button class="btn btn-glass btn-sm" type="button" data-copy-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialCopy"))}</button>
+              ${hasValidId ? `<a class="btn btn-glass btn-sm" href="${escapeHtml(credentialLink(c.id))}" data-open-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialOpen"))}</a>` : ""}
+              ${hasValidId ? `<button class="btn btn-glass btn-sm" type="button" data-copy-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialCopy"))}</button>` : ""}
+              ${isDomainCert ? `<button class="btn btn-refresh-free btn-sm" type="button" data-refresh-cert-domain="${escapeHtml(c.domain)}" data-refresh-cert-id="${escapeHtml(c.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>` : ""}
             </div>` : ""}
-        </div>
-      `).join("");
+        </div>`;
+      }).join("");
     }
 
     const apiPreview = document.getElementById("apiEndpointPreview");
@@ -774,7 +1037,55 @@
     }
   }
 
-  async function startVerificationPayment() {
+  async function refreshDomainCertificateScore(domain, credentialId = null, button = null) {
+    if (!state.authenticated || !state.sessionToken) {
+      showToast(t("toastAuthRequired"), 3400);
+      return { ok: false };
+    }
+    const cleanDomain = normalizeDomainClient(domain);
+    if (!cleanDomain && !credentialId) return { ok: false };
+    if (button) button.disabled = true;
+    showToast(t("toastScoreRefreshBusy"), 2400);
+    try {
+      const res = await fetch("/api/v1/credentials/refresh-score", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.sessionToken}`,
+        },
+        body: JSON.stringify({ domain: cleanDomain || undefined, credentialId: credentialId || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showToast(t(backendErrorKey(res.status, "toastError", data)), 3800);
+        return { ok: false, status: res.status, data };
+      }
+      if (data.credential && state.passport && Array.isArray(state.passport.credentials)) {
+        const idx = state.passport.credentials.findIndex((c) => c.id === data.credential.id);
+        if (idx >= 0) state.passport.credentials[idx] = data.credential;
+        else state.passport.credentials.unshift(data.credential);
+      }
+      if (state.verifyResult?.mode === "app" && data.audit && normalizeDomainClient(state.verifyResult.data?.domain || state.verifyResult.data?.url) === cleanDomain) {
+        state.verifyResult = { mode: "app", data: { ok: true, ...data.audit, audit: data.audit } };
+        renderVerifyResult();
+      }
+      if (state.publicCredential?.credential && data.credential && state.publicCredential.credential.id === data.credential.id) {
+        state.publicCredential = { credential: { ...state.publicCredential.credential, ...data.credential } };
+        renderPublicCredential();
+      }
+      renderPassport();
+      renderMyApps();
+      showToast(String(t("toastScoreRefreshed")).replace("{score}", numberText(data.trustScore ?? 0)), 3600);
+      return { ok: true, data };
+    } catch (_) {
+      showToast(t("apiConnectionError"), 3600);
+      return { ok: false };
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function startVerificationPayment(options = {}) {
     if (!state.piReady || typeof window.Pi === "undefined") {
       showToast(t("toastPreviewMode"), 3800);
       return;
@@ -798,6 +1109,42 @@
     const myToken = state.sessionToken;
     const myUsername = state.passport && state.passport.username;
     const myVerified = Boolean(state.passport && state.passport.verified);
+    const requestedType = options && options.type
+      ? options.type
+      : (myVerified ? "credential_stamp" : "identity_verify");
+    const targetDomain = options && options.domain ? normalizeDomainClient(options.domain) : null;
+    const targetScore = options && Number.isFinite(Number(options.trustScore)) ? Number(options.trustScore) : null;
+
+    // Duplicate Stamp Prevention preflight before creating any Pi payment
+    const needsPreflight = requestedType === "identity_verify" || (requestedType === "credential_stamp" && Boolean(targetDomain));
+    if (needsPreflight) {
+      try {
+        const preRes = await fetch("/api/payments/check", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${myToken}`,
+          },
+          body: JSON.stringify({ type: requestedType, domain: targetDomain || undefined }),
+        });
+        if (mySeq !== state.sessionSeq) return;
+        const preData = await preRes.json().catch(() => null);
+        if (preData && preData.already_verified) {
+          if (preData.passport) {
+            state.passport = preData.passport;
+            renderPassport();
+          }
+          if (requestedType === "identity_verify") {
+            showToast(t("passportAlreadyVerifiedToast"), 3600);
+          } else {
+            showToast(t("domainAlreadyCertifiedToast"), 3600);
+            if (preData.credential?.id) void openPublicCredential(preData.credential.id);
+          }
+          return { ok: false, already_verified: true, credential: preData.credential || null };
+        }
+      } catch (_) {}
+    }
+
     state.completingPayment = true;
     state.activePaymentSeq = mySeq;
     syncVerifyButtonState();
@@ -809,17 +1156,21 @@
       syncVerifyButtonState();
     };
 
+    const metadata = {
+      type: requestedType,
+      username: myUsername,
+    };
+    if (targetDomain) metadata.domain = targetDomain;
+    if (targetScore !== null) metadata.trustScore = targetScore;
+
     try {
       window.Pi.createPayment(
         {
           amount: (window.PROOFPASS_NET ? window.PROOFPASS_NET.feeAmount : 0.1),
-          memo: myVerified
-            ? `ProofPass Credential Stamp (@${myUsername})`
+          memo: requestedType === "credential_stamp"
+            ? (targetDomain ? `ProofPass Ecosystem Certificate (${targetDomain})` : `ProofPass Credential Stamp (@${myUsername})`)
             : `ProofPass Identity Verification (@${myUsername})`,
-          metadata: {
-            type: myVerified ? "credential_stamp" : "identity_verify",
-            username: myUsername,
-          },
+          metadata,
         },
         {
           onReadyForServerApproval: async (paymentId) => {
@@ -1021,17 +1372,19 @@
       return;
     }
 
-    const verifiedClass = data.verified ? "verified" : "unverified";
-    const badgeText = data.verified ? t("verifiedBadge") : t("unverifiedBadge");
+    const lookupTier = computeClientReputationTier(data);
+    const badgeHtml = data.verified
+      ? `<span class="status-chip ${escapeHtml(lookupTier.badgeClass || "tier-blue")}">${escapeHtml(lookupTier.badgeText || t("tierBluePioneer"))}</span>`
+      : "";
     const explorerBtn = data.explorerUrl
       ? `<a href="${escapeHtml(data.explorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass" style="margin-top:10px;text-decoration:none;">${escapeHtml(t("btnOpenExplorer"))}</a>`
       : "";
 
     area.innerHTML = `
       <div class="glass-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
           <div style="font-size:1.1rem;font-weight:800;direction:ltr;">@${escapeHtml(data.username)}</div>
-          <span class="status-chip ${verifiedClass}">${escapeHtml(badgeText)}</span>
+          ${badgeHtml}
         </div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono">${escapeHtml(data.passportId)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${numberText(data.trustScore)} / ${numberText(100)}</span></div>
@@ -1107,6 +1460,18 @@
       : (a.pinetSelfDeclared
         ? `<div class="pinet-declared-note">ℹ ${escapeHtml(t("pinetSelfDeclaredNote"))}</div>`
         : "");
+    const targetDomain = normalizeDomainClient(a.linkedDomain || a.domain || a.url || data.url || "");
+    const existingCert = targetDomain ? findUserDomainCertificate(targetDomain) : null;
+    const certActionHtml = state.authenticated && targetDomain && !isPinetLimited
+      ? (existingCert
+        ? `<div class="cert-action-row">
+            <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(existingCert.id))}" data-open-credential="${escapeHtml(existingCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
+            <button class="btn btn-refresh-free btn-sm" type="button" data-refresh-cert-domain="${escapeHtml(targetDomain)}" data-refresh-cert-id="${escapeHtml(existingCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
+          </div>`
+        : `<div class="cert-action-row">
+            <button class="btn btn-primary btn-sm" type="button" data-stamp-domain="${escapeHtml(targetDomain)}" data-stamp-score="${escapeHtml(String(score))}">${escapeHtml(t("btnStampAppCert"))}</button>
+          </div>`)
+      : "";
     area.innerHTML = `
       <div class="glass-card">
         <h3 class="section-title">${escapeHtml(t("appAuditTitle"))} ${pillHtml}</h3>
@@ -1117,6 +1482,7 @@
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${pinetCheckVal(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${pinetCheckVal(a.piSdkOk)}</span></div>
         ${pinetNoticeHtml}
+        ${certActionHtml}
       </div>
     `;
   }
@@ -1146,7 +1512,7 @@
         phase2SorobanReady: false,
         phase2Roadmap: {
           status: "planned",
-          label: state.lang === "ar" ? "المرحلة الثانية · مخطط لها" : "Phase 2 · Planned",
+          label: t("phase2Label"),
           items: ["NIST ML-DSA (Dilithium)", "Soroban Rust/WASM"],
         },
     }, null, 2);
@@ -1209,14 +1575,14 @@
       .replace(/\/.*$/, "");
     const known = KNOWN_APP_NAMES[cleanDomain];
     if (known) {
-      return state.lang === "en" ? known.en : known.ar;
+      return state.lang === "ar" ? known.ar : known.en;
     }
     const candidate = String(rawName || "").trim();
     if (candidate) {
       const hasArabic = /[\u0600-\u06FF]/.test(candidate);
       const hasLatin = /[A-Za-z]/.test(candidate);
       if (state.lang === "ar" && hasArabic) return candidate;
-      if (state.lang === "en" && hasLatin && !hasArabic) return candidate;
+      if (state.lang !== "ar" && !hasArabic && (hasLatin || /[\u4E00-\u9FFF\uAC00-\uD7AF]/.test(candidate))) return candidate;
     }
     return cleanDomain || candidate || "—";
   }
@@ -1440,7 +1806,9 @@
       list.innerHTML = `<p class="muted-note">${escapeHtml(t(state.myApps ? "myAppsEmpty" : "loading"))}</p>`;
       return;
     }
-    list.innerHTML = state.myApps.map((app, index) => `
+    list.innerHTML = state.myApps.map((app, index) => {
+      const domainCert = findUserDomainCertificate(app.domain);
+      return `
       <div class="eco-card">
         <div class="eco-head">
           <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
@@ -1456,11 +1824,18 @@
           ${app.verified ? `<button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="pinet-toggle">${escapeHtml(t(app.pinetDomain ? "btnEditPinet" : "btnLinkPinet"))}</button>` : ""}
           <a class="btn btn-glass btn-sm" href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenVerifyPage"))}</a>
         </div>
+        ${app.verified ? (domainCert ? `<div class="cert-action-row">
+          <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(domainCert.id))}" data-open-credential="${escapeHtml(domainCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
+          <button type="button" class="btn btn-refresh-free btn-sm" data-refresh-cert-domain="${escapeHtml(app.domain)}" data-refresh-cert-id="${escapeHtml(domainCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
+        </div>` : `<div class="cert-action-row">
+          <button type="button" class="btn btn-primary btn-sm" data-stamp-domain="${escapeHtml(app.domain)}" data-stamp-score="${escapeHtml(String(app.trustScore || 100))}">${escapeHtml(t("btnStampAppCert"))}</button>
+        </div>`) : ""}
         ${app.verified ? `<div class="pinet-link-row hidden" data-pinet-editor="${index}">
           <input type="url" class="input-field pinet-link-input" dir="ltr" data-pinet-input="${index}" value="${escapeHtml(app.pinetDomain ? `https://${app.pinetDomain}` : "")}" placeholder="https://yourapp1234.pinet.com" />
           <button type="button" class="btn btn-primary btn-sm" data-app-index="${index}" data-app-action="pinet-save">${escapeHtml(t("btnSavePinet"))}</button>
         </div>` : ""}
-      </div>`).join("");
+      </div>`;
+    }).join("");
   }
 
 
@@ -1522,10 +1897,14 @@
     }
     const c = credential;
     const network = networkName(c.payment_network);
+    const isOwnedDomainCert = Boolean(state.authenticated && c.domain && state.passport?.credentials?.some((x) => x.id === c.id));
     area.innerHTML = `
       <div class="glass-card">
         <h2 class="section-title">${escapeHtml(t("credentialPageTitle"))}</h2>
         <p><strong>${escapeHtml(credentialTitle(c))}</strong></p>
+        ${c.domain ? row("credentialDomainLabel", c.domain) : ""}
+        ${c.trust_score !== null && c.trust_score !== undefined ? row("credentialScoreLabel", `${numberText(Number(c.trust_score))} / ${numberText(100)}`) : ""}
+        ${c.score_refreshed_at ? row("credentialRefreshedLabel", displayDate(c.score_refreshed_at)) : ""}
         ${row("credentialDate", displayDate(c.issued_at))}
         ${row("credentialNetwork", network)}
         ${row("credentialAmount", c.payment_network ? formatCredentialAmount(c) : numberText(c.amount_pi))}
@@ -1534,6 +1913,7 @@
         <div class="compact-actions">
           ${c.explorerUrl ? `<a href="${escapeHtml(c.explorerUrl)}" class="btn btn-glass btn-sm" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenExplorer"))}</a>` : ""}
           <button class="btn btn-glass btn-sm" type="button" data-copy-credential="${escapeHtml(c.id)}">${escapeHtml(t("credentialCopy"))}</button>
+          ${isOwnedDomainCert ? `<button class="btn btn-refresh-free btn-sm" type="button" data-refresh-cert-domain="${escapeHtml(c.domain)}" data-refresh-cert-id="${escapeHtml(c.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>` : ""}
         </div>
       </div>`;
   }
@@ -1573,7 +1953,10 @@
         <div class="eco-card">
           <div class="eco-head">
             <div class="eco-name">${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</div>
-            <span class="pill pill-net">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              ${app.ownerIsGoldPartner ? `<span class="pill pill-gold">${escapeHtml(t("tierGoldPartner"))}</span>` : ""}
+              <span class="pill pill-net">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+            </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
             <span class="mono" dir="ltr">${escapeHtml(app.domain)}</span>
@@ -1669,7 +2052,36 @@
       if (state.activeTab === "ecosystem") void loadMyApps();
     });
     document.addEventListener("click", (event) => {
-      const openLink = event.target.closest("[data-open-credential]");
+      const langOption = event.target.closest?.("[data-select-lang]");
+      if (langOption) {
+        event.stopPropagation();
+        setLanguage(langOption.getAttribute("data-select-lang"));
+        return;
+      }
+      if (!event.target.closest?.(".lang-picker")) {
+        closeLangDropdown();
+      }
+      const stampBtn = event.target.closest?.("[data-stamp-domain]");
+      if (stampBtn) {
+        const domain = stampBtn.getAttribute("data-stamp-domain");
+        const scoreAttr = stampBtn.getAttribute("data-stamp-score");
+        void startVerificationPayment({
+          type: "credential_stamp",
+          domain,
+          trustScore: scoreAttr !== null ? Number(scoreAttr) : undefined,
+        });
+        return;
+      }
+      const refreshBtn = event.target.closest?.("[data-refresh-cert-domain]");
+      if (refreshBtn) {
+        void refreshDomainCertificateScore(
+          refreshBtn.getAttribute("data-refresh-cert-domain"),
+          refreshBtn.getAttribute("data-refresh-cert-id"),
+          refreshBtn
+        );
+        return;
+      }
+      const openLink = event.target.closest?.("[data-open-credential]");
       if (openLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         const cid = openLink.dataset.openCredential;
@@ -1684,7 +2096,7 @@
         }
         return;
       }
-      const copyButton = event.target.closest("[data-copy-credential]");
+      const copyButton = event.target.closest?.("[data-copy-credential]");
       if (copyButton) void copyText(credentialLink(copyButton.dataset.copyCredential));
     });
     document.getElementById("btnScoreDomain")?.addEventListener("click", () => {
@@ -1709,10 +2121,26 @@
       }
       if (button.dataset.appAction === "pinet-save") void saveAppPinetLink(Number(button.dataset.appIndex), button);
     });
-    document.getElementById("btnLang").addEventListener("click", () => {
-      state.lang = state.lang === "ar" ? "en" : "ar";
-      localStorage.setItem("proofpass_lang", state.lang);
-      applyLanguage();
+    document.getElementById("btnLang").addEventListener("click", (event) => {
+      event.stopPropagation();
+      const dd = document.getElementById("langDropdown");
+      const btn = document.getElementById("btnLang");
+      if (dd && dd.classList) {
+        renderLangDropdown();
+        const willOpen = dd.classList.contains("hidden");
+        dd.classList.toggle("hidden", !willOpen);
+        if (btn && typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        }
+      } else {
+        setLanguage(state.lang === "ar" ? "en" : "ar");
+      }
+    });
+
+    document.getElementById("btnCopyGoldBadge")?.addEventListener("click", () => {
+      if (state.authenticated && state.passport?.username) {
+        void copyText(buildGoldPartnerBadgeMarkup(state.passport.username));
+      }
     });
 
     document.querySelectorAll(".nav-btn").forEach((btn) => {
@@ -1729,7 +2157,19 @@
         resumePendingVerification();
         return;
       }
-      startVerificationPayment();
+      if (state.passport.verified) {
+        // Duplicate Stamp Prevention: Passport already verified -> view/share stamp for FREE (never re-charge!)
+        const creds = Array.isArray(state.passport.credentials) ? state.passport.credentials : [];
+        const passportCred = creds.find((c) => c.type === "identity_verify" && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0) || creds[0];
+        showToast(t("passportAlreadyVerifiedToast"), 3400);
+        if (passportCred && passportCred.id) {
+          void openPublicCredential(passportCred.id);
+        } else {
+          document.getElementById("btnSharePassport")?.click();
+        }
+        return;
+      }
+      startVerificationPayment({ type: "identity_verify" });
     });
     document.getElementById("btnCopyVerifyLink").addEventListener("click", () => {
       if (!state.authenticated || !state.passport.username) {
@@ -1745,6 +2185,7 @@
     function closeModalById(modalId) {
       const el = document.getElementById(modalId);
       if (el) el.classList.add("hidden");
+      if (modalId === "legalModal") state.openLegalKind = null;
     }
     document.querySelectorAll("[data-close-modal]").forEach((el) => {
       el.addEventListener("click", () => closeModalById(el.getAttribute("data-close-modal")));
@@ -1757,6 +2198,7 @@
     if (closeShareBtn) closeShareBtn.addEventListener("click", () => closeModalById("shareSheetModal"));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        closeLangDropdown();
         closeModalById("legalModal");
         closeModalById("shareSheetModal");
       }
@@ -1766,7 +2208,17 @@
       const modal = document.getElementById("legalModal");
       const titleEl = document.getElementById("legalModalTitle");
       const bodyEl = document.getElementById("legalModalBody");
-      if (!modal || !bodyEl || typeof DOMParser === "undefined") {
+      const kind = href.includes("terms") ? "terms" : "privacy";
+      if (!modal || !bodyEl) {
+        window.location.href = href;
+        return;
+      }
+      state.openLegalKind = kind;
+      if (renderLegalModalContent(kind)) {
+        openModalById("legalModal");
+        return;
+      }
+      if (typeof DOMParser === "undefined") {
         window.location.href = href;
         return;
       }
@@ -1778,7 +2230,7 @@
         if (!res.ok) throw new Error("fetch_failed");
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, "text/html");
-        const sec = doc.getElementById(state.lang === "en" ? "legal-en" : "legal-ar") || doc.querySelector("section");
+        const sec = doc.getElementById(state.lang === "ar" ? "legal-ar" : "legal-en") || doc.querySelector("section");
         if (!sec) throw new Error("section_missing");
         const clone = sec.cloneNode(true);
         clone.removeAttribute("hidden");
@@ -1788,7 +2240,7 @@
           else a.remove();
         });
         bodyEl.innerHTML = clone.innerHTML;
-        bodyEl.setAttribute("dir", state.lang === "en" ? "ltr" : "rtl");
+        bodyEl.setAttribute("dir", state.lang === "ar" ? "rtl" : "ltr");
       } catch (_) {
         closeModalById("legalModal");
         window.location.href = href;

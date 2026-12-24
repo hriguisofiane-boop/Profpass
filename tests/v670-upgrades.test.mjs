@@ -1,0 +1,676 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { DatabaseSync } from "node:sqlite";
+import { parse } from "parse5";
+import worker from "../worker/index.js";
+
+const sqlite = new DatabaseSync(":memory:");
+const DB = {
+  prepare(sql) {
+    const statement = (args = []) => ({
+      bind: (...params) => statement(params),
+      async first() { return sqlite.prepare(sql).get(...args) ?? null; },
+      async all() { return { results: sqlite.prepare(sql).all(...args) }; },
+      async run() { return { meta: sqlite.prepare(sql).run(...args) }; },
+    });
+    return statement();
+  },
+  async batch(statements) {
+    sqlite.exec("BEGIN");
+    try {
+      const results = [];
+      for (const stmt of statements) results.push(await stmt.run());
+      sqlite.exec("COMMIT");
+      return results;
+    } catch (error) {
+      sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  },
+};
+
+const env = {
+  DB,
+  PI_NETWORK: "testnet",
+  PI_API_KEY: "local-test-key",
+  PROOFPASS_ATTESTATION_SECRET: "local-test-attestation-secret",
+};
+
+const i18nCode = fs.readFileSync(new URL("../web/i18n.js", import.meta.url), "utf8");
+const appCode = fs.readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+const indexHtml = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+
+const users = new Map([
+  ["tok-u1", { uid: "uid-u1", username: "PioneerAlpha" }],
+  ["tok-u2", { uid: "uid-u2", username: "NodeBuilder" }],
+]);
+const payments = new Map();
+const appFixtures = new Map();
+let piApproveCalls = 0;
+let piCompleteCalls = 0;
+const originalFetch = globalThis.fetch;
+
+globalThis.fetch = async (input, opts = {}) => {
+  const url = new URL(input);
+  if (url.origin === "https://api.minepi.com" && url.pathname === "/v2/me") {
+    const tok = String(opts.headers?.Authorization || "").replace(/^Bearer\s+/i, "");
+    const u = users.get(tok);
+    return u ? Response.json(u) : new Response(null, { status: 401 });
+  }
+  if (url.origin === "https://api.minepi.com" && url.pathname.startsWith("/v2/payments/")) {
+    const parts = url.pathname.split("/");
+    const id = parts[3];
+    const action = parts[4];
+    const p = payments.get(id);
+    if (!p) return new Response(null, { status: 404 });
+    if (action === "approve") {
+      piApproveCalls += 1;
+      return Response.json({ ...p, status: { ...p.status, developer_approved: true } });
+    }
+    if (action === "complete") {
+      piCompleteCalls += 1;
+      p.status = { ...p.status, developer_completed: true, transaction_verified: true };
+      return Response.json(p);
+    }
+    return Response.json(p);
+  }
+  if (url.hostname === "api.testnet.minepi.com" && url.pathname.startsWith("/transactions/")) {
+    return Response.json({ successful: true, ledger: 55100, hash: url.pathname.split("/").at(-1) });
+  }
+  const app = appFixtures.get(url.hostname);
+  if (app) {
+    if (url.pathname === "/validation-key.txt") {
+      return app.hasValidationKey ? new Response("ab".repeat(32), { status: 200 }) : new Response("Not Found", { status: 404 });
+    }
+    if (url.pathname === "/.well-known/proofpass-verification.txt") {
+      return app.proof ? new Response(`${app.proof}\n`, { status: 200 }) : new Response("Not Found", { status: 404 });
+    }
+    const sdkTag = app.hasPiSdk ? '<script src="https://sdk.minepi.com/pi-sdk.js"></script>' : "";
+    return new Response(`<!DOCTYPE html><html><head><title>${app.title}</title>${sdkTag}</head><body>ok</body></html>`, {
+      status: 200,
+      headers: { "Content-Type": "text/html" },
+    });
+  }
+  return new Response("Not Found", { status: 404 });
+};
+
+let ipIdx = 0;
+async function req(path, { token, body, method } = {}) {
+  const headers = { "CF-Connecting-IP": `198.51.100.${1 + Math.floor(ipIdx++ / 40)}` };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await worker.fetch(new Request(`https://proofpass-testnet.hriguisofiane.workers.dev${path}`, {
+    method: method || (body ? "POST" : "GET"),
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  }), env);
+  const ct = res.headers.get("Content-Type") || "";
+  return {
+    status: res.status,
+    headers: res.headers,
+    data: ct.includes("application/json") ? await res.json() : await res.text(),
+  };
+}
+
+function makeTx(n) {
+  return n.toString(16).padStart(64, "0");
+}
+
+function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
+  const storage = {};
+  if (savedLang) storage.proofpass_lang = savedLang;
+
+  const makeEl = (id = "") => {
+    const classes = new Set();
+    const attrs = {};
+    return {
+      id,
+      innerHTML: "",
+      textContent: "",
+      value: "",
+      disabled: false,
+      style: {},
+      className: "",
+      dataset: {},
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (x, force) => {
+          const on = force !== undefined ? Boolean(force) : !classes.has(x);
+          if (on) classes.add(x);
+          else classes.delete(x);
+          return on;
+        },
+        contains: (x) => classes.has(x),
+        _set: classes,
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => makeEl(),
+    };
+  };
+
+  const nodes = {
+    passportCard: makeEl("passportCard"),
+    ppUsername: makeEl("ppUsername"),
+    ppBadge: makeEl("ppBadge"),
+    ppAttestationSub: makeEl("ppAttestationSub"),
+    ppPassportId: makeEl("ppPassportId"),
+    ppScore: makeEl("ppScore"),
+    ppScoreBar: makeEl("ppScoreBar"),
+    ppCredCount: makeEl("ppCredCount"),
+    ppCredList: makeEl("ppCredList"),
+    ppQrContainer: makeEl("ppQrContainer"),
+    ppQrCaption: makeEl("ppQrCaption"),
+    btnConnectPi: makeEl("btnConnectPi"),
+    btnVerifyPi: makeEl("btnVerifyPi"),
+    btnCopyVerifyLink: makeEl("btnCopyVerifyLink"),
+    goldPartnerCard: makeEl("goldPartnerCard"),
+    goldBadgePreview: makeEl("goldBadgePreview"),
+    goldBadgeEmbedCode: makeEl("goldBadgeEmbedCode"),
+    scoreDomainPoints: makeEl("scoreDomainPoints"),
+    scoreNodePoints: makeEl("scoreNodePoints"),
+    scoreDomainStatus: makeEl("scoreDomainStatus"),
+    scoreNodeStatus: makeEl("scoreNodeStatus"),
+    btnScoreDomain: makeEl("btnScoreDomain"),
+    scoreDetails: makeEl("scoreDetails"),
+    scoreDetailsBody: makeEl("scoreDetailsBody"),
+    verifyResultArea: makeEl("verifyResultArea"),
+    connectedAppsDynamicList: makeEl("connectedAppsDynamicList"),
+    myAppsList: makeEl("myAppsList"),
+    btnMyAppsSignIn: makeEl("btnMyAppsSignIn"),
+    langDropdown: makeEl("langDropdown"),
+    btnLang: makeEl("btnLang"),
+    legalModal: makeEl("legalModal"),
+    legalModalTitle: makeEl("legalModalTitle"),
+    legalModalBody: makeEl("legalModalBody"),
+    toast: makeEl("toast"),
+  };
+
+  const sb = {
+    URLSearchParams,
+    URL,
+    navigator: navLang !== undefined ? { language: navLang, languages: [navLang] } : { language: "en-US", languages: ["en-US"] },
+    window: {
+      location: { hostname: "proofpass5029.pinet.com", origin: "https://proofpass5029.pinet.com", search: "" },
+      addEventListener() {},
+    },
+    document: {
+      title: "",
+      documentElement: { lang: "ar", dir: "rtl" },
+      getElementById: (id) => nodes[id] || makeEl(id),
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
+    },
+    sessionStorage: {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {},
+    },
+    fetch: fetchImpl || (async (path, opts = {}) => worker.fetch(new Request(`https://proofpass-testnet.hriguisofiane.workers.dev${path}`, {
+      method: opts.method || "GET",
+      headers: { "CF-Connecting-IP": "198.51.100.200", ...(opts.headers || {}) },
+      body: opts.body,
+    }), env)),
+    console,
+    setTimeout: (fn, ms, ...a) => {
+      const t = setTimeout(fn, ms, ...a);
+      if (ms > 10_000) t.unref();
+      return t;
+    },
+    clearTimeout,
+  };
+
+  vm.createContext(sb);
+  vm.runInContext(i18nCode, sb);
+  const hooked = appCode.replace(
+    /boot\(\);\s*\}\)\(\);\s*$/,
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectedAppsList, renderMyApps, renderLegalModalContent, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
+  );
+  vm.runInContext(hooked, sb);
+  return { sb, nodes, storage, hooks: sb.window.__t };
+}
+
+try {
+  // =========================================================================
+  // 1. DUPLICATE PIONEER PASSPORT PREVENTION (BACKEND + FRONTEND)
+  // =========================================================================
+  const auth1 = await req("/api/auth/pi", { body: { accessToken: "tok-u1" } });
+  assert.equal(auth1.status, 200);
+  const token1 = auth1.data.sessionToken;
+  assert.equal(auth1.data.passport.trustScore, 35);
+  assert.equal(auth1.data.passport.tier, "unverified");
+
+  // Preflight before first passport -> eligible: true, already_verified: false
+  const pre1 = await req("/api/payments/check", { token: token1, body: { type: "identity_verify" } });
+  assert.equal(pre1.status, 200);
+  assert.equal(pre1.data.eligible, true);
+  assert.equal(pre1.data.already_verified, false);
+
+  // Issue 1st Pioneer Passport
+  const tx1 = makeTx(101);
+  payments.set("pay-pass-1", {
+    identifier: "pay-pass-1",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: tx1 },
+    metadata: { type: "identity_verify" },
+    status: {},
+  });
+  assert.equal((await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-pass-1" } })).status, 200);
+  const comp1 = await req("/api/payments/complete", { token: token1, body: { paymentId: "pay-pass-1", txid: tx1 } });
+  assert.equal(comp1.status, 200);
+  assert.equal(comp1.data.passport.verified, true);
+  assert.equal(comp1.data.passport.trustScore, 85);
+  assert.equal(comp1.data.passport.tier, "blue");
+
+  // Preflight for duplicate Pioneer Passport -> already_verified: true with existing credential
+  const preDupPass = await req("/api/payments/check", { token: token1, body: { type: "identity_verify" } });
+  assert.equal(preDupPass.status, 200);
+  assert.equal(preDupPass.data.eligible, false);
+  assert.equal(preDupPass.data.already_verified, true);
+  assert.equal(preDupPass.data.credential.id, comp1.data.credential.id);
+
+  // Backend /approve blocks duplicate Pioneer Passport BEFORE calling Pi /approve
+  payments.set("pay-pass-dup", {
+    identifier: "pay-pass-dup",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: makeTx(102) },
+    metadata: { type: "identity_verify" },
+    status: {},
+  });
+  const approveCallsBeforeDup = piApproveCalls;
+  const dupApprove = await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-pass-dup" } });
+  assert.equal(dupApprove.status, 409);
+  assert.equal(dupApprove.data.already_verified, true);
+  assert.equal(dupApprove.data.credential.id, comp1.data.credential.id);
+  assert.equal(piApproveCalls, approveCallsBeforeDup, "Duplicate passport MUST NOT call Pi /approve");
+
+  // Frontend renders green verified CTA pill and blocks Pi.createPayment for duplicate passport
+  const passClient = makeSandbox({ navLang: "ar-SA" });
+  let createPayCount = 0;
+  passClient.sb.window.Pi = {
+    init() {},
+    async authenticate() { return { accessToken: "tok-u1" }; },
+    createPayment() { createPayCount += 1; },
+  };
+  passClient.hooks.state.piReady = true;
+  passClient.hooks.state.piSdkAuthed = true;
+  passClient.hooks.state.authenticated = true;
+  passClient.hooks.state.sessionToken = token1;
+  passClient.hooks.state.passport = comp1.data.passport;
+  passClient.hooks.renderPassport();
+  assert.equal(passClient.nodes.btnVerifyPi.textContent, "✓ جوازك موثّق — لا حاجة لإعادة الختم");
+  assert.ok(passClient.nodes.btnVerifyPi.className.includes("btn-verified-pill"));
+  const dupPayAttempt = await passClient.hooks.startVerificationPayment({ type: "identity_verify" });
+  assert.equal(dupPayAttempt.already_verified, true);
+  assert.equal(createPayCount, 0, "Frontend must NOT call Pi.createPayment for already-verified passport");
+  console.log("PASS V670-1: Duplicate Pioneer Passport prevented on backend (/check & /approve) and frontend");
+
+  // =========================================================================
+  // 2. DUPLICATE ECOSYSTEM CERTIFICATE PER DOMAIN + FREE SCORE REFRESH
+  // =========================================================================
+  appFixtures.set("alpha.piapp.test", { title: "Alpha Pi App", hasValidationKey: false, hasPiSdk: true, proof: null });
+
+  // Audit initially gives 70 / 100 (https 25 + reachable 20 + piSdk 25 + validationKey 0)
+  const auditInit = await req("/api/v1/audit-app", { body: { url: "https://alpha.piapp.test" } });
+  assert.equal(auditInit.status, 200);
+  assert.equal(auditInit.data.trustScore, 70);
+
+  // Preflight for first domain cert -> eligible
+  const preDomain1 = await req("/api/payments/check", {
+    token: token1,
+    body: { type: "credential_stamp", url: "https://ALPHA.PIAPP.TEST/home?ref=1" },
+  });
+  assert.equal(preDomain1.status, 200);
+  assert.equal(preDomain1.data.eligible, true);
+  assert.equal(preDomain1.data.domain, "alpha.piapp.test");
+
+  // Stamp Ecosystem Certificate for alpha.piapp.test
+  const txDom1 = makeTx(201);
+  payments.set("pay-dom-1", {
+    identifier: "pay-dom-1",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: txDom1 },
+    metadata: { type: "credential_stamp", domain: "https://ALPHA.PIAPP.TEST/sub" },
+    status: {},
+  });
+  assert.equal((await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-dom-1" } })).status, 200);
+  const compDom1 = await req("/api/payments/complete", { token: token1, body: { paymentId: "pay-dom-1", txid: txDom1 } });
+  assert.equal(compDom1.status, 200);
+  assert.equal(compDom1.data.credential.domain, "alpha.piapp.test");
+  assert.equal(compDom1.data.credential.trust_score, 70);
+
+  // Duplicate check with different URL casing/path of same normalized domain -> already_verified: true
+  const preDomainDup = await req("/api/payments/check", {
+    token: token1,
+    body: { type: "credential_stamp", url: "https://alpha.piapp.test/other" },
+  });
+  assert.equal(preDomainDup.status, 200);
+  assert.equal(preDomainDup.data.eligible, false);
+  assert.equal(preDomainDup.data.already_verified, true);
+  assert.equal(preDomainDup.data.already_certified, true);
+  assert.equal(preDomainDup.data.credential.id, compDom1.data.credential.id);
+
+  // Backend /approve blocks duplicate domain cert before calling Pi /approve
+  payments.set("pay-dom-dup", {
+    identifier: "pay-dom-dup",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: makeTx(202) },
+    metadata: { type: "credential_stamp", domain: "alpha.piapp.test" },
+    status: {},
+  });
+  const approveBeforeDomDup = piApproveCalls;
+  const dupDomApprove = await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-dom-dup" } });
+  assert.equal(dupDomApprove.status, 409);
+  assert.equal(dupDomApprove.data.already_certified, true);
+  assert.equal(piApproveCalls, approveBeforeDomDup, "Duplicate domain cert MUST NOT call Pi /approve");
+
+  // Developer fixes validation-key.txt -> Free Score Refresh updates existing cert from 70 to 100 WITHOUT charging Pi!
+  appFixtures.get("alpha.piapp.test").hasValidationKey = true;
+  const credCountBeforeRefresh = sqlite.prepare("SELECT COUNT(*) AS c FROM credentials WHERE username = ?").get("PioneerAlpha").c;
+  const completeCallsBeforeRefresh = piCompleteCalls;
+  const refreshRes = await req("/api/v1/credentials/refresh-score", {
+    token: token1,
+    body: { domain: "https://ALPHA.PIAPP.TEST/" },
+  });
+  assert.equal(refreshRes.status, 200);
+  assert.equal(refreshRes.data.freeRefresh, true);
+  assert.equal(refreshRes.data.previousTrustScore, 70);
+  assert.equal(refreshRes.data.trustScore, 100);
+  assert.equal(refreshRes.data.credential.id, compDom1.data.credential.id);
+  assert.equal(refreshRes.data.credential.trust_score, 100);
+  assert.ok(refreshRes.data.credential.score_refreshed_at);
+  assert.equal(piCompleteCalls, completeCallsBeforeRefresh, "Free Score Refresh must NOT charge Pi");
+  const credCountAfterRefresh = sqlite.prepare("SELECT COUNT(*) AS c FROM credentials WHERE username = ?").get("PioneerAlpha").c;
+  assert.equal(credCountAfterRefresh, credCountBeforeRefresh, "All historical credentials remain intact with zero duplicates");
+
+  // Frontend Audit result shows "✓ تم ختم هذا التطبيق — عرض الشهادة" + "تحديث النتيجة مجاناً"
+  passClient.hooks.state.passport = (await req("/api/v1/me/passport", { token: token1 })).data.passport;
+  passClient.hooks.renderAppAuditResult(auditInit.data, passClient.nodes.verifyResultArea);
+  assert.ok(passClient.nodes.verifyResultArea.innerHTML.includes("✓ تم ختم هذا التطبيق — عرض الشهادة"));
+  assert.ok(passClient.nodes.verifyResultArea.innerHTML.includes("تحديث النتيجة مجاناً"));
+  assert.ok(!passClient.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Pay CTA must be replaced for already-certified domain");
+  console.log("PASS V670-2: Duplicate domain certificate blocked & Free Score Refresh updates score in D1 without charging Pi");
+
+  // =========================================================================
+  // 3. REPUTATION BADGE TIERS (35 / 85 / 90 BUILDER / 90 NODE / 95 GOLD) & ZERO-OVERLAP LAYOUT
+  // =========================================================================
+  const auth2 = await req("/api/auth/pi", { body: { accessToken: "tok-u2" } });
+  const token2 = auth2.data.sessionToken;
+
+  // 35 / 100 Unverified -> no rank badge
+  const tierClient = makeSandbox({ navLang: "ar-SA" });
+  tierClient.hooks.state.authenticated = true;
+  tierClient.hooks.state.sessionToken = token2;
+  tierClient.hooks.state.passport = auth2.data.passport;
+  tierClient.hooks.renderPassport();
+  assert.ok(tierClient.nodes.ppBadge.className.includes("hidden"), "35/100 Unverified must show NO rank badge");
+  assert.equal(tierClient.nodes.ppAttestationSub.classList.contains("hidden"), true);
+  assert.equal(tierClient.nodes.goldPartnerCard.classList.contains("hidden"), true);
+
+  // Verify NodeBuilder's passport -> 85 / 100 Blue Badge
+  const txU2 = makeTx(301);
+  payments.set("pay-u2-pass", {
+    identifier: "pay-u2-pass", user_uid: "uid-u2", network: "pi-testnet", amount: 0.1,
+    direction: "user_to_app", transaction: { txid: txU2 }, metadata: { type: "identity_verify" }, status: {},
+  });
+  await req("/api/payments/complete", { token: token2, body: { paymentId: "pay-u2-pass", txid: txU2 } });
+  const p85 = (await req("/api/v1/me/passport", { token: token2 })).data.passport;
+  assert.equal(p85.trustScore, 85);
+  assert.equal(p85.tier, "blue");
+  tierClient.hooks.state.passport = p85;
+  tierClient.hooks.renderPassport();
+  assert.equal(tierClient.nodes.ppBadge.textContent, "رائد موثّق");
+  assert.ok(tierClient.nodes.ppBadge.className.includes("tier-blue"));
+  assert.equal(tierClient.nodes.ppAttestationSub.classList.contains("hidden"), false, "Verified Attestation sub-line visible when verified");
+  assert.equal(tierClient.nodes.ppAttestationSub.textContent, "✓ بصمة إثبات");
+
+  // 90 / 100 Silver Node Operator (Passport 85 + verified Pi Node +5, 0 apps)
+  sqlite.prepare("UPDATE passports SET node_verified = 1 WHERE pi_uid = ?").run("uid-u2");
+  const p90Node = (await req("/api/v1/me/passport", { token: token2 })).data.passport;
+  assert.equal(p90Node.trustScore, 90);
+  assert.equal(p90Node.tier, "silver_node");
+  tierClient.hooks.state.passport = p90Node;
+  tierClient.hooks.renderPassport();
+  assert.equal(tierClient.nodes.ppBadge.textContent, "مشغّل عقدة موثّق");
+  assert.ok(tierClient.nodes.ppBadge.className.includes("tier-silver"));
+  assert.equal(tierClient.nodes.passportCard.classList.contains("tier-silver"), true);
+  assert.equal(tierClient.nodes.goldPartnerCard.classList.contains("hidden"), true);
+
+  // 90 / 100 Silver Verified Builder (Passport 85 + 2 verified apps, 0 node)
+  sqlite.prepare("UPDATE passports SET node_verified = 0 WHERE pi_uid = ?").run("uid-u2");
+  const futureExp = new Date(Date.now() + 86_400_000 * 30).toISOString();
+  const nowIso = new Date().toISOString();
+  for (const [id, dom] of [["app-b1", "builder1.example.test"], ["app-b2", "builder2.example.test"]]) {
+    sqlite.prepare(`INSERT INTO connected_apps (
+      id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verified_at, expires_at,
+      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+    ) VALUES (?, ?, 'pi-testnet', ?, ?, 'NodeBuilder', 'uid-u2', 'verified', ?, ?, 1, 1, 1, 3, 100, ?, ?)`)
+      .run(id, dom, dom, `https://${dom}`, nowIso, futureExp, nowIso, nowIso);
+  }
+  const p90Builder = (await req("/api/v1/me/passport", { token: token2 })).data.passport;
+  assert.equal(p90Builder.trustScore, 90);
+  assert.equal(p90Builder.tier, "silver_builder");
+  assert.equal(p90Builder.verifiedAppsCount, 2);
+  tierClient.hooks.state.passport = p90Builder;
+  tierClient.hooks.renderPassport();
+  assert.equal(tierClient.nodes.ppBadge.textContent, "مطوّر موثّق • 2 تطبيقات");
+  assert.equal(tierClient.nodes.passportCard.classList.contains("tier-silver"), true);
+
+  // 95 / 100 Gold Ecosystem Partner (Passport 85 + Verified App +5 + Verified Pi Node +5)
+  sqlite.prepare("UPDATE passports SET node_verified = 1 WHERE pi_uid = ?").run("uid-u2");
+  const p95Gold = (await req("/api/v1/me/passport", { token: token2 })).data.passport;
+  assert.equal(p95Gold.trustScore, 95);
+  assert.equal(p95Gold.tier, "gold");
+  assert.equal(p95Gold.isGoldPartner, true);
+  tierClient.hooks.state.passport = p95Gold;
+  tierClient.hooks.renderPassport();
+  assert.equal(tierClient.nodes.ppBadge.textContent, "★ شريك النظام البيئي");
+  assert.ok(tierClient.nodes.ppBadge.className.includes("tier-gold"));
+  assert.equal(tierClient.nodes.passportCard.classList.contains("tier-gold"), true);
+  assert.equal(tierClient.nodes.goldPartnerCard.classList.contains("hidden"), false, "Gold Partner card must unlock at 95/100");
+  assert.ok(tierClient.nodes.goldBadgeEmbedCode.textContent.includes("/api/v1/badge/partner/NodeBuilder.svg"));
+
+  // Ecosystem app list shows gold partner tag for Gold Partner's apps + Partner SVG badge works
+  const appsList = await req("/api/v1/apps");
+  assert.equal(appsList.status, 200);
+  assert.equal(appsList.data.apps.find((a) => a.domain === "builder1.example.test")?.ownerIsGoldPartner, true);
+  tierClient.hooks.renderConnectedAppsList(appsList.data.apps);
+  assert.ok(tierClient.nodes.connectedAppsDynamicList.innerHTML.includes("pill-gold"));
+  assert.ok(tierClient.nodes.connectedAppsDynamicList.innerHTML.includes("★ شريك النظام البيئي"));
+
+  const goldSvgRes = await req("/api/v1/badge/partner/NodeBuilder.svg?lang=en");
+  assert.equal(goldSvgRes.status, 200);
+  assert.ok(goldSvgRes.data.includes("★ Ecosystem Partner · ProofPass"));
+
+  // Structural verification of clean single pill & zero-overlap attestation sub-line in web/index.html
+  assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
+  assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
+  assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
+  assert.ok(indexHtml.includes('?v=6.7.0-testnet'), "Cache-busting query params must be bumped");
+  console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
+
+  // =========================================================================
+  // 4. 8-LANGUAGE AUTO-DETECTION, DIRECTION, LATIN NUMERALS & DYNAMIC CONFIG
+  // =========================================================================
+  const detectionCases = [
+    ["ar-DZ", null, "ar", "rtl"],
+    ["en-US", null, "en", "ltr"],
+    ["fr-FR", null, "fr", "ltr"],
+    ["es-MX", null, "es", "ltr"],
+    ["zh-CN", null, "zh", "ltr"],
+    ["ko-KR", null, "ko", "ltr"],
+    ["vi-VN", null, "vi", "ltr"],
+    ["id-ID", null, "id", "ltr"],
+    ["in-ID", null, "id", "ltr"],
+    ["de-DE", null, "en", "ltr"], // unsupported -> fallback EN
+    ["ja-JP", null, "en", "ltr"], // unsupported -> fallback EN
+    ["fr-FR", "ko", "ko", "ltr"], // saved manual preference overrides navigator.language
+  ];
+
+  for (const [navLang, savedLang, expectedLang, expectedDir] of detectionCases) {
+    const sb = makeSandbox({ navLang, savedLang });
+    assert.equal(sb.hooks.state.lang, expectedLang, `nav=${navLang} saved=${savedLang} expected ${expectedLang}`);
+    sb.hooks.applyLanguage();
+    assert.equal(sb.sb.document.documentElement.lang, expectedLang);
+    assert.equal(sb.sb.document.documentElement.dir, expectedDir);
+    // Verify Latin 0-9 numerals in date & number formatting
+    const formattedDate = sb.hooks.displayDate("2026-12-11T00:00:00.000Z", true);
+    assert.ok(/[0-9]/.test(formattedDate), `Date must use Latin digits 0-9 in ${expectedLang}: ${formattedDate}`);
+    assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(formattedDate), `Arabic-Indic digits forbidden in ${expectedLang}: ${formattedDate}`);
+    // Verify dropdown lists all 8 languages
+    for (const code of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+      assert.ok(sb.nodes.langDropdown.innerHTML.includes(`data-select-lang="${code}"`));
+    }
+  }
+  console.log("PASS V670-4: 8-language auto-detection, fallback to EN, persistence, RTL/LTR flipping & Latin 0-9 numerals");
+
+  // =========================================================================
+  // 5. STRICT I18N COMPLETENESS & ZERO UNTRANSLATED STRINGS AUDIT
+  // =========================================================================
+  const auditSb = makeSandbox({ navLang: "en-US" });
+  const dicts = auditSb.sb.window.PROOFPASS_I18N;
+  const legal = auditSb.sb.window.PROOFPASS_LEGAL;
+  const langs = ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"];
+
+  // 5a. Every key in en exists in all 8 languages (and vice versa) with non-empty string
+  const enKeys = Object.keys(dicts.en).sort();
+  assert.ok(enKeys.length >= 180, `Expected rich dictionary, got ${enKeys.length} keys`);
+  for (const code of langs) {
+    const codeKeys = Object.keys(dicts[code] || {}).sort();
+    const missing = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(dicts[code], k));
+    const extra = codeKeys.filter((k) => !Object.prototype.hasOwnProperty.call(dicts.en, k));
+    assert.deepEqual(missing, [], `Language ${code} is missing keys: ${missing.join(", ")}`);
+    assert.deepEqual(extra, [], `Language ${code} has extra keys not in en: ${extra.join(", ")}`);
+    for (const k of enKeys) {
+      const val = dicts[code][k];
+      assert.equal(typeof val, "string", `Key ${code}.${k} must be string`);
+      assert.ok(val.trim().length > 0, `Key ${code}.${k} must not be empty`);
+      if (code !== "ar") {
+        assert.ok(!/[\u0600-\u06FF]/.test(val), `Leftover Arabic characters in ${code}.${k}: ${val}`);
+      }
+    }
+  }
+
+  // 5b. Every data-i18n and data-i18n-aria attribute in web/index.html exists in all 8 languages
+  const htmlKeyMatches = [...indexHtml.matchAll(/data-i18n(?:-aria|-placeholder)?="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(htmlKeyMatches.length > 50);
+  for (const k of new Set(htmlKeyMatches)) {
+    for (const code of langs) {
+      assert.ok(dicts[code][k] && dicts[code][k].trim().length > 0, `HTML attribute key "${k}" missing in ${code}`);
+    }
+  }
+
+  // 5c. Every t("...") literal key in web/app.js exists in all 8 languages
+  const appKeyMatches = [...appCode.matchAll(/\bt\(\s*["']([a-zA-Z0-9_]+)["']\s*\)/g)].map((m) => m[1]);
+  assert.ok(appKeyMatches.length > 60);
+  for (const k of new Set(appKeyMatches)) {
+    for (const code of langs) {
+      assert.ok(dicts[code][k] && dicts[code][k].trim().length > 0, `app.js t("${k}") missing in ${code}`);
+    }
+  }
+
+  // 5d. Legal modal content (Privacy + Terms) exists in all 8 languages with zero Arabic leakage in non-AR
+  for (const kind of ["privacy", "terms"]) {
+    for (const code of langs) {
+      const entry = legal[kind][code];
+      assert.ok(entry && entry.title && entry.intro && Array.isArray(entry.sections) && entry.sections.length >= 4, `Legal ${kind}.${code} incomplete`);
+      const serialized = JSON.stringify(entry);
+      if (code !== "ar") {
+        assert.ok(!/[\u0600-\u06FF]/.test(serialized), `Leftover Arabic in legal ${kind}.${code}`);
+      }
+    }
+  }
+
+  // 5e. Apply config across all 8 languages updates dynamic fee strings cleanly
+  auditSb.sb.window.applyProofPassConfig({ isMainnet: true, feePi: 0.01, badge: "Mainnet", chainLabel: "Pi Mainnet" });
+  for (const code of langs) {
+    assert.ok(dicts[code].btnVerifyPi.includes("0.01"), `${code}.btnVerifyPi must reflect 0.01 mainnet fee`);
+    assert.ok(dicts[code].btnStampAppCert.includes("0.01"), `${code}.btnStampAppCert must reflect 0.01 mainnet fee`);
+  }
+
+  // 5f. Rendered DOM audit via parse5: simulate applying every language to web/index.html and verify zero untranslated Arabic in non-AR languages
+  const doc = parse(indexHtml);
+  function collectVisibleTextAfterTranslation(node, dict, out = []) {
+    if (!node) return out;
+    if (["script", "style", "svg", "pre", "code"].includes(node.tagName)) return out;
+    const attrs = node.attrs || [];
+    const i18nAttr = attrs.find((a) => a.name === "data-i18n");
+    if (i18nAttr) {
+      out.push({ key: i18nAttr.value, text: dict[i18nAttr.value] || "" });
+      return out;
+    }
+    if (node.nodeName === "#text") {
+      const trimmed = (node.value || "").trim();
+      if (trimmed) out.push({ key: null, text: trimmed });
+      return out;
+    }
+    for (const child of node.childNodes || []) {
+      collectVisibleTextAfterTranslation(child, dict, out);
+    }
+    return out;
+  }
+
+  // Known non-translatable static tokens in index.html (brand/social/symbols/placeholder IDs)
+  const ALLOWED_STATIC = new Set([
+    "— / 100", "PP-XXXX-PI", "0", "—", "·", "✕",
+    "/.well-known/proofpass-verification.txt",
+    "GET /api/v1/verify/Pepe08087",
+    "+5", "WhatsApp", "Telegram", "X (Twitter)",
+  ]);
+
+  for (const code of langs) {
+    const items = collectVisibleTextAfterTranslation(doc, dicts[code]);
+    for (const item of items) {
+      if (item.key === null && !ALLOWED_STATIC.has(item.text)) {
+        // Every non-trivial hardcoded visible text node in index.html MUST have data-i18n or be dynamic (#ppUsername etc.)
+        const isDynamicDefault = item.text === "رائد";
+        assert.ok(isDynamicDefault, `Hardcoded untranslated DOM text found in web/index.html: "${item.text}"`);
+      }
+      if (code !== "ar" && item.key !== null) {
+        assert.ok(!/[\u0600-\u06FF]/.test(item.text), `Arabic leaked into rendered ${code} DOM for key ${item.key}: ${item.text}`);
+      }
+    }
+  }
+
+  // 5g. Non-English languages must genuinely translate UI labels (not copy-pasted English)
+  const sampleUiKeys = [
+    "tabPassport", "tabVerify", "tabEcosystem", "cardTitle", "trustScoreLabel",
+    "passportIdLabel", "scoreBreakdownTitle", "passportAlreadyVerifiedBtn",
+    "appAlreadyCertifiedBtn", "btnFreeScoreRefresh", "tierGoldPartner", "footerPrivacy", "footerTerms",
+  ];
+  for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
+    let translatedCount = 0;
+    for (const k of sampleUiKeys) {
+      if (dicts[code][k] !== dicts.en[k]) translatedCount += 1;
+    }
+    assert.equal(translatedCount, sampleUiKeys.length, `Language ${code} left English text untranslated in core UI keys`);
+  }
+
+  console.log("PASS V670-5: Strict 8-language i18n completeness audit passed (0 missing keys, 0 empty strings, 0 untranslated DOM leaks)");
+  console.log("\nALL V6.7.0 UPGRADE & I18N AUDIT TESTS PASSED!");
+} finally {
+  globalThis.fetch = originalFetch;
+  sqlite.close();
+}

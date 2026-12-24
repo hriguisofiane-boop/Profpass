@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.7.0-testnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.8.0-testnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -116,16 +116,26 @@
                     <div id="ppPassportId" class="metric-val">PP-XXXX-PI</div>
                     <div id="ppAttestationSub" class="attestation-subline hidden" data-i18n="verifiedAttestationSub">✓ بصمة إثبات</div>
                   </div>
-                  <div id="ppFingerprintChip" class="passport-fp-chip" aria-hidden="true">
-                    <svg width="28" height="28" viewBox="0 0 34 34" fill="none">
-                      <rect x="1" y="1" width="32" height="32" rx="8" fill="rgba(15,23,42,0.58)" stroke="#38bdf8" stroke-opacity="0.48" stroke-width="1.2"/>
-                      <g transform="translate(17 17)" stroke="#22d3ee" stroke-width="1.35" stroke-linecap="round" fill="none">
-                        <path d="M-7.5 6 C-7.5 -4.5 -4.8 -9.5 0 -9.5 C4.8 -9.5 7.5 -4.5 7.5 6"/>
-                        <path d="M-4.2 7.5 C-4.2 -1.8 -2.8 -5.8 0 -5.8 C2.8 -5.8 4.2 -1.8 4.2 7.5"/>
-                        <path d="M0 -2 V7.5"/>
+                  <button id="ppFingerprintChip" class="passport-fp-chip" type="button" aria-label="عرض بصمة إثبات الجواز الرقمي" data-i18n-aria="fpSensorAria">
+                    <svg class="fp-ridges-svg" width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="fpRidgeGrad" x1="4" y1="3" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+                          <stop offset="0%" stop-color="#a5f3fc"/>
+                          <stop offset="50%" stop-color="#22d3ee"/>
+                          <stop offset="100%" stop-color="#34d399"/>
+                        </linearGradient>
+                      </defs>
+                      <g stroke="url(#fpRidgeGrad)" stroke-linecap="round" fill="none">
+                        <path d="M9.2 6.8A10.2 10.2 0 0 1 22.8 6.8" stroke-width="1.35" opacity="0.72"/>
+                        <path d="M6.4 13.5C6.4 8.2 10.5 4.8 16 4.8C21.5 4.8 25.6 8.2 25.6 13.5C25.6 17.6 25.1 21.4 23.4 24.8" stroke-width="1.4" opacity="0.88"/>
+                        <path d="M7.2 19.6C6.9 17.8 6.7 16.1 6.7 14.4" stroke-width="1.35" opacity="0.82"/>
+                        <path d="M9.6 25.4C8.9 22.8 8.7 19.8 8.9 15.2C9.1 10.7 12.1 7.9 16 7.9C19.9 7.9 22.9 10.7 22.9 15.1C22.9 18.8 22.3 22.2 20.6 25.8" stroke-width="1.45"/>
+                        <path d="M12.3 26.8C11.6 23.9 11.4 20.4 11.6 15.5C11.7 12.4 13.5 10.7 16 10.7C18.5 10.7 20.2 12.5 20.2 15.4C20.2 18.8 19.6 22.3 17.9 26.4" stroke-width="1.5"/>
+                        <path d="M14.7 27.1C14.1 24.2 14.1 20.7 14.2 15.9C14.2 14.3 15 13.4 16 13.4C17 13.4 17.6 14.2 17.6 15.7C17.6 19.2 17 22.7 15.5 26.6" stroke-width="1.5"/>
+                        <path d="M16 16.2V21.5" stroke-width="1.5"/>
                       </g>
                     </svg>
-                  </div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -221,7 +231,7 @@
           </button>
           <button class="mode-btn" data-mode="app" type="button">
             <svg class="mode-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M10 17.5h4"/></svg>
-            <span data-i18n="modeApp">فحص تطبيق</span>
+            <span data-i18n="modeApp">تطبيق / رابط</span>
           </button>
           <button class="mode-btn" data-mode="node" type="button">
             <svg class="mode-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.8"/><circle cx="8" cy="7" r="1" fill="currentColor"/><circle cx="8" cy="17" r="1" fill="currentColor"/></svg>
@@ -510,10 +520,25 @@
     </div>
   </div>
 
+  <!-- In-App Passport Cryptographic Attestation Modal -->
+  <div id="attestationModal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="attestationModalTitle">
+    <div class="app-modal-backdrop" data-close-modal="attestationModal"></div>
+    <div class="app-modal-sheet app-modal-sheet-compact">
+      <div class="app-modal-header">
+        <strong id="attestationModalTitle" data-i18n="attestationModalTitle">بصمة إثبات الجواز الرقمي</strong>
+        <button id="btnCloseAttestationModal" class="modal-x-btn" type="button" aria-label="Close" data-i18n-aria="btnCloseAria">✕</button>
+      </div>
+      <div id="attestationModalBody" class="app-modal-body"></div>
+      <div class="app-modal-footer">
+        <button id="btnCloseAttestationBottom" class="btn btn-glass" type="button" data-i18n="btnCloseReturnPassport">إغلاق والعودة لجوازي</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.7.0-testnet"></script>
-  <script src="/qr.js?v=3.0.1"></script>
-  <script src="/app.js?v=6.7.0-testnet"></script>
+  <script src="/i18n.js?v=6.8.0-testnet"></script>
+  <script src="/qr.js?v=3.0.2"></script>
+  <script src="/app.js?v=6.8.0-testnet"></script>
 </body>
 </html>

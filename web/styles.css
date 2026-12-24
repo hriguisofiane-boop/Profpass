@@ -398,10 +398,11 @@ html, body {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.74rem;
+  font-size: 12px;
   color: #7dd3fc;
   direction: ltr;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 /* Verify Tab Controls */
@@ -1644,48 +1645,67 @@ html, body {
 }
 
 .status-chip.tier-silver {
-  background: linear-gradient(135deg, rgba(226, 232, 240, 0.26), rgba(148, 163, 184, 0.18));
-  border: 1px solid rgba(226, 232, 240, 0.72);
-  color: #f8fafc;
-  box-shadow: 0 0 16px rgba(226, 232, 240, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  background: linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 35%, #94a3b8 68%, #e2e8f0 100%);
+  border: 1px solid #f8fafc;
+  color: #0f172a;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 4px 16px rgba(203, 213, 225, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(71, 85, 105, 0.45);
 }
 
 .status-chip.tier-gold {
-  background: linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(217, 119, 6, 0.22));
-  border: 1px solid rgba(252, 211, 77, 0.85);
-  color: #fef08a;
-  box-shadow: 0 0 18px rgba(251, 191, 36, 0.32), inset 0 1px 0 rgba(254, 243, 199, 0.36);
+  background: linear-gradient(135deg, #fef08a 0%, #fbbf24 38%, #d97706 72%, #fde047 100%);
+  border: 1px solid #fef9c3;
+  color: #1c1003;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(254, 249, 195, 0.55);
+  box-shadow:
+    0 4px 18px rgba(251, 191, 36, 0.52),
+    inset 0 1px 0 rgba(254, 249, 195, 0.85),
+    inset 0 -1px 0 rgba(146, 64, 14, 0.45);
 }
 
-/* Silver & Gold Rim Glow on Passport Card & QR Box */
+.tier-emblem-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+/* Stronger Metallic Silver & Luminous Gold Rim Glow on Passport Card & QR Box */
 .passport-card.tier-silver {
-  border: 1.5px solid rgba(226, 232, 240, 0.68) !important;
+  border: 1.8px solid rgba(226, 232, 240, 0.88) !important;
   box-shadow:
-    0 16px 38px rgba(2, 6, 18, 0.65),
-    0 0 26px rgba(203, 213, 225, 0.28),
-    inset 0 1px 0 rgba(248, 250, 252, 0.42) !important;
+    0 18px 42px rgba(2, 6, 18, 0.72),
+    0 0 34px rgba(226, 232, 240, 0.42),
+    0 0 12px rgba(248, 250, 252, 0.28),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.62) !important;
 }
 
 .passport-card.tier-silver .qr-wrap {
   box-shadow:
-    0 10px 26px rgba(0, 0, 0, 0.42),
-    0 0 0 2px rgba(226, 232, 240, 0.72),
-    0 0 18px rgba(226, 232, 240, 0.34);
+    0 10px 26px rgba(0, 0, 0, 0.45),
+    0 0 0 2.5px rgba(226, 232, 240, 0.92),
+    0 0 24px rgba(226, 232, 240, 0.52);
 }
 
 .passport-card.tier-gold {
-  border: 1.5px solid rgba(251, 191, 36, 0.82) !important;
+  border: 1.8px solid rgba(251, 191, 36, 0.92) !important;
   box-shadow:
-    0 18px 42px rgba(4, 8, 22, 0.76),
-    0 0 32px rgba(251, 191, 36, 0.34),
-    inset 0 1px 0 rgba(254, 240, 138, 0.48) !important;
+    0 18px 44px rgba(4, 8, 22, 0.78),
+    0 0 38px rgba(251, 191, 36, 0.46),
+    0 0 14px rgba(254, 240, 138, 0.32),
+    inset 0 1.5px 0 rgba(254, 249, 195, 0.65) !important;
 }
 
 .passport-card.tier-gold .qr-wrap {
   box-shadow:
     0 10px 26px rgba(0, 0, 0, 0.45),
-    0 0 0 2px rgba(251, 191, 36, 0.85),
-    0 0 20px rgba(251, 191, 36, 0.42);
+    0 0 0 2.5px rgba(251, 191, 36, 0.95),
+    0 0 26px rgba(251, 191, 36, 0.56);
 }
 
 /* Zero-Overlap Passport ID Box & Attestation Sub-Line */
@@ -1707,7 +1727,7 @@ html, body {
 
 .attestation-subline {
   margin-top: 3px;
-  font-size: 0.69rem;
+  font-size: 10.5px;
   font-weight: 700;
   color: #34d399;
   line-height: 1.25;
@@ -1716,13 +1736,92 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* Realistic 3D Interactive Biometric Fingerprint Sensor Button */
 .passport-fp-chip {
+  position: relative;
   flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  display: flex;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 11px;
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  background:
+    radial-gradient(circle at 32% 24%, rgba(56, 189, 248, 0.28) 0%, rgba(14, 116, 144, 0.16) 44%, rgba(7, 13, 30, 0.92) 100%);
+  box-shadow:
+    0 5px 14px rgba(2, 6, 23, 0.7),
+    0 0 14px rgba(34, 211, 238, 0.22),
+    inset 0 1px 1px rgba(224, 242, 254, 0.45),
+    inset 0 -2px 5px rgba(2, 6, 23, 0.78);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.passport-fp-chip::before {
+  content: "";
+  position: absolute;
+  inset: 1px 2px auto 2px;
+  height: 44%;
+  border-radius: 9px 9px 14px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+}
+
+.passport-fp-chip::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, rgba(103, 232, 249, 0.95) 50%, transparent 100%);
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.85);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: fpScanShimmer 3.2s ease-in-out infinite;
+}
+
+@keyframes fpScanShimmer {
+  0%, 100% { transform: translateY(5px); opacity: 0; }
+  18% { opacity: 0.85; }
+  50% { transform: translateY(31px); opacity: 0.95; }
+  82% { opacity: 0.75; }
+}
+
+.passport-fp-chip .fp-ridges-svg {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.5));
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.passport-fp-chip:hover {
+  border-color: rgba(103, 232, 249, 0.82);
+  box-shadow:
+    0 6px 16px rgba(2, 6, 23, 0.75),
+    0 0 18px rgba(34, 211, 238, 0.36),
+    inset 0 1px 1px rgba(224, 242, 254, 0.55),
+    inset 0 -2px 5px rgba(2, 6, 23, 0.78);
+}
+
+.passport-fp-chip:active,
+.passport-fp-chip.is-scanning {
+  transform: scale(0.94);
+  border-color: rgba(52, 211, 153, 0.9);
+  box-shadow:
+    0 0 0 3px rgba(52, 211, 153, 0.24),
+    0 0 22px rgba(34, 211, 238, 0.55),
+    inset 0 1px 1px rgba(224, 242, 254, 0.55);
+}
+
+.passport-fp-chip.is-scanning .fp-ridges-svg {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 8px rgba(52, 211, 153, 0.85));
 }
 
 /* Green Verified CTA Pill (Duplicate Passport & Certified App) */
@@ -1730,6 +1829,7 @@ html, body {
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.2) 100%) !important;
   border: 1px solid rgba(52, 211, 153, 0.68) !important;
   color: #6ee7b7 !important;
+  text-decoration: none !important;
   box-shadow: 0 6px 20px rgba(16, 185, 129, 0.22), inset 0 1px 0 rgba(167, 243, 208, 0.25) !important;
 }
 
@@ -1775,6 +1875,144 @@ html, body {
   margin-top: 10px;
 }
 
-.cert-action-row .btn {
+.cert-action-row .btn,
+.cert-action-row a {
   flex: 1 1 auto;
+  text-decoration: none;
+}
+
+/* Clean Single-Line Domain Wrapping in Certificate Cards at 360px */
+.cred-domain-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.78rem;
+}
+
+.cred-domain-val {
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  max-width: 100%;
+  text-align: left;
+}
+
+/* Live Pi Anti-Phishing Scanner Danger & Suspicious Cards */
+.pill-danger {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fecdd3;
+  border: 1px solid rgba(251, 113, 133, 0.72);
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.28);
+}
+
+.phishing-card-high {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(244, 63, 94, 0.24), transparent 52%),
+    linear-gradient(155deg, rgba(69, 10, 26, 0.92) 0%, rgba(24, 8, 22, 0.96) 100%) !important;
+  border: 1.5px solid rgba(251, 113, 133, 0.75) !important;
+  box-shadow: 0 14px 34px rgba(2, 6, 18, 0.72), 0 0 26px rgba(244, 63, 94, 0.26), inset 0 1px 0 rgba(254, 205, 211, 0.24) !important;
+}
+
+.phishing-title-high {
+  color: #fda4af;
+  font-size: 0.96rem;
+  font-weight: 800;
+}
+
+.phishing-banner-high {
+  margin: 10px 0 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(225, 29, 72, 0.26);
+  border: 1px solid rgba(251, 113, 133, 0.72);
+  color: #ffe4e6;
+  font-size: 0.84rem;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+.phishing-card-suspicious {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(245, 158, 11, 0.2), transparent 52%),
+    linear-gradient(155deg, rgba(45, 28, 10, 0.9) 0%, rgba(18, 16, 28, 0.95) 100%) !important;
+  border: 1.5px solid rgba(251, 191, 36, 0.65) !important;
+  box-shadow: 0 12px 28px rgba(2, 6, 18, 0.62), 0 0 22px rgba(245, 158, 11, 0.2) !important;
+}
+
+.phishing-title-suspicious {
+  color: #fde68a;
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+
+.phishing-banner-suspicious {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  color: #fef3c7;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.phishing-reasons-heading {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  margin: 8px 0 6px;
+}
+
+.phishing-reason-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phishing-reason-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(6, 9, 20, 0.52);
+  border: 1px solid rgba(251, 113, 133, 0.28);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #f1f5f9;
+}
+
+.phishing-card-suspicious .phishing-reason-item {
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.btn-danger-share {
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.36);
+}
+
+.attestation-hash-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(4, 7, 17, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #7dd3fc;
+  direction: ltr;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
 }

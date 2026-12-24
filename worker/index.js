@@ -1678,6 +1678,95 @@ async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limi
   return false;
 }
 
+function isOfficialPiDomain(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h) return false;
+  return (
+    h === "minepi.com" || h.endsWith(".minepi.com") ||
+    h === "pinet.com" || h.endsWith(".pinet.com") ||
+    h === "pi.app" || h.endsWith(".pi.app")
+  );
+}
+
+function detectPassphraseHarvestingHtml(html) {
+  if (!html) return false;
+  const raw = String(html);
+  const hasInputControls = /<(textarea|form|input)\b/i.test(raw);
+  // Direct input/textarea attribute inspection (placeholder, name, id, aria-label)
+  const inputTagMatches = raw.match(/<(?:textarea|input)\b[^>]*>/gi) || [];
+  const sensitiveAttrRe = /(passphrase|seed[\s_-]*phrase|recovery[\s_-]*phrase|mnemonic|24[\s_-]*words?|unlock[\s_-]*wallet|validate[\s_-]*wallet|عبارة[\s_-]*المرور|عبارة[\s_-]*الاسترداد|24\s*كلمة|٢٤\s*كلمة)/i;
+  if (inputTagMatches.some((tag) => sensitiveAttrRe.test(tag))) {
+    return true;
+  }
+  // Strip script/style blocks for visible content inspection
+  const visibleText = raw
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
+  const disclaimerOnly = /(never\s+asks?\s+for|never\s+collects?|do\s+not\s+share|لا\s+يطلب\s+أبد)/i.test(visibleText);
+  const promptRe = /(\b24[\s-]*words?\b|\bpassphrase\b|\bseed\s*phrase\b|\brecovery\s*phrase\b|unlock\s+(?:your\s+)?(?:pi\s+)?wallet|validate\s+(?:your\s+)?(?:pi\s+)?wallet|enter\s+(?:your\s+)?(?:24[\s-]*word\s+)?passphrase|عبارة\s*المرور|عبارة\s*الاسترداد|24\s*كلمة|٢٤\s*كلمة)/i;
+
+  if (hasInputControls && promptRe.test(visibleText) && !disclaimerOnly) {
+    return true;
+  }
+  const explicitHarvestRe = /(enter\s+(?:your\s+)?(?:24[\s-]*word\s+)?(?:pi\s+)?(?:wallet\s+)?passphrase|paste\s+(?:your\s+)?(?:24[\s-]*word\s+)?passphrase|unlock\s+(?:your\s+)?pi\s+wallet\s+(?:with|using)\s+passphrase|أدخل\s+عبارة\s+المرور|أدخل\s+(?:24|٢٤)\s*كلمة)/i;
+  if (explicitHarvestRe.test(visibleText) && !disclaimerOnly) {
+    return true;
+  }
+  return false;
+}
+
+function evaluatePiPhishingRisk({ host, pathname, httpsOk, htmlText, validationKeyOk, piSdkOk }) {
+  const official = isOfficialPiDomain(host);
+  if (official) {
+    return { phishingRisk: "none", phishingReasons: [], isOfficialPiDomain: true };
+  }
+
+  const reasons = [];
+  // Layer 1: HTML Content Inspection for 24-word passphrase / wallet unlock harvesting
+  const hasPassphrasePrompt = detectPassphraseHarvestingHtml(htmlText);
+  if (hasPassphrasePrompt) reasons.push("passphrase_prompt");
+
+  // Layer 2: Domain Heuristics (brand spoofing, scam lures, Punycode lookalikes, unencrypted HTTP)
+  const hasPunycode = String(host || "").split(".").some((label) => label.startsWith("xn--"));
+  if (hasPunycode) reasons.push("punycode_lookalike");
+
+  if (!httpsOk) reasons.push("unencrypted_http");
+
+  const brandTokenRe = /(minepi|pinet|pi[-_]?wallet|pi[-_]?kyc|pichain|pibrowser)/i;
+  const genericPiTokenRe = /(^|[.-])pi([.-]|$)|pi[-_](airdrop|claim|reward|bonus|unlock|migrate|free|verify)/i;
+  const scamLureRe = /(airdrop|claim|reward|bonus|unlock|migrate|free|verify[-_]?wallet)/i;
+
+  const hasBrandToken = brandTokenRe.test(host);
+  const hasScamLure = scamLureRe.test(`${host}${pathname || ""}`);
+  const hasBrandSpoofing = hasBrandToken || (genericPiTokenRe.test(host) && hasScamLure);
+  if (hasBrandSpoofing) reasons.push("brand_spoofing");
+
+  // Layer 3: Pi Verification Cross-Check (combine Layer 1/2 signals with missing validation-key.txt & Pi.init)
+  const hasLayer1Or2 = hasPassphrasePrompt || hasBrandSpoofing || hasPunycode || !httpsOk;
+  const missingBothPiChecks = !validationKeyOk && !piSdkOk;
+  if (hasLayer1Or2 && !validationKeyOk) {
+    reasons.push("missing_validation_key");
+  }
+
+  let phishingRisk = "none";
+  if (hasPassphrasePrompt) {
+    phishingRisk = "high";
+  } else if (hasBrandSpoofing && (hasScamLure || hasPunycode || !httpsOk || missingBothPiChecks)) {
+    phishingRisk = "high";
+  } else if (hasBrandSpoofing || hasPunycode || (!httpsOk && missingBothPiChecks)) {
+    phishingRisk = "suspicious";
+  }
+
+  return {
+    phishingRisk,
+    phishingReasons: [...new Set(reasons)],
+    isOfficialPiDomain: false,
+  };
+}
+
 async function runAppAudit(rawUrlInput, env) {
   let rawUrl = String(rawUrlInput || "").trim();
   if (!rawUrl) return { ok: false, status: 400, errorCode: "invalid_url", error: "App URL is required." };
@@ -1718,6 +1807,7 @@ async function runAppAudit(rawUrlInput, env) {
   let validationKeyOk = false;
   let appName = registryHit ? registryHit.appName : parsed.hostname;
   let securityHeadersOk = false;
+  let fetchedHtmlText = "";
 
   const targetUrl = (parsed.pathname && parsed.pathname !== "/") || parsed.search ? parsed.href : origin;
   const scannerHeaders = {
@@ -1744,6 +1834,7 @@ async function runAppAudit(rawUrlInput, env) {
     }
     reachable = htmlRes.ok || (htmlRes.status >= 200 && htmlRes.status < 400);
     if (htmlRes.text) {
+      fetchedHtmlText = htmlRes.text;
       piSdkOk = hasPiSdkSignature(htmlRes.text);
       const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
@@ -1797,10 +1888,29 @@ async function runAppAudit(rawUrlInput, env) {
   if (piSdkOk) trustScore += 25;
   if (validationKeyOk) trustScore += 30;
 
+  const phishing = evaluatePiPhishingRisk({
+    host,
+    pathname: parsed.pathname || "",
+    httpsOk,
+    htmlText: fetchedHtmlText,
+    validationKeyOk,
+    piSdkOk,
+  });
+
   let status = "Caution";
-  if (trustScore >= 85) status = "Verified Pi App";
-  else if (trustScore >= 55) status = "Partially Verified";
-  else if (!httpsOk) status = "Unsafe (No HTTPS)";
+  if (phishing.phishingRisk === "high") {
+    trustScore = 0;
+    status = "High Phishing Risk";
+  } else if (phishing.phishingRisk === "suspicious") {
+    trustScore = Math.min(trustScore, 25);
+    status = "Suspicious Link";
+  } else if (trustScore >= 85) {
+    status = "Verified Pi App";
+  } else if (trustScore >= 55) {
+    status = "Partially Verified";
+  } else if (!httpsOk) {
+    status = "Unsafe (No HTTPS)";
+  }
 
   const now = new Date().toISOString();
   if (hasValidDb(env)) {
@@ -1816,7 +1926,7 @@ async function runAppAudit(rawUrlInput, env) {
 
   const pinetWrapperLimited = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !linkedVerifiedApp && !(validationKeyOk && piSdkOk);
   const pinetHint = pinetWrapperLimited;
-  if (pinetWrapperLimited) status = "PiNet Gateway (Limited Scan)";
+  if (pinetWrapperLimited && phishing.phishingRisk === "none") status = "PiNet Gateway (Limited Scan)";
 
   const auditObj = {
     url: origin,
@@ -1835,6 +1945,9 @@ async function runAppAudit(rawUrlInput, env) {
     trustScore,
     pinetHint,
     pinetWrapperLimited,
+    phishingRisk: phishing.phishingRisk,
+    phishingReasons: phishing.phishingReasons,
+    isOfficialPiDomain: phishing.isOfficialPiDomain,
     status,
     checkedAt: now,
   };

@@ -582,8 +582,12 @@
       renderConnectedAppSuccess(state.connectVerifiedApp);
     }
     const legalModal = document.getElementById("legalModal");
-    if (state.openLegalKind && legalModal && !legalModal.classList.contains("hidden")) {
+    if (state.openLegalKind && legalModal && typeof legalModal.classList?.contains === "function" && !legalModal.classList.contains("hidden")) {
       renderLegalModalContent(state.openLegalKind);
+    }
+    const attModal = document.getElementById("attestationModal");
+    if (attModal && typeof attModal.classList?.contains === "function" && !attModal.classList.contains("hidden")) {
+      renderAttestationModal();
     }
   }
 
@@ -774,6 +778,78 @@
     return `<a href="${escapeHtml(verifyHref)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(svgSrc)}" alt="${escapeHtml(t("tierGoldPartner"))}" height="38" /></a>`;
   }
 
+  function getTierEmblemSvg(tier) {
+    if (tier === "gold") {
+      return `<svg class="tier-emblem-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 1.8L12.55 6.95L18.25 7.78L14.12 11.8L15.1 17.48L10 14.8L4.9 17.48L5.88 11.8L1.75 7.78L7.45 6.95L10 1.8Z" fill="#78350f" stroke="#451a03" stroke-width="1.1" stroke-linejoin="round"/><path d="M10 4.2L11.7 7.6L15.5 8.15L12.75 10.82L13.4 14.6L10 12.82L6.6 14.6L7.25 10.82L4.5 8.15L8.3 7.6L10 4.2Z" fill="#fef08a"/></svg>`;
+    }
+    if (tier === "silver_builder" || tier === "silver_node") {
+      return `<svg class="tier-emblem-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="8.2" r="5.4" fill="#334155" stroke="#0f172a" stroke-width="1.2"/><circle cx="10" cy="8.2" r="3.4" fill="#e2e8f0"/><path d="M7.2 12.8L5.8 18.2L10 16.2L14.2 18.2L12.8 12.8" fill="#475569" stroke="#0f172a" stroke-width="1" stroke-linejoin="round"/></svg>`;
+    }
+    if (tier === "blue") {
+      return `<svg class="tier-emblem-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2L3.5 4.8V9.6C3.5 13.9 6.3 17.6 10 18.8C13.7 17.6 16.5 13.9 16.5 9.6V4.8L10 2Z" fill="rgba(56,189,248,0.28)" stroke="#7dd3fc" stroke-width="1.3"/><path d="M7.2 10.2L9.1 12.1L13.1 8.1" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    }
+    return "";
+  }
+
+  function applyRankBadgeElement(badgeEl, badgeClass, badgeText, tier) {
+    if (!badgeEl) return;
+    badgeEl.className = `status-chip ${badgeClass}`.trim();
+    badgeEl.textContent = badgeText;
+    const emblem = getTierEmblemSvg(tier);
+    if (emblem && typeof document.createElement === "function") {
+      badgeEl.innerHTML = `${emblem}<span>${escapeHtml(badgeText)}</span>`;
+    }
+  }
+
+  function renderAttestationModal() {
+    const bodyEl = document.getElementById("attestationModalBody");
+    const titleEl = document.getElementById("attestationModalTitle");
+    if (!bodyEl) return;
+    if (titleEl) titleEl.textContent = t("attestationModalTitle");
+    const p = state.passport || {};
+    const isAuth = Boolean(state.authenticated && p.username);
+    const isVerified = Boolean(isAuth && p.verified);
+    const fullHash = p.pqHashSha512 || p.proofHash || "";
+    const passportId = isAuth ? (p.passportId || "PP-0000-PI") : "PP-XXXX-PI";
+
+    if (!isVerified || !fullHash) {
+      bodyEl.innerHTML = `
+        <div style="margin-bottom:10px;"><span class="status-chip guest">${escapeHtml(t("attestationModalStatusUnverified"))}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
+        <p class="muted-note" style="margin-top:10px;">${escapeHtml(t("attestationModalUnverifiedNote"))}</p>
+      `;
+      return;
+    }
+
+    bodyEl.innerHTML = `
+      <div style="margin-bottom:10px;"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(p.verifiedAt))}</bdi></div>
+      <div class="metric-label" style="margin-top:12px;">${escapeHtml(t("attestationModalHashLabel"))}</div>
+      <div id="attestationFullHash" class="attestation-hash-box" dir="ltr">${escapeHtml(fullHash)}</div>
+      <button id="btnCopyAttestationHash" class="btn btn-primary btn-sm" type="button" style="margin-top:12px;width:100%;" data-copy-attestation-hash="1">${escapeHtml(t("btnCopyProofHash"))}</button>
+    `;
+  }
+
+  function openAttestationModal() {
+    const chip = document.getElementById("ppFingerprintChip");
+    if (chip && chip.classList) {
+      chip.classList.remove("is-scanning");
+      void chip.offsetWidth;
+      chip.classList.add("is-scanning");
+      clearTimeout(chip._scanTimer);
+      chip._scanTimer = setTimeout(() => chip.classList.remove("is-scanning"), 450);
+    }
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(25);
+      }
+    } catch (_) {}
+    renderAttestationModal();
+    const modal = document.getElementById("attestationModal");
+    if (modal && modal.classList) modal.classList.remove("hidden");
+  }
+
   function renderGoldPartnerCard(p, tierInfo) {
     const card = document.getElementById("goldPartnerCard");
     if (!card) return;
@@ -891,8 +967,7 @@
       verifyBtn.className = "btn btn-primary";
       verifyBtn.textContent = t("btnResumeVerification");
     } else if (p.verified) {
-      badgeEl.className = `status-chip ${tierInfo.badgeClass || "tier-blue"}`;
-      badgeEl.textContent = tierInfo.badgeText || t("tierBluePioneer");
+      applyRankBadgeElement(badgeEl, tierInfo.badgeClass || "tier-blue", tierInfo.badgeText || t("tierBluePioneer"), tierInfo.tier || "blue");
       verifyBtn.className = "btn btn-verified-pill";
       verifyBtn.textContent = t("passportAlreadyVerifiedBtn");
     } else {
@@ -933,7 +1008,7 @@
             <span>✓ ${escapeHtml(credentialTitle(c))}</span>
             <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
-          ${isDomainCert ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
+          ${isDomainCert ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
           ${scoreBadge ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialScoreLabel"))}</span><span class="kv-val">${scoreBadge}</span></div>` : ""}
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
@@ -1374,7 +1449,7 @@
 
     const lookupTier = computeClientReputationTier(data);
     const badgeHtml = data.verified
-      ? `<span class="status-chip ${escapeHtml(lookupTier.badgeClass || "tier-blue")}">${escapeHtml(lookupTier.badgeText || t("tierBluePioneer"))}</span>`
+      ? `<span class="status-chip ${escapeHtml(lookupTier.badgeClass || "tier-blue")}">${getTierEmblemSvg(lookupTier.tier || "blue")}<span>${escapeHtml(lookupTier.badgeText || t("tierBluePioneer"))}</span></span>`
       : "";
     const explorerBtn = data.explorerUrl
       ? `<a href="${escapeHtml(data.explorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass" style="margin-top:10px;text-decoration:none;">${escapeHtml(t("btnOpenExplorer"))}</a>`
@@ -1428,6 +1503,20 @@
     `;
   }
 
+  function renderPhishingReasonList(reasons) {
+    const list = Array.isArray(reasons) ? reasons : [];
+    if (!list.length) return "";
+    const items = list.map((code) => {
+      const key = `phishingReason_${code}`;
+      const label = t(key);
+      return `<li class="phishing-reason-item"><span class="audit-mark-fail" aria-hidden="true">✕</span><span>${escapeHtml(label)}</span></li>`;
+    }).join("");
+    return `
+      <div class="phishing-reasons-heading">${escapeHtml(t("phishingReasonsTitle"))}</div>
+      <ul class="phishing-reason-list">${items}</ul>
+    `;
+  }
+
   function renderAppAuditResult(data, area) {
     const a = data && (data.audit || (data.appName ? data : null));
     if (!data || !data.ok || !a) {
@@ -1435,15 +1524,55 @@
       return;
     }
     const score = Number(a.trustScore || 0);
+    const domainLabel = a.domain || normalizeDomainClient(a.url || data.url || "");
+    const phishingRisk = a.phishingRisk || "none";
+    const phishingReasons = Array.isArray(a.phishingReasons) ? a.phishingReasons : [];
+
+    if (phishingRisk === "high") {
+      area.innerHTML = `
+        <div class="glass-card phishing-card-high">
+          <div class="eco-head" style="margin-bottom:6px;flex-wrap:wrap;">
+            <span class="phishing-title-high">⚠ ${escapeHtml(t("phishingHighTitle"))}</span>
+            <span class="pill pill-danger ltr-num">${numberText(0)} / ${numberText(100)}</span>
+          </div>
+          <div class="phishing-banner-high">${escapeHtml(t("phishingHighBanner"))}</div>
+          <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(domainLabel)}</span></div>
+          ${renderPhishingReasonList(phishingReasons)}
+          <button class="btn btn-danger-share btn-sm" type="button" style="width:100%;" data-share-phishing-domain="${escapeHtml(domainLabel)}">${escapeHtml(t("btnSharePhishingWarning"))}</button>
+        </div>
+      `;
+      return;
+    }
+
+    const mark = (ok) => (ok
+      ? `<span class="audit-mark-ok">✓</span>`
+      : `<span class="audit-mark-fail">✕</span>`);
+
+    if (phishingRisk === "suspicious") {
+      area.innerHTML = `
+        <div class="glass-card phishing-card-suspicious">
+          <div class="eco-head" style="margin-bottom:6px;flex-wrap:wrap;">
+            <span class="phishing-title-suspicious">⚠ ${escapeHtml(t("phishingSuspiciousTitle"))}</span>
+            <span class="pill pill-warn ltr-num">${numberText(score)} / ${numberText(100)}</span>
+          </div>
+          <div class="phishing-banner-suspicious">${escapeHtml(t("phishingSuspiciousBanner"))}</div>
+          <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(domainLabel)}</span></div>
+          ${renderPhishingReasonList(phishingReasons)}
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(a.validationKeyOk)}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(a.piSdkOk)}</span></div>
+          <button class="btn btn-glass btn-sm" type="button" style="width:100%;margin-top:10px;" data-share-phishing-domain="${escapeHtml(domainLabel)}">${escapeHtml(t("btnSharePhishingWarning"))}</button>
+        </div>
+      `;
+      return;
+    }
+
     const isPinetLimited = Boolean(
       a.pinetWrapperLimited || (a.pinetHint && !a.linkedDomain && score < 85)
     );
     const pillHtml = isPinetLimited
       ? `<span class="pill pill-warn">${escapeHtml(t("pinetLimitedPill"))}</span>`
       : `<span class="${score >= 75 ? "pill pill-net ltr-num" : "pill pill-warn ltr-num"}">${numberText(score)} / ${numberText(100)}</span>`;
-    const mark = (ok) => (ok
-      ? `<span class="audit-mark-ok">✓</span>`
-      : `<span class="audit-mark-fail">✕</span>`);
     const pinetCheckVal = (ok) => (ok
       ? `<span class="audit-mark-ok">✓</span>`
       : (isPinetLimited
@@ -1558,33 +1687,15 @@
   }
 
 
-  const KNOWN_APP_NAMES = {
-    "live-now.hriguisofiane.workers.dev": { ar: "مباشر الآن", en: "LIVE NOW" },
-    "live-now-mainnet.hriguisofiane.workers.dev": { ar: "مباشر الآن", en: "LIVE NOW" },
-    "livenow2769.pinet.com": { ar: "مباشر الآن", en: "LIVE NOW" },
-    "luxswap-mainnet.netlify.app": { ar: "لوكس سواب", en: "LuxSwap" },
-    "luxswap.netlify.app": { ar: "لوكس سواب", en: "LuxSwap" },
-    "luxswap.pinet.com": { ar: "لوكس سواب", en: "LuxSwap" },
-  };
-
   function formatDisplayAppName(domain, rawName) {
     const cleanDomain = String(domain || "")
       .trim()
       .toLowerCase()
       .replace(/^https?:\/\//, "")
       .replace(/\/.*$/, "");
-    const known = KNOWN_APP_NAMES[cleanDomain];
-    if (known) {
-      return state.lang === "ar" ? known.ar : known.en;
-    }
     const candidate = String(rawName || "").trim();
-    if (candidate) {
-      const hasArabic = /[\u0600-\u06FF]/.test(candidate);
-      const hasLatin = /[A-Za-z]/.test(candidate);
-      if (state.lang === "ar" && hasArabic) return candidate;
-      if (state.lang !== "ar" && !hasArabic && (hasLatin || /[\u4E00-\u9FFF\uAC00-\uD7AF]/.test(candidate))) return candidate;
-    }
-    return cleanDomain || candidate || "—";
+    if (candidate) return candidate;
+    return cleanDomain || "—";
   }
 
   function formatAppStatusLabel(status) {
@@ -2081,6 +2192,34 @@
         );
         return;
       }
+      const sharePhishBtn = event.target.closest?.("[data-share-phishing-domain]");
+      if (sharePhishBtn) {
+        const domain = sharePhishBtn.getAttribute("data-share-phishing-domain") || "";
+        const warningText = String(t("sharePhishingWarningText")).replace("{domain}", domain);
+        const origin = window.location.origin && window.location.origin !== "null"
+          ? window.location.origin
+          : "https://proofpass5029.pinet.com";
+        if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
+          try {
+            window.Pi.openShareDialog(t("brandName"), `${warningText}\n${origin}`);
+            return;
+          } catch (_) {}
+        }
+        if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+          void navigator.share({ title: t("brandName"), text: warningText, url: origin }).catch((err) => {
+            if (!err || err.name !== "AbortError") void copyText(`${warningText}\n${origin}`);
+          });
+          return;
+        }
+        void copyText(`${warningText}\n${origin}`);
+        return;
+      }
+      const copyAttHashBtn = event.target.closest?.("[data-copy-attestation-hash]");
+      if (copyAttHashBtn) {
+        const fullHash = state.passport?.pqHashSha512 || state.passport?.proofHash || "";
+        if (fullHash) void copyText(fullHash);
+        return;
+      }
       const openLink = event.target.closest?.("[data-open-credential]");
       if (openLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
@@ -2143,6 +2282,10 @@
       }
     });
 
+    document.getElementById("ppFingerprintChip")?.addEventListener("click", () => {
+      openAttestationModal();
+    });
+
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
     });
@@ -2196,11 +2339,16 @@
     if (closeLegalBottom) closeLegalBottom.addEventListener("click", () => closeModalById("legalModal"));
     const closeShareBtn = document.getElementById("btnCloseShareSheet");
     if (closeShareBtn) closeShareBtn.addEventListener("click", () => closeModalById("shareSheetModal"));
+    const closeAttTop = document.getElementById("btnCloseAttestationModal");
+    if (closeAttTop) closeAttTop.addEventListener("click", () => closeModalById("attestationModal"));
+    const closeAttBottom = document.getElementById("btnCloseAttestationBottom");
+    if (closeAttBottom) closeAttBottom.addEventListener("click", () => closeModalById("attestationModal"));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeLangDropdown();
         closeModalById("legalModal");
         closeModalById("shareSheetModal");
+        closeModalById("attestationModal");
       }
     });
 

@@ -86,6 +86,9 @@ globalThis.fetch = async (input, opts = {}) => {
     if (url.pathname === "/.well-known/proofpass-verification.txt") {
       return app.proof ? new Response(`${app.proof}\n`, { status: 200 }) : new Response("Not Found", { status: 404 });
     }
+    if (app.customHtml !== undefined) {
+      return new Response(app.customHtml, { status: 200, headers: { "Content-Type": "text/html" } });
+    }
     const sdkTag = app.hasPiSdk ? '<script src="https://sdk.minepi.com/pi-sdk.js"></script>' : "";
     return new Response(`<!DOCTYPE html><html><head><title>${app.title}</title>${sdkTag}</head><body>ok</body></html>`, {
       status: 200,
@@ -188,6 +191,10 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     legalModal: makeEl("legalModal"),
     legalModalTitle: makeEl("legalModalTitle"),
     legalModalBody: makeEl("legalModalBody"),
+    attestationModal: makeEl("attestationModal"),
+    attestationModalTitle: makeEl("attestationModalTitle"),
+    attestationModalBody: makeEl("attestationModalBody"),
+    ppFingerprintChip: makeEl("ppFingerprintChip"),
     toast: makeEl("toast"),
   };
 
@@ -234,7 +241,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectedAppsList, renderMyApps, renderLegalModalContent, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, hooks: sb.window.__t };
@@ -508,7 +515,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.7.0-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.0-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -659,6 +666,7 @@ try {
     "tabPassport", "tabVerify", "tabEcosystem", "cardTitle", "trustScoreLabel",
     "passportIdLabel", "scoreBreakdownTitle", "passportAlreadyVerifiedBtn",
     "appAlreadyCertifiedBtn", "btnFreeScoreRefresh", "tierGoldPartner", "footerPrivacy", "footerTerms",
+    "phishingHighTitle", "phishingHighBanner", "btnSharePhishingWarning", "attestationModalTitle",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -669,7 +677,119 @@ try {
   }
 
   console.log("PASS V670-5: Strict 8-language i18n completeness audit passed (0 missing keys, 0 empty strings, 0 untranslated DOM leaks)");
-  console.log("\nALL V6.7.0 UPGRADE & I18N AUDIT TESTS PASSED!");
+
+  // =========================================================================
+  // 6. LIVE PI ANTI-PHISHING SCANNER (3 LAYERS + OFFICIAL ALLOWLIST + UI CARDS)
+  // =========================================================================
+  // 6a. Passphrase-harvesting HTML page on non-official domain -> high risk & 0/100
+  appFixtures.set("claim-wallet-now.example.org", {
+    title: "Unlock Pi Wallet",
+    hasValidationKey: false,
+    hasPiSdk: false,
+    customHtml: '<!doctype html><html><head><title>Unlock Wallet</title></head><body><h1>Validate Wallet</h1><form><textarea placeholder="Enter your 24-word passphrase"></textarea><button>Unlock Wallet</button></form></body></html>',
+  });
+  const phishHtmlRes = await req("/api/v1/audit-app", { body: { url: "https://claim-wallet-now.example.org" } });
+  assert.equal(phishHtmlRes.status, 200);
+  assert.equal(phishHtmlRes.data.phishingRisk, "high");
+  assert.equal(phishHtmlRes.data.trustScore, 0);
+  assert.ok(phishHtmlRes.data.phishingReasons.includes("passphrase_prompt"));
+  assert.ok(phishHtmlRes.data.phishingReasons.includes("missing_validation_key"));
+
+  // Render crimson danger card in Arabic & English
+  const phishUi = makeSandbox({ navLang: "ar-SA" });
+  phishUi.hooks.renderAppAuditResult(phishHtmlRes.data, phishUi.nodes.verifyResultArea);
+  assert.ok(phishUi.nodes.verifyResultArea.innerHTML.includes("phishing-card-high"));
+  assert.ok(phishUi.nodes.verifyResultArea.innerHTML.includes("خطر احتيال مرتفع — رابط مشبوه!"));
+  assert.ok(phishUi.nodes.verifyResultArea.innerHTML.includes("لا تُدخل عبارة محفظتك (24 كلمة) في هذا الموقع أبداً!"));
+  assert.ok(phishUi.nodes.verifyResultArea.innerHTML.includes("مشاركة التحذير لحماية الرواد"));
+  assert.ok(!phishUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "High-risk phishing site must not show Stamp CTA");
+
+  // 6b. Pi airdrop lookalike domain -> high risk & 0/100 with brand_spoofing
+  appFixtures.set("minepi-airdrop-claim.xyz", {
+    title: "Pi Airdrop Bonus",
+    hasValidationKey: false,
+    hasPiSdk: false,
+    customHtml: "<html><head><title>Pi Airdrop</title></head><body><h1>Claim Free Pi Bonus</h1></body></html>",
+  });
+  const phishDomainRes = await req("/api/v1/audit-app", { body: { url: "https://minepi-airdrop-claim.xyz" } });
+  assert.equal(phishDomainRes.status, 200);
+  assert.equal(phishDomainRes.data.phishingRisk, "high");
+  assert.equal(phishDomainRes.data.trustScore, 0);
+  assert.ok(phishDomainRes.data.phishingReasons.includes("brand_spoofing"));
+
+  // 6c. Punycode lookalike / suspicious HTTP detection
+  appFixtures.set("xn--minepi-9ta.example.net", {
+    title: "Lookalike",
+    hasValidationKey: false,
+    hasPiSdk: false,
+    customHtml: "<html><head><title>Portal</title></head><body>Hello</body></html>",
+  });
+  const punyRes = await req("/api/v1/audit-app", { body: { url: "https://xn--minepi-9ta.example.net" } });
+  assert.equal(punyRes.status, 200);
+  assert.ok(["high", "suspicious"].includes(punyRes.data.phishingRisk));
+  assert.ok(punyRes.data.phishingReasons.includes("punycode_lookalike"));
+
+  // 6d. Legitimate Pi app NOT false-flagged
+  appFixtures.set("zonedash.example.app", {
+    title: "ZoneDash",
+    hasValidationKey: true,
+    hasPiSdk: true,
+  });
+  const legitRes = await req("/api/v1/audit-app", { body: { url: "https://zonedash.example.app" } });
+  assert.equal(legitRes.status, 200);
+  assert.equal(legitRes.data.phishingRisk, "none");
+  assert.deepEqual(legitRes.data.phishingReasons, []);
+  assert.equal(legitRes.data.trustScore, 100);
+
+  // 6e. Official wallet.pinet.com strictly allowlisted (even if HTML mentions passphrase)
+  appFixtures.set("wallet.pinet.com", {
+    title: "Pi Wallet",
+    hasValidationKey: false,
+    hasPiSdk: false,
+    customHtml: '<html><head><title>Pi Wallet</title></head><body><textarea placeholder="Enter your 24-word passphrase to unlock wallet"></textarea></body></html>',
+  });
+  const officialWalletRes = await req("/api/v1/audit-app", { body: { url: "https://wallet.pinet.com" } });
+  assert.equal(officialWalletRes.status, 200);
+  assert.equal(officialWalletRes.data.isOfficialPiDomain, true);
+  assert.equal(officialWalletRes.data.phishingRisk, "none");
+  assert.deepEqual(officialWalletRes.data.phishingReasons, []);
+  console.log("PASS V680-6: 3-layer Pi Anti-Phishing Scanner (passphrase HTML, airdrop spoof, punycode, legit app, official wallet.pinet.com allowlist)");
+
+  // =========================================================================
+  // 7. VERBATIM BRAND NAMES IN AR + INTERACTIVE #ppFingerprintChip ATTESTATION MODAL + 4 TILES
+  // =========================================================================
+  const arUi = makeSandbox({ navLang: "ar-SA" });
+  assert.equal(arUi.hooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "LIVE NOW");
+  assert.equal(arUi.hooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "LuxSwap");
+  assert.equal(arUi.hooks.formatDisplayAppName("proofpass5029.pinet.com", "ProofPass"), "ProofPass");
+  assert.equal(arUi.hooks.formatDisplayAppName("zonedash.example.app", "ZoneDash"), "ZoneDash");
+
+  // Interactive #ppFingerprintChip opens Passport Attestation Proof modal with full hash, ID, timestamp, copy CTA
+  arUi.hooks.state.authenticated = true;
+  arUi.hooks.state.passport = {
+    username: "Pepe08087",
+    passportId: "PP-8087-PI",
+    verified: true,
+    trustScore: 95,
+    verifiedAt: "2026-12-20T12:30:00.000Z",
+    proofHash: "a".repeat(64),
+    pqHashSha512: "f".repeat(128),
+  };
+  arUi.nodes.attestationModal.classList.add("hidden");
+  arUi.hooks.openAttestationModal();
+  assert.equal(arUi.nodes.attestationModal.classList.contains("hidden"), false, "Clicking #ppFingerprintChip must open #attestationModal");
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("PP-8087-PI"));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("f".repeat(128)));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("btnCopyAttestationHash"));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("نسخ بصمة التشفير"));
+
+  // Confirm Verify tab keeps strictly 4 mode tiles (no 5th tile) and #ppFingerprintChip is an interactive <button>
+  const modeTileMatches = indexHtml.match(/class="mode-btn[^"]*"\s+data-mode="/g) || [];
+  assert.equal(modeTileMatches.length, 4, `Expected exactly 4 Verify mode tiles, got ${modeTileMatches.length}`);
+  assert.ok(indexHtml.includes('<button id="ppFingerprintChip"'), "#ppFingerprintChip must be an interactive <button>");
+  console.log("PASS V680-7: Verbatim brand names in AR, interactive #ppFingerprintChip Attestation Modal & strict 4-tile Verify grid");
+
+  console.log("\nALL V6.8.0 UPGRADE, ANTI-PHISHING & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

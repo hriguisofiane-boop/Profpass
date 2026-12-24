@@ -149,6 +149,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
         _set: classes,
       },
       setAttribute: (k, v) => { attrs[k] = String(v); },
+      removeAttribute: (k) => { delete attrs[k]; },
       getAttribute: (k) => attrs[k] ?? null,
       addEventListener() {},
       querySelector: () => null,
@@ -156,6 +157,10 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
       closest: () => makeEl(),
     };
   };
+
+  const qrWrap = makeEl("qrWrap");
+  const ppQrContainer = makeEl("ppQrContainer");
+  ppQrContainer.closest = (sel) => (sel === ".qr-wrap" ? qrWrap : makeEl());
 
   const nodes = {
     passportCard: makeEl("passportCard"),
@@ -167,10 +172,13 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     ppScoreBar: makeEl("ppScoreBar"),
     ppCredCount: makeEl("ppCredCount"),
     ppCredList: makeEl("ppCredList"),
-    ppQrContainer: makeEl("ppQrContainer"),
+    ppQrContainer,
+    qrWrap,
     ppQrCaption: makeEl("ppQrCaption"),
     btnConnectPi: makeEl("btnConnectPi"),
     btnVerifyPi: makeEl("btnVerifyPi"),
+    btnRunVerify: makeEl("btnRunVerify"),
+    verifyInput: makeEl("verifyInput"),
     btnCopyVerifyLink: makeEl("btnCopyVerifyLink"),
     goldPartnerCard: makeEl("goldPartnerCard"),
     goldBadgePreview: makeEl("goldBadgePreview"),
@@ -198,10 +206,15 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     toast: makeEl("toast"),
   };
 
+  const vibrateCalls = [];
   const sb = {
     URLSearchParams,
     URL,
-    navigator: navLang !== undefined ? { language: navLang, languages: [navLang] } : { language: "en-US", languages: ["en-US"] },
+    navigator: {
+      language: navLang !== undefined ? navLang : "en-US",
+      languages: [navLang !== undefined ? navLang : "en-US"],
+      vibrate: (ms) => { vibrateCalls.push(ms); return true; },
+    },
     window: {
       location: { hostname: "proofpass5029.pinet.com", origin: "https://proofpass5029.pinet.com", search: "" },
       addEventListener() {},
@@ -241,10 +254,10 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
-  return { sb, nodes, storage, hooks: sb.window.__t };
+  return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
 }
 
 try {
@@ -515,7 +528,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.1-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.2-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -668,6 +681,7 @@ try {
     "appAlreadyCertifiedBtn", "btnFreeScoreRefresh", "tierGoldPartner", "footerPrivacy", "footerTerms",
     "phishingHighTitle", "phishingHighBanner", "btnSharePhishingWarning", "attestationModalTitle",
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
+    "authConnecting", "authVerifyingIdentity",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -857,7 +871,100 @@ try {
   assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("✕ بصمة غير مسجلة / غير مطابقة"));
   console.log("PASS V681-8: Merchant Proof Hash Verification (passport hash, app cert hash, unknown hash rejection & auto-detection)");
 
-  console.log("\nALL V6.8.1 UPGRADE, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 9. INSTANT 0ms LOGIN FEEDBACK, HAPTIC UNLOCK, ERROR RESET & VERIFY DUPLICATE GUARD
+  // =========================================================================
+  const loginUi = makeSandbox({ navLang: "ar-SA" });
+  loginUi.hooks.state.piReady = true;
+  loginUi.hooks.renderPassport();
+  // Guest mode keeps all personal data strictly hidden
+  assert.equal(loginUi.nodes.ppUsername.textContent, "رائد");
+  assert.equal(loginUi.nodes.ppPassportId.textContent, "PP-XXXX-PI");
+  assert.equal(loginUi.nodes.ppScore.textContent, "— / 100");
+  assert.equal(loginUi.nodes.btnConnectPi.disabled, false);
+
+  // 9a. Login cancel / rejection -> 0ms connecting spinner + padlock shimmer, then clean reset
+  let rejectFirstPiAuth;
+  loginUi.sb.window.Pi = {
+    init() {},
+    authenticate() {
+      return new Promise((_, reject) => { rejectFirstPiAuth = reject; });
+    },
+  };
+  const cancelPromise = loginUi.hooks.authenticatePi(true);
+  // Immediately (0ms, before Pi.authenticate settles) UI shows loading state & keeps personal data hidden
+  assert.equal(loginUi.hooks.state.authenticatingPi, true);
+  assert.equal(loginUi.nodes.btnConnectPi.disabled, true);
+  assert.equal(loginUi.nodes.btnConnectPi.textContent, "جاري الاتصال...");
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("is-auth-loading"), true);
+  assert.equal(loginUi.nodes.ppQrCaption.textContent, "جاري التحقق من هوية باي...");
+  assert.equal(loginUi.nodes.ppPassportId.textContent, "PP-XXXX-PI");
+  assert.equal(loginUi.nodes.ppUsername.textContent, "رائد");
+
+  rejectFirstPiAuth(new Error("User cancelled login"));
+  const cancelOk = await cancelPromise;
+  assert.equal(cancelOk, false);
+  assert.equal(loginUi.hooks.state.authenticatingPi, false);
+  assert.equal(loginUi.nodes.btnConnectPi.disabled, false);
+  assert.equal(loginUi.nodes.btnConnectPi.textContent, "دخول باي");
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("is-auth-loading"), false);
+  assert.equal(loginUi.nodes.ppQrCaption.textContent, "سجّل الدخول لفتح رمز الاستجابة السريعة");
+
+  // 9b. Login success -> silent haptic pulse (20ms), 280ms reveal class, unlocked passport
+  let resolveSecondPiAuth;
+  loginUi.sb.window.Pi = {
+    init() {},
+    authenticate() {
+      return new Promise((resolve) => { resolveSecondPiAuth = resolve; });
+    },
+  };
+  const successPromise = loginUi.hooks.authenticatePi(true);
+  assert.equal(loginUi.nodes.btnConnectPi.disabled, true);
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("is-auth-loading"), true);
+  resolveSecondPiAuth({ accessToken: "tok-u1" });
+  const authOk = await successPromise;
+  assert.equal(authOk, true);
+  assert.equal(loginUi.hooks.state.authenticated, true);
+  assert.equal(loginUi.hooks.state.authenticatingPi, false);
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("is-auth-loading"), false);
+  assert.equal(loginUi.nodes.ppUsername.textContent, "@PioneerAlpha");
+  assert.equal(loginUi.nodes.passportCard.classList.contains("passport-unlock-reveal"), true);
+  assert.deepEqual(loginUi.vibrateCalls, [20], "Login success must trigger silent 20ms haptic pulse");
+
+  // 9c. Action button spinners (#btnRunVerify & Free Score Refresh) disable while awaiting & always reset cleanly
+  assert.equal(loginUi.nodes.btnRunVerify.disabled, false);
+  const refreshBtn = {
+    disabled: false,
+    textContent: "تحديث النتيجة مجاناً",
+    innerHTML: "",
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    removeAttribute() {},
+  };
+  await loginUi.hooks.refreshDomainCertificateScore("alpha.piapp.test", refreshBtn);
+  assert.equal(refreshBtn.disabled, false, "Free Score Refresh button must re-enable after completion");
+  assert.equal(refreshBtn.textContent, "تحديث النتيجة مجاناً");
+
+  // 9d. Verify tab authenticated /api/v1/audit-app returns userCertificate & suppresses pay CTA even if local credentials list is empty
+  const authAuditRes = await req("/api/v1/audit-app", {
+    token: token1,
+    body: { url: "https://alpha.piapp.test" },
+  });
+  assert.equal(authAuditRes.status, 200);
+  assert.ok(authAuditRes.data.userCertificate, "Authenticated /api/v1/audit-app must attach userCertificate for already-certified domain");
+  assert.equal(authAuditRes.data.userCertificate.id, compDom1.data.credential.id);
+
+  loginUi.hooks.state.passport.credentials = []; // Clear local cache to prove backend userCertificate triggers duplicate guard
+  loginUi.hooks.state.verifyMode = "app";
+  await loginUi.hooks.runVerifyLookup("https://alpha.piapp.test");
+  assert.equal(loginUi.nodes.btnRunVerify.disabled, false, "#btnRunVerify must re-enable after lookup");
+  assert.ok(loginUi.nodes.verifyResultArea.innerHTML.includes("✓ تم ختم هذا التطبيق — عرض الشهادة"));
+  assert.ok(loginUi.nodes.verifyResultArea.innerHTML.includes("تحديث النتيجة مجاناً"));
+  assert.ok(!loginUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Verify tab must suppress pay CTA for already-certified domain");
+  console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners & Verify duplicate guard");
+
+  console.log("\nALL V6.8.2 UPGRADE, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

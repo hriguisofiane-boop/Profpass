@@ -2074,7 +2074,24 @@ async function handleAuditApp(request, env, rlHeaders) {
   if (!result.ok) {
     return jsonResponse({ ok: false, errorCode: result.errorCode, error: result.error }, result.status || 400, rlHeaders);
   }
-  const auditObj = result.audit;
+  const auditObj = { ...result.audit, userCertificate: null };
+  // Optional authenticated duplicate-certificate check for the signed-in user on the current network
+  try {
+    const authHeader = request.headers.get("Authorization");
+    if (authHeader && hasValidDb(env)) {
+      const auth = await verifySessionToken(request, env);
+      if (auth.ok && auth.session?.username) {
+        const cfg = getNetworkConfig(env);
+        const resolvedDomain = normalizeCertDomain(auditObj.linkedDomain || auditObj.domain || "");
+        if (resolvedDomain) {
+          const existingCert = await findActiveDomainCredential(env, auth.session.username, resolvedDomain, cfg.network);
+          if (existingCert) {
+            auditObj.userCertificate = formatCredentialRow(existingCert);
+          }
+        }
+      }
+    }
+  } catch (_) {}
   return jsonResponse({
     ok: true,
     ...auditObj,

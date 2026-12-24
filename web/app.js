@@ -155,10 +155,50 @@
     return `proofpass_pending_payment_${net}_${uid.toLowerCase()}`;
   }
 
+  function setButtonBusy(button, busy, labelText) {
+    if (!button) return;
+    if (busy) {
+      if (button.dataset && !button.dataset.idleLabel && button.textContent) {
+        button.dataset.idleLabel = button.textContent;
+      }
+      button.disabled = true;
+      button.setAttribute?.("aria-busy", "true");
+      button.classList?.add("is-busy");
+      const text = labelText || t("loading");
+      button.textContent = text;
+      if (typeof document.createElement === "function") {
+        button.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(text)}</span>`;
+      }
+    } else {
+      button.disabled = false;
+      button.removeAttribute?.("aria-busy");
+      button.classList?.remove("is-busy");
+      const restore = labelText || (button.dataset && button.dataset.idleLabel) || "";
+      if (restore) button.textContent = restore;
+    }
+  }
+
   function syncVerifyButtonState() {
     const btn = document.getElementById("btnVerifyPi");
     if (!btn) return;
     btn.disabled = Boolean(state.authenticatingPi || (state.completingPayment && state.activePaymentSeq === state.sessionSeq));
+  }
+
+  function triggerPassportUnlockFeedback() {
+    // Silent gentle haptic pulse (no audio)
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(20);
+      }
+    } catch (_) {}
+    const cardEl = document.getElementById("passportCard");
+    if (cardEl && cardEl.classList) {
+      cardEl.classList.remove("passport-unlock-reveal");
+      void cardEl.offsetWidth;
+      cardEl.classList.add("passport-unlock-reveal");
+      clearTimeout(cardEl._unlockTimer);
+      cardEl._unlockTimer = setTimeout(() => cardEl.classList.remove("passport-unlock-reveal"), 320);
+    }
   }
 
   function resetSessionPaymentState() {
@@ -918,6 +958,7 @@
     }
 
     if (!isAuth) {
+      const isConnecting = Boolean(state.authenticatingPi);
       document.getElementById("ppUsername").textContent = t("guestUsername");
       document.getElementById("ppPassportId").textContent = "PP-XXXX-PI";
       document.getElementById("ppScore").textContent = `— / ${numberText(100)}`;
@@ -926,16 +967,32 @@
       badgeEl.textContent = t("guestBadge");
       if (attSubEl && attSubEl.classList) attSubEl.classList.add("hidden");
       verifyBtn.className = "btn btn-primary";
-      verifyBtn.textContent = t("guestSignInBtn");
+      if (isConnecting) {
+        setButtonBusy(verifyBtn, true, t("authConnecting"));
+      } else {
+        setButtonBusy(verifyBtn, false, t("guestSignInBtn"));
+      }
       renderGoldPartnerCard(null, null);
       if (connectBtn) {
-        connectBtn.textContent = t("connectPi");
         connectBtn.classList.add("btn-connect-glow");
         connectBtn.classList.remove("is-connected");
+        if (isConnecting) {
+          setButtonBusy(connectBtn, true, t("authConnecting"));
+        } else {
+          setButtonBusy(connectBtn, false, t("connectPi"));
+        }
+      }
+      const myAppsSignIn = document.getElementById("btnMyAppsSignIn");
+      if (myAppsSignIn) {
+        if (isConnecting) setButtonBusy(myAppsSignIn, true, t("authConnecting"));
+        else setButtonBusy(myAppsSignIn, false, t("myAppsSignIn"));
       }
       if (copyBtn) copyBtn.classList.add("btn-dimmed");
-      if (qrWrap) qrWrap.classList.add("qr-locked");
-      if (qrCap) qrCap.textContent = t("qrLockedCaption");
+      if (qrWrap) {
+        qrWrap.classList.add("qr-locked");
+        qrWrap.classList.toggle("is-auth-loading", isConnecting);
+      }
+      if (qrCap) qrCap.textContent = t(isConnecting ? "authVerifyingIdentity" : "qrLockedCaption");
       if (qrBox) {
         qrBox.innerHTML = `<div class="qr-locked-box"><svg class="qr-lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>`;
       }
@@ -944,6 +1001,13 @@
       const apiPreview = document.getElementById("apiEndpointPreview");
       if (apiPreview) apiPreview.textContent = "GET /api/v1/verify/Pepe08087";
       return;
+    }
+
+    if (qrWrap) qrWrap.classList.remove("is-auth-loading");
+    if (connectBtn) {
+      connectBtn.disabled = false;
+      connectBtn.removeAttribute?.("aria-busy");
+      connectBtn.classList.remove("is-busy");
     }
 
     document.getElementById("ppUsername").textContent = `@${p.username}`;
@@ -1049,6 +1113,13 @@
     state.authAttemptSeq += 1;
     state.authenticatingPi = true;
     syncVerifyButtonState();
+    // Instant 0ms visual feedback: spinner on login button + cyan-teal shimmer on locked padlock box
+    if (!state.authenticated) {
+      renderPassport();
+    } else {
+      const connectBtn = document.getElementById("btnConnectPi");
+      if (connectBtn) setButtonBusy(connectBtn, true, t("authConnecting"));
+    }
 
     try {
       const auth = await window.Pi.authenticate(["username", "payments"], onIncompletePaymentFound);
@@ -1056,6 +1127,7 @@
         state.piSdkAuthed = false;
         state.authenticated = false;
         state.sessionToken = null;
+        state.authenticatingPi = false;
         resetPrivateAppState();
         renderPassport();
         showToast(t("toastAuthRequired"), 3800);
@@ -1075,13 +1147,16 @@
         state.authenticated = false;
         state.sessionToken = null;
         state.piUid = null;
+        state.authenticatingPi = false;
         resetPrivateAppState();
         renderPassport();
         showToast(t(backendErrorKey(res.status, "toastAuthRequired", data)), 4000);
         return false;
       }
       const pendingSdkPayment = state.pendingIncompletePayment;
+      state.authenticatingPi = false;
       const mySeq = applyAuthenticatedSession(data);
+      triggerPassportUnlockFeedback();
       await restorePendingPaymentsAfterLogin();
       if (mySeq !== state.sessionSeq) return false;
       if (pendingSdkPayment) {
@@ -1093,6 +1168,7 @@
       state.piSdkAuthed = false;
       state.authenticated = false;
       state.sessionToken = null;
+      state.authenticatingPi = false;
       resetPrivateAppState();
       renderPassport();
       showToast(t("toastAuthRequired"), 3800);
@@ -1100,6 +1176,7 @@
     } finally {
       state.authenticatingPi = false;
       syncVerifyButtonState();
+      if (!state.authenticated) renderPassport();
     }
   }
 
@@ -1120,7 +1197,7 @@
     }
     const cleanDomain = normalizeDomainClient(domain);
     if (!cleanDomain && !credentialId) return { ok: false };
-    if (button) button.disabled = true;
+    setButtonBusy(button, true, t("btnFreeScoreRefresh"));
     showToast(t("toastScoreRefreshBusy"), 2400);
     try {
       const res = await fetch("/api/v1/credentials/refresh-score", {
@@ -1142,7 +1219,8 @@
         else state.passport.credentials.unshift(data.credential);
       }
       if (state.verifyResult?.mode === "app" && data.audit && normalizeDomainClient(state.verifyResult.data?.domain || state.verifyResult.data?.url) === cleanDomain) {
-        state.verifyResult = { mode: "app", data: { ok: true, ...data.audit, audit: data.audit } };
+        const refreshedAudit = { ...data.audit, userCertificate: data.credential || state.verifyResult.data?.userCertificate || null };
+        state.verifyResult = { mode: "app", data: { ok: true, ...refreshedAudit, audit: refreshedAudit } };
         renderVerifyResult();
       }
       if (state.publicCredential?.credential && data.credential && state.publicCredential.credential.id === data.credential.id) {
@@ -1157,7 +1235,7 @@
       showToast(t("apiConnectionError"), 3600);
       return { ok: false };
     } finally {
-      if (button) button.disabled = false;
+      setButtonBusy(button, false, t("btnFreeScoreRefresh"));
     }
   }
 
@@ -1358,10 +1436,17 @@
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
     const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(q);
     const looksLikeWallet = /^G[A-Z2-7]{55}$/.test(q);
+    const verifyRunBtn = document.getElementById("btnRunVerify");
+    const restoreVerifyBtn = (reqId) => {
+      if (reqId === state.verifyRequest) {
+        setButtonBusy(verifyRunBtn, false, t(state.verifyMode === "node" ? "nodeSubmitForm" : "btnSearch"));
+      }
+    };
 
     if (isHex64) {
       const request = ++state.verifyRequest;
       const activeMode = state.verifyMode;
+      setButtonBusy(verifyRunBtn, true, t("loading"));
       state.verifyResult = { message: "loading" };
       renderVerifyResult();
       try {
@@ -1393,6 +1478,8 @@
       } catch (_) {
         if (request !== state.verifyRequest) return;
         state.verifyResult = { message: "apiConnectionError" };
+      } finally {
+        restoreVerifyBtn(request);
       }
       renderVerifyResult();
       return;
@@ -1409,6 +1496,7 @@
     }
     const request = ++state.verifyRequest;
     const mode = state.verifyMode;
+    setButtonBusy(verifyRunBtn, true, t("loading"));
     state.verifyResult = { message: "loading" };
     renderVerifyResult();
     const routes = {
@@ -1417,8 +1505,12 @@
       app: "/api/v1/audit-app",
       node: `/api/v1/nodes/lookup?key=${encodeURIComponent(q)}`,
     };
+    const appHeaders = { "Content-Type": "application/json" };
+    if (mode === "app" && state.authenticated && state.sessionToken) {
+      appHeaders.Authorization = `Bearer ${state.sessionToken}`;
+    }
     const options = mode === "app" ? {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: q }),
+      method: "POST", headers: appHeaders, body: JSON.stringify({ url: q }),
     } : undefined;
     try {
       const res = await fetch(routes[mode], options);
@@ -1434,6 +1526,8 @@
     } catch (_) {
       if (request !== state.verifyRequest) return;
       state.verifyResult = { message: "apiConnectionError" };
+    } finally {
+      restoreVerifyBtn(request);
     }
     renderVerifyResult();
   }
@@ -1686,7 +1780,13 @@
         ? `<div class="pinet-declared-note">ℹ ${escapeHtml(t("pinetSelfDeclaredNote"))}</div>`
         : "");
     const targetDomain = normalizeDomainClient(a.linkedDomain || a.domain || a.url || data.url || "");
-    const existingCert = targetDomain ? findUserDomainCertificate(targetDomain) : null;
+    const serverUserCert = a.userCertificate || data.userCertificate || null;
+    if (serverUserCert && state.authenticated && state.passport && Array.isArray(state.passport.credentials)) {
+      if (!state.passport.credentials.some((c) => c.id === serverUserCert.id)) {
+        state.passport.credentials.unshift(serverUserCert);
+      }
+    }
+    const existingCert = serverUserCert || (targetDomain ? findUserDomainCertificate(targetDomain) : null);
     const certActionHtml = state.authenticated && targetDomain && !isPinetLimited
       ? (existingCert
         ? `<div class="cert-action-row">

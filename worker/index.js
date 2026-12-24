@@ -355,11 +355,18 @@ async function ensureSchema(env) {
 
   // Safe, non-destructive migrations for existing tables
   try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN pq_hash_sha512 TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN node_verified INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN node_public_key TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN pq_hash_sha512 TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_id TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_network TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN domain TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN trust_score INTEGER").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN score_refreshed_at TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE connected_apps ADD COLUMN pinet_domain TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_connected_apps_pinet ON connected_apps(pinet_domain, network)").run(); } catch (_) {}
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_user_type_domain ON credentials(username, type, domain)").run(); } catch (_) {}
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_proof_hash ON credentials(proof_hash)").run(); } catch (_) {}
   return true;
 }
 
@@ -495,10 +502,14 @@ function buildPhase2Roadmap() {
 
 function formatCredentialRow(c) {
   const paymentNetwork = c.payment_network || null;
+  const hasTrustScore = c.trust_score !== undefined && c.trust_score !== null && c.trust_score !== "";
   return {
     id: c.id,
     type: c.type,
     title: c.title,
+    domain: c.domain || null,
+    trust_score: hasTrustScore ? Number(c.trust_score) : null,
+    score_refreshed_at: c.score_refreshed_at || null,
     proof_hash: c.proof_hash,
     pq_hash_sha512: c.pq_hash_sha512 || null,
     txid: c.txid || null,
@@ -511,20 +522,89 @@ function formatCredentialRow(c) {
   };
 }
 
+function computeReputationTier({ verified, trustScore, verifiedAppsCount = 0, domainBonus = 0, nodeBonus = 0 }) {
+  const score = Number(trustScore || 0);
+  const apps = Math.max(0, Number(verifiedAppsCount || 0));
+  if (!verified || score < 85) {
+    return {
+      tier: "unverified",
+      score,
+      badgeKey: null,
+      verifiedAppsCount: apps,
+      isGoldPartner: false,
+      hasFreeScoreRefresh: false,
+    };
+  }
+  if (score >= 95 || (domainBonus > 0 && nodeBonus > 0)) {
+    return {
+      tier: "gold",
+      score: Math.min(MAX_TRUST_SCORE, Math.max(95, score)),
+      badgeKey: "tierGoldPartner",
+      verifiedAppsCount: Math.max(apps, domainBonus > 0 ? 1 : 0),
+      isGoldPartner: true,
+      hasFreeScoreRefresh: true,
+    };
+  }
+  if (score >= 90) {
+    if (apps > 0 || domainBonus > 0) {
+      return {
+        tier: "silver_builder",
+        score: 90,
+        badgeKey: "tierSilverBuilder",
+        verifiedAppsCount: Math.max(1, apps),
+        isGoldPartner: false,
+        hasFreeScoreRefresh: true,
+      };
+    }
+    return {
+      tier: "silver_node",
+      score: 90,
+      badgeKey: "tierSilverNode",
+      verifiedAppsCount: 0,
+      isGoldPartner: false,
+      hasFreeScoreRefresh: false,
+    };
+  }
+  return {
+    tier: "blue",
+    score: 85,
+    badgeKey: "tierBluePioneer",
+    verifiedAppsCount: apps,
+    isGoldPartner: false,
+    hasFreeScoreRefresh: false,
+  };
+}
+
 async function getTrustScoreDetails(row, env, now = new Date().toISOString()) {
   const { network } = getNetworkConfig(env);
   const evidence = hasValidDb(env) ? await env.DB.prepare(`
     SELECT (${PAID_STAMP_COUNT_SQL}) AS paid_count,
       (SELECT MAX(expires_at) FROM connected_apps
         WHERE owner_pi_uid = ? AND network = ? AND status = 'verified'
-          AND julianday(expires_at) IS NOT NULL) AS ownership_expires_at
-  `).bind(row.username, row.pi_uid, network, row.username, network, row.pi_uid, network).first() : null;
+          AND julianday(expires_at) IS NOT NULL) AS ownership_expires_at,
+      (SELECT COUNT(*) FROM connected_apps
+        WHERE owner_pi_uid = ? AND network = ? AND status = 'verified'
+          AND julianday(expires_at) > julianday(?)) AS verified_apps_count
+  `).bind(row.username, row.pi_uid, network, row.username, network, row.pi_uid, network, row.pi_uid, network, now).first() : null;
   const paidStampCount = Number(evidence?.paid_count || 0);
   const baseScore = row.verified ? 85 : 35;
   const expiry = evidence?.ownership_expires_at || null;
   const domainBonus = Date.parse(expiry) > Date.parse(now) ? DOMAIN_OWNERSHIP_POINTS : 0;
-  // A public ranking lookup cannot authorize a node ownership reward.
-  const nodeBonus = 0;
+  const rawVerifiedAppsCount = evidence?.verified_apps_count;
+  const verifiedAppsCount = rawVerifiedAppsCount !== undefined && rawVerifiedAppsCount !== null
+    ? Number(rawVerifiedAppsCount)
+    : (domainBonus > 0 ? 1 : 0);
+  // A public ranking lookup cannot authorize a node ownership reward; only verified linked node records grant +5.
+  const nodeBonus = Number(row.node_verified || 0) === 1 ? NODE_OWNERSHIP_POINTS : 0;
+  const nodeLinkStatus = nodeBonus > 0 ? "verified" : "pending_integration";
+  const total = Math.min(MAX_TRUST_SCORE, baseScore + domainBonus + nodeBonus);
+  const reputationTier = computeReputationTier({
+    verified: Boolean(row.verified),
+    trustScore: total,
+    verifiedAppsCount,
+    domainBonus,
+    nodeBonus,
+  });
   return {
     baseScore,
     paidStampCount,
@@ -532,12 +612,14 @@ async function getTrustScoreDetails(row, env, now = new Date().toISOString()) {
     domainBonusAvailable: DOMAIN_OWNERSHIP_POINTS,
     domainOwnershipExpiresAt: domainBonus ? expiry : null,
     domainNeedsReverification: Boolean(expiry && !domainBonus),
+    verifiedAppsCount,
     nodeBonus,
     nodeBonusAvailable: NODE_OWNERSHIP_POINTS,
-    nodeLinkStatus: "pending_integration",
-    total: Math.min(MAX_TRUST_SCORE, baseScore + domainBonus + nodeBonus),
+    nodeLinkStatus,
+    total,
     cap: MAX_TRUST_SCORE,
     scale: 100,
+    reputationTier,
     historyIncomplete: Boolean(row.verified && paidStampCount === 0),
   };
 }
@@ -554,12 +636,17 @@ async function formatPassportRow(row, credentials = [], env = null) {
   const hasAttestationSecret = Boolean(getAttestationSecret(env));
   const formattedCreds = (credentials || []).map(formatCredentialRow);
   const trustScoreDetails = await getTrustScoreDetails(row, env);
+  const tierInfo = trustScoreDetails.reputationTier;
 
   return {
     username: row.username,
     passportId: row.passport_id,
     verified,
     badge: verified ? "Verified Pioneer" : "Unverified Pioneer",
+    tier: tierInfo.tier,
+    reputationTier: tierInfo,
+    verifiedAppsCount: trustScoreDetails.verifiedAppsCount,
+    isGoldPartner: tierInfo.isGoldPartner,
     trustScore: trustScoreDetails.total,
     trustScoreDetails,
     txid,
@@ -649,7 +736,7 @@ async function handlePiAuth(request, env, rlHeaders) {
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
     const creds = await env.DB.prepare(
-      "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+      "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
 
     return jsonResponse({
@@ -734,15 +821,158 @@ async function fetchPiPayment(paymentId, env) {
   });
 }
 
+function normalizeCertDomain(rawInput) {
+  let raw = String(rawInput || "").trim();
+  if (!raw) return null;
+  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+  try {
+    const parsed = new URL(raw);
+    const domain = parsed.hostname.toLowerCase();
+    if (!domain || !domain.includes(".") || isBlockedSsrfHost(domain)) return null;
+    return domain;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function findActivePassportForSession(env, session) {
+  if (!hasValidDb(env) || !session) return null;
+  let row = await env.DB.prepare(
+    "SELECT * FROM passports WHERE pi_uid = ? AND verified = 1"
+  ).bind(session.uid).first();
+  if (!row || Number(row.verified) !== 1 || !row.username) {
+    row = null;
+  }
+  if (!row && session.username) {
+    const byUser = await env.DB.prepare(
+      "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
+    ).bind(session.username).first();
+    if (byUser && Number(byUser.verified) === 1 && (!byUser.pi_uid || String(byUser.pi_uid) === String(session.uid))) {
+      row = byUser;
+    }
+  }
+  if (!row) return null;
+  const credsRes = await env.DB.prepare(
+    "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+  ).bind(row.username).all();
+  const creds = credsRes?.results || [];
+  const passportCred = creds.find((c) => c.type === "identity_verify") || creds[0] || null;
+  return {
+    row,
+    creds,
+    passport: await formatPassportRow(row, creds, env),
+    credential: passportCred ? formatCredentialRow(passportCred) : null,
+  };
+}
+
+async function findActiveDomainCredential(env, username, normalizedDomain, network) {
+  if (!hasValidDb(env) || !username || !normalizedDomain) return null;
+  const credsRes = await env.DB.prepare(
+    "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 50"
+  ).bind(username).all();
+  const rows = credsRes?.results || [];
+  const match = rows.find((c) => {
+    if (c.type !== "credential_stamp") return false;
+    const d = normalizeCertDomain(c.domain || "");
+    if (!d || d !== normalizedDomain) return false;
+    if (c.payment_network && network && c.payment_network !== network) return false;
+    return true;
+  });
+  return match || null;
+}
+
+async function handlePaymentPreflight(request, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, errorCode: "auth_required", error: auth.error }, auth.status, headers);
+  }
+  const dbCheck = await requireDbReady(env);
+  if (!dbCheck.ok) {
+    return jsonResponse({ ok: false, temporaryUnavailable: true, errorCode: "db_unavailable", error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, headers);
+  }
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, errorCode: "invalid_json", error: "Invalid JSON body." }, 400, headers);
+  }
+  const cfg = getNetworkConfig(env);
+  const purchaseType = String(body.type || "identity_verify").trim();
+  if (!VALID_PURCHASE_TYPES.has(purchaseType)) {
+    return jsonResponse({ ok: false, errorCode: "invalid_purchase_type", error: "Invalid ProofPass purchase type." }, 400, headers);
+  }
+
+  if (purchaseType === "identity_verify") {
+    const existing = await findActivePassportForSession(env, auth.session);
+    if (existing) {
+      return jsonResponse({
+        ok: true,
+        eligible: false,
+        already_verified: true,
+        alreadyVerified: true,
+        errorCode: "passport_already_verified",
+        purchaseType,
+        passport: existing.passport,
+        credential: existing.credential,
+      }, 200, headers);
+    }
+    return jsonResponse({
+      ok: true,
+      eligible: true,
+      already_verified: false,
+      alreadyVerified: false,
+      purchaseType,
+    }, 200, headers);
+  }
+
+  const rawDomain = body.domain || body.url || "";
+  if (rawDomain) {
+    const normalizedDomain = normalizeCertDomain(rawDomain);
+    if (!normalizedDomain) {
+      return jsonResponse({ ok: false, errorCode: "invalid_url", error: "Invalid or blocked app domain." }, 400, headers);
+    }
+    const existingCert = await findActiveDomainCredential(env, auth.session.username, normalizedDomain, cfg.network);
+    if (existingCert) {
+      return jsonResponse({
+        ok: true,
+        eligible: false,
+        already_verified: true,
+        alreadyVerified: true,
+        already_certified: true,
+        errorCode: "domain_already_certified",
+        purchaseType,
+        domain: normalizedDomain,
+        credential: formatCredentialRow(existingCert),
+      }, 200, headers);
+    }
+    return jsonResponse({
+      ok: true,
+      eligible: true,
+      already_verified: false,
+      alreadyVerified: false,
+      already_certified: false,
+      purchaseType,
+      domain: normalizedDomain,
+    }, 200, headers);
+  }
+
+  return jsonResponse({
+    ok: true,
+    eligible: true,
+    already_verified: false,
+    alreadyVerified: false,
+    purchaseType,
+  }, 200, headers);
+}
+
 async function handlePaymentApprove(request, env, rlHeaders) {
   const auth = await verifySessionToken(request, env);
   if (!auth.ok) {
-    return jsonResponse({ ok: false, error: auth.error }, auth.status, rlHeaders);
+    return jsonResponse({ ok: false, errorCode: "auth_required", error: auth.error }, auth.status, rlHeaders);
   }
 
   let body = {};
   try { body = await request.json(); } catch (_) {
-    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+    return jsonResponse({ ok: false, errorCode: "invalid_json", error: "Invalid JSON body." }, 400, rlHeaders);
   }
   const paymentId = String(body.paymentId || "").trim();
   if (!paymentId) return jsonResponse({ ok: false, error: "paymentId is required." }, 400, rlHeaders);
@@ -751,7 +981,7 @@ async function handlePaymentApprove(request, env, rlHeaders) {
   }
   const dbCheck = await requireDbReady(env);
   if (!dbCheck.ok) {
-    return jsonResponse({ ok: false, temporaryUnavailable: true, error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, rlHeaders);
+    return jsonResponse({ ok: false, temporaryUnavailable: true, errorCode: "db_unavailable", error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, rlHeaders);
   }
 
   const cfg = getNetworkConfig(env);
@@ -768,6 +998,42 @@ async function handlePaymentApprove(request, env, rlHeaders) {
   const check = validatePiPayment(paymentRes.json, auth.session, cfg);
   if (!check.ok) {
     return jsonResponse({ ok: false, error: check.error }, check.status, rlHeaders);
+  }
+
+  // Duplicate Stamp Prevention: block duplicate Pioneer Passport or duplicate Ecosystem Certificate per domain before Pi /approve
+  if (check.purchaseType === "identity_verify") {
+    const activePassport = await findActivePassportForSession(env, auth.session);
+    if (activePassport) {
+      return jsonResponse({
+        ok: false,
+        already_verified: true,
+        alreadyVerified: true,
+        errorCode: "passport_already_verified",
+        error: "An active Pioneer Passport already exists for this account.",
+        passport: activePassport.passport,
+        credential: activePassport.credential,
+      }, 409, rlHeaders);
+    }
+  } else if (check.purchaseType === "credential_stamp") {
+    const metaDomain = paymentRes.json.metadata && (paymentRes.json.metadata.domain || paymentRes.json.metadata.url);
+    if (metaDomain) {
+      const normalizedDomain = normalizeCertDomain(metaDomain);
+      if (normalizedDomain) {
+        const existingCert = await findActiveDomainCredential(env, auth.session.username, normalizedDomain, cfg.network);
+        if (existingCert) {
+          return jsonResponse({
+            ok: false,
+            already_verified: true,
+            alreadyVerified: true,
+            already_certified: true,
+            errorCode: "domain_already_certified",
+            error: "An active Ecosystem Certificate already exists for this domain.",
+            domain: normalizedDomain,
+            credential: formatCredentialRow(existingCert),
+          }, 409, rlHeaders);
+        }
+      }
+    }
   }
 
   const apiBase = env.PI_API_BASE || "https://api.minepi.com/v2";
@@ -873,7 +1139,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
     const creds = await env.DB.prepare(
-      "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+      "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
     await env.DB.prepare(
       "UPDATE pending_payments SET status = 'settled', updated_at = ? WHERE payment_id = ? OR txid = ?"
@@ -900,7 +1166,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
     const creds = await env.DB.prepare(
-      "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+      "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
     await env.DB.prepare(
       "UPDATE pending_payments SET status = 'settled', updated_at = ? WHERE payment_id = ? OR txid = ?"
@@ -1022,6 +1288,24 @@ async function handlePaymentComplete(request, env, rlHeaders) {
   const now = new Date().toISOString();
   const amountPi = check.amount;
   const purchaseType = check.purchaseType;
+  const rawMetaDomain = purchaseType === "credential_stamp"
+    ? ((paymentRes.json.metadata && (paymentRes.json.metadata.domain || paymentRes.json.metadata.url)) || body.domain || body.url || "")
+    : "";
+  const certDomain = rawMetaDomain ? normalizeCertDomain(rawMetaDomain) : null;
+  let certTrustScore = null;
+  if (purchaseType === "credential_stamp") {
+    const metaScore = Number(paymentRes.json.metadata?.trustScore);
+    if (Number.isFinite(metaScore) && metaScore >= 0 && metaScore <= 100) {
+      certTrustScore = Math.round(metaScore);
+    } else if (certDomain && hasValidDb(env)) {
+      try {
+        const auditRow = await env.DB.prepare("SELECT trust_score FROM app_audits WHERE url = ?").bind(`https://${certDomain}`).first();
+        if (auditRow && Number.isFinite(Number(auditRow.trust_score))) {
+          certTrustScore = Number(auditRow.trust_score);
+        }
+      } catch (_) {}
+    }
+  }
   const credentialTitle = purchaseType === "credential_stamp"
     ? "Verified Ecosystem Credential"
     : "Verified Pioneer Passport";
@@ -1065,9 +1349,9 @@ async function handlePaymentComplete(request, env, rlHeaders) {
 
     const credStmt = env.DB.prepare(`
       INSERT INTO credentials (
-        id, username, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(credId, username, purchaseType, credentialTitle, proofHash, pqHashSha512, txid, ledgerNumber, amountPi, paymentId, cfg.network, now);
+        id, username, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at, domain, trust_score, score_refreshed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(credId, username, purchaseType, credentialTitle, proofHash, pqHashSha512, txid, ledgerNumber, amountPi, paymentId, cfg.network, now, certDomain, certTrustScore, certTrustScore !== null ? now : null);
 
     const pendingDoneStmt = env.DB.prepare(
       "UPDATE pending_payments SET status = 'settled', updated_at = ? WHERE payment_id = ? OR txid = ?"
@@ -1088,7 +1372,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
           "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
         ).bind(username).first();
         const creds = await env.DB.prepare(
-          "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+          "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
         ).bind(username).all();
         const settledCred = (creds.results || []).find((c) => c.id === raceSettlement.credential_id) || null;
         return jsonResponse({
@@ -1106,7 +1390,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
     const creds = await env.DB.prepare(
-      "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+      "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
 
     return jsonResponse({
@@ -1117,6 +1401,9 @@ async function handlePaymentComplete(request, env, rlHeaders) {
         id: credId,
         type: purchaseType,
         title: credentialTitle,
+        domain: certDomain,
+        trust_score: certTrustScore,
+        score_refreshed_at: certTrustScore !== null ? now : null,
         proof_hash: proofHash,
         pq_hash_sha512: pqHashSha512,
         txid,
@@ -1187,7 +1474,7 @@ async function handlePublicCredential(id, env, rlHeaders) {
   if (!hasValidDb(env)) return jsonResponse({ ok: false, error: "Database unavailable." }, 503, headers);
   await ensureSchema(env);
   const row = await env.DB.prepare(`
-    SELECT id, title, issued_at, proof_hash, pq_hash_sha512, txid, amount_pi, payment_network
+    SELECT id, type, title, domain, trust_score, score_refreshed_at, issued_at, proof_hash, pq_hash_sha512, txid, amount_pi, payment_network
     FROM credentials WHERE id = ? AND type IN ('identity_verify', 'credential_stamp') AND amount_pi > 0
   `).bind(id).first();
   if (!row || !/^[a-f0-9]{64}$/i.test(row.txid || "")) return notFound();
@@ -1200,7 +1487,11 @@ async function handlePublicCredential(id, env, rlHeaders) {
     found: true,
     credential: {
       id: row.id,
+      type: row.type || null,
       title: row.title,
+      domain: row.domain || null,
+      trust_score: row.trust_score !== undefined && row.trust_score !== null ? Number(row.trust_score) : null,
+      score_refreshed_at: row.score_refreshed_at || null,
       issued_at: row.issued_at,
       proof_hash: row.proof_hash,
       pq_hash_sha512: row.pq_hash_sha512 || null,
@@ -1209,6 +1500,116 @@ async function handlePublicCredential(id, env, rlHeaders) {
       payment_network: network,
       explorerUrl,
     },
+  }, 200, headers);
+}
+
+async function handleVerifyHash(rawHash, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const cleanHash = String(rawHash || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(cleanHash)) {
+    return jsonResponse({
+      ok: false,
+      found: false,
+      authentic: false,
+      errorCode: "invalid_hash",
+      error: "Proof hash must be a valid 64-character hex SHA-256 string.",
+    }, 400, headers);
+  }
+
+  if (!hasValidDb(env)) {
+    return jsonResponse({
+      ok: false,
+      found: false,
+      authentic: false,
+      errorCode: "db_unavailable",
+      error: "Database unavailable.",
+    }, 503, headers);
+  }
+
+  await ensureSchema(env);
+
+  // 1. Search Ecosystem Certificates & Pioneer Passport credentials first
+  const cred = await env.DB.prepare(`
+    SELECT id, username, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
+    FROM credentials
+    WHERE LOWER(proof_hash) = ?
+    ORDER BY issued_at DESC
+    LIMIT 1
+  `).bind(cleanHash).first();
+
+  if (cred && cred.username) {
+    const passportRow = await env.DB.prepare(
+      "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
+    ).bind(cred.username).first();
+
+    const details = passportRow ? await getTrustScoreDetails(passportRow, env) : null;
+    const tierInfo = details?.reputationTier || {
+      tier: passportRow && Number(passportRow.verified) === 1 ? "blue" : "unverified",
+      badgeKey: passportRow && Number(passportRow.verified) === 1 ? "tierBluePioneer" : null,
+      verifiedAppsCount: 0,
+      isGoldPartner: false,
+      hasFreeScoreRefresh: false,
+    };
+    const isAppCert = cred.type === "credential_stamp";
+    const hasCertScore = cred.trust_score !== undefined && cred.trust_score !== null && cred.trust_score !== "";
+    const passportScore = details ? details.total : (passportRow ? Number(passportRow.trust_score || 0) : 85);
+    const trustScore = isAppCert && hasCertScore ? Number(cred.trust_score) : passportScore;
+
+    return jsonResponse({
+      ok: true,
+      found: true,
+      authentic: true,
+      type: cred.type,
+      credentialId: cred.id,
+      username: passportRow?.username || cred.username,
+      passportId: passportRow?.passport_id || makePassportId(cred.username),
+      verified: Boolean(passportRow ? passportRow.verified : true),
+      trustScore,
+      passportTrustScore: passportScore,
+      tier: tierInfo.tier,
+      reputationTier: tierInfo,
+      verifiedAppsCount: details?.verifiedAppsCount || 0,
+      domain: cred.domain || null,
+      issuedAt: cred.issued_at,
+      proofHash: cred.proof_hash,
+      network: cred.payment_network || getNetworkConfig(env).network,
+    }, 200, headers);
+  }
+
+  // 2. Fallback: search verified passports table directly (for legacy passports)
+  const passportRow = await env.DB.prepare(
+    "SELECT * FROM passports WHERE LOWER(proof_hash) = ? AND verified = 1 LIMIT 1"
+  ).bind(cleanHash).first();
+
+  if (passportRow && passportRow.username) {
+    const details = await getTrustScoreDetails(passportRow, env);
+    const tierInfo = details.reputationTier;
+    return jsonResponse({
+      ok: true,
+      found: true,
+      authentic: true,
+      type: "identity_verify",
+      credentialId: null,
+      username: passportRow.username,
+      passportId: passportRow.passport_id,
+      verified: true,
+      trustScore: details.total,
+      passportTrustScore: details.total,
+      tier: tierInfo.tier,
+      reputationTier: tierInfo,
+      verifiedAppsCount: details.verifiedAppsCount,
+      domain: null,
+      issuedAt: passportRow.updated_at || passportRow.created_at,
+      proofHash: passportRow.proof_hash,
+      network: getNetworkConfig(env).network,
+    }, 200, headers);
+  }
+
+  return jsonResponse({
+    ok: true,
+    found: false,
+    authentic: false,
+    proofHash: cleanHash,
   }, 200, headers);
 }
 
@@ -1388,25 +1789,109 @@ async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limi
   return false;
 }
 
-async function handleAuditApp(request, env, rlHeaders) {
-  let body = {};
-  try { body = await request.json(); } catch (_) {
-    return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, rlHeaders);
+function isOfficialPiDomain(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h) return false;
+  return (
+    h === "minepi.com" || h.endsWith(".minepi.com") ||
+    h === "pinet.com" || h.endsWith(".pinet.com") ||
+    h === "pi.app" || h.endsWith(".pi.app")
+  );
+}
+
+function detectPassphraseHarvestingHtml(html) {
+  if (!html) return false;
+  const raw = String(html);
+  const hasInputControls = /<(textarea|form|input)\b/i.test(raw);
+  // Direct input/textarea attribute inspection (placeholder, name, id, aria-label)
+  const inputTagMatches = raw.match(/<(?:textarea|input)\b[^>]*>/gi) || [];
+  const sensitiveAttrRe = /(passphrase|seed[\s_-]*phrase|recovery[\s_-]*phrase|mnemonic|24[\s_-]*words?|unlock[\s_-]*wallet|validate[\s_-]*wallet|عبارة[\s_-]*المرور|عبارة[\s_-]*الاسترداد|24\s*كلمة|٢٤\s*كلمة)/i;
+  if (inputTagMatches.some((tag) => sensitiveAttrRe.test(tag))) {
+    return true;
+  }
+  // Strip script/style blocks for visible content inspection
+  const visibleText = raw
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
+  const disclaimerOnly = /(never\s+asks?\s+for|never\s+collects?|do\s+not\s+share|لا\s+يطلب\s+أبد)/i.test(visibleText);
+  const promptRe = /(\b24[\s-]*words?\b|\bpassphrase\b|\bseed\s*phrase\b|\brecovery\s*phrase\b|unlock\s+(?:your\s+)?(?:pi\s+)?wallet|validate\s+(?:your\s+)?(?:pi\s+)?wallet|enter\s+(?:your\s+)?(?:24[\s-]*word\s+)?passphrase|عبارة\s*المرور|عبارة\s*الاسترداد|24\s*كلمة|٢٤\s*كلمة)/i;
+
+  if (hasInputControls && promptRe.test(visibleText) && !disclaimerOnly) {
+    return true;
+  }
+  const explicitHarvestRe = /(enter\s+(?:your\s+)?(?:24[\s-]*word\s+)?(?:pi\s+)?(?:wallet\s+)?passphrase|paste\s+(?:your\s+)?(?:24[\s-]*word\s+)?passphrase|unlock\s+(?:your\s+)?pi\s+wallet\s+(?:with|using)\s+passphrase|أدخل\s+عبارة\s+المرور|أدخل\s+(?:24|٢٤)\s*كلمة)/i;
+  if (explicitHarvestRe.test(visibleText) && !disclaimerOnly) {
+    return true;
+  }
+  return false;
+}
+
+function evaluatePiPhishingRisk({ host, pathname, httpsOk, htmlText, validationKeyOk, piSdkOk }) {
+  const official = isOfficialPiDomain(host);
+  if (official) {
+    return { phishingRisk: "none", phishingReasons: [], isOfficialPiDomain: true };
   }
 
-  let rawUrl = String(body.url || "").trim();
-  if (!rawUrl) return jsonResponse({ ok: false, error: "App URL is required." }, 400, rlHeaders);
+  const reasons = [];
+  // Layer 1: HTML Content Inspection for 24-word passphrase / wallet unlock harvesting
+  const hasPassphrasePrompt = detectPassphraseHarvestingHtml(htmlText);
+  if (hasPassphrasePrompt) reasons.push("passphrase_prompt");
+
+  // Layer 2: Domain Heuristics (brand spoofing, scam lures, Punycode lookalikes, unencrypted HTTP)
+  const hasPunycode = String(host || "").split(".").some((label) => label.startsWith("xn--"));
+  if (hasPunycode) reasons.push("punycode_lookalike");
+
+  if (!httpsOk) reasons.push("unencrypted_http");
+
+  const brandTokenRe = /(minepi|pinet|pi[-_]?wallet|pi[-_]?kyc|pichain|pibrowser)/i;
+  const genericPiTokenRe = /(^|[.-])pi([.-]|$)|pi[-_](airdrop|claim|reward|bonus|unlock|migrate|free|verify)/i;
+  const scamLureRe = /(airdrop|claim|reward|bonus|unlock|migrate|free|verify[-_]?wallet)/i;
+
+  const hasBrandToken = brandTokenRe.test(host);
+  const hasScamLure = scamLureRe.test(`${host}${pathname || ""}`);
+  const hasBrandSpoofing = hasBrandToken || (genericPiTokenRe.test(host) && hasScamLure);
+  if (hasBrandSpoofing) reasons.push("brand_spoofing");
+
+  // Layer 3: Pi Verification Cross-Check (combine Layer 1/2 signals with missing validation-key.txt & Pi.init)
+  const hasLayer1Or2 = hasPassphrasePrompt || hasBrandSpoofing || hasPunycode || !httpsOk;
+  const missingBothPiChecks = !validationKeyOk && !piSdkOk;
+  if (hasLayer1Or2 && !validationKeyOk) {
+    reasons.push("missing_validation_key");
+  }
+
+  let phishingRisk = "none";
+  if (hasPassphrasePrompt) {
+    phishingRisk = "high";
+  } else if (hasBrandSpoofing && (hasScamLure || hasPunycode || !httpsOk || missingBothPiChecks)) {
+    phishingRisk = "high";
+  } else if (hasBrandSpoofing || hasPunycode || (!httpsOk && missingBothPiChecks)) {
+    phishingRisk = "suspicious";
+  }
+
+  return {
+    phishingRisk,
+    phishingReasons: [...new Set(reasons)],
+    isOfficialPiDomain: false,
+  };
+}
+
+async function runAppAudit(rawUrlInput, env) {
+  let rawUrl = String(rawUrlInput || "").trim();
+  if (!rawUrl) return { ok: false, status: 400, errorCode: "invalid_url", error: "App URL is required." };
   if (!/^https?:\/\//i.test(rawUrl)) rawUrl = `https://${rawUrl}`;
 
   let parsed;
   try {
     parsed = new URL(rawUrl);
   } catch (_) {
-    return jsonResponse({ ok: false, error: "Invalid URL format." }, 400, rlHeaders);
+    return { ok: false, status: 400, errorCode: "invalid_url", error: "Invalid URL format." };
   }
 
   if (isBlockedSsrfHost(parsed.hostname)) {
-    return jsonResponse({ ok: false, error: "Blocked private or internal host (SSRF protection)." }, 403, rlHeaders);
+    return { ok: false, status: 403, errorCode: "ssrf_blocked", error: "Blocked private or internal host (SSRF protection)." };
   }
 
   const cfg = getNetworkConfig(env);
@@ -1433,6 +1918,7 @@ async function handleAuditApp(request, env, rlHeaders) {
   let validationKeyOk = false;
   let appName = registryHit ? registryHit.appName : parsed.hostname;
   let securityHeadersOk = false;
+  let fetchedHtmlText = "";
 
   const targetUrl = (parsed.pathname && parsed.pathname !== "/") || parsed.search ? parsed.href : origin;
   const scannerHeaders = {
@@ -1445,12 +1931,12 @@ async function handleAuditApp(request, env, rlHeaders) {
     if (httpsOk) {
       htmlRes = await safePublicHttpsFetch(targetUrl, { env, headers: scannerHeaders }, 6000);
       if (htmlRes.blocked) {
-        return jsonResponse({ ok: false, error: htmlRes.error }, 403, rlHeaders);
+        return { ok: false, status: 403, errorCode: "ssrf_blocked", error: htmlRes.error };
       }
       if (targetUrl !== origin && (!htmlRes.ok || !htmlRes.text)) {
         const rootRes = await safePublicHttpsFetch(origin, { env, headers: scannerHeaders }, 6000);
         if (rootRes.blocked) {
-          return jsonResponse({ ok: false, error: rootRes.error }, 403, rlHeaders);
+          return { ok: false, status: 403, errorCode: "ssrf_blocked", error: rootRes.error };
         }
         if (rootRes.ok && rootRes.text) htmlRes = rootRes;
       }
@@ -1459,6 +1945,7 @@ async function handleAuditApp(request, env, rlHeaders) {
     }
     reachable = htmlRes.ok || (htmlRes.status >= 200 && htmlRes.status < 400);
     if (htmlRes.text) {
+      fetchedHtmlText = htmlRes.text;
       piSdkOk = hasPiSdkSignature(htmlRes.text);
       const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
@@ -1512,10 +1999,29 @@ async function handleAuditApp(request, env, rlHeaders) {
   if (piSdkOk) trustScore += 25;
   if (validationKeyOk) trustScore += 30;
 
+  const phishing = evaluatePiPhishingRisk({
+    host,
+    pathname: parsed.pathname || "",
+    httpsOk,
+    htmlText: fetchedHtmlText,
+    validationKeyOk,
+    piSdkOk,
+  });
+
   let status = "Caution";
-  if (trustScore >= 85) status = "Verified Pi App";
-  else if (trustScore >= 55) status = "Partially Verified";
-  else if (!httpsOk) status = "Unsafe (No HTTPS)";
+  if (phishing.phishingRisk === "high") {
+    trustScore = 0;
+    status = "High Phishing Risk";
+  } else if (phishing.phishingRisk === "suspicious") {
+    trustScore = Math.min(trustScore, 25);
+    status = "Suspicious Link";
+  } else if (trustScore >= 85) {
+    status = "Verified Pi App";
+  } else if (trustScore >= 55) {
+    status = "Partially Verified";
+  } else if (!httpsOk) {
+    status = "Unsafe (No HTTPS)";
+  }
 
   const now = new Date().toISOString();
   if (hasValidDb(env)) {
@@ -1531,7 +2037,7 @@ async function handleAuditApp(request, env, rlHeaders) {
 
   const pinetWrapperLimited = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !linkedVerifiedApp && !(validationKeyOk && piSdkOk);
   const pinetHint = pinetWrapperLimited;
-  if (pinetWrapperLimited) status = "PiNet Gateway (Limited Scan)";
+  if (pinetWrapperLimited && phishing.phishingRisk === "none") status = "PiNet Gateway (Limited Scan)";
 
   const auditObj = {
     url: origin,
@@ -1550,15 +2056,119 @@ async function handleAuditApp(request, env, rlHeaders) {
     trustScore,
     pinetHint,
     pinetWrapperLimited,
+    phishingRisk: phishing.phishingRisk,
+    phishingReasons: phishing.phishingReasons,
+    isOfficialPiDomain: phishing.isOfficialPiDomain,
     status,
     checkedAt: now,
   };
+  return { ok: true, audit: auditObj };
+}
 
+async function handleAuditApp(request, env, rlHeaders) {
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, errorCode: "invalid_json", error: "Invalid JSON body." }, 400, rlHeaders);
+  }
+  const result = await runAppAudit(body.url || "", env);
+  if (!result.ok) {
+    return jsonResponse({ ok: false, errorCode: result.errorCode, error: result.error }, result.status || 400, rlHeaders);
+  }
+  const auditObj = { ...result.audit, userCertificate: null };
+  // Optional authenticated duplicate-certificate check for the signed-in user on the current network
+  try {
+    const authHeader = request.headers.get("Authorization");
+    if (authHeader && hasValidDb(env)) {
+      const auth = await verifySessionToken(request, env);
+      if (auth.ok && auth.session?.username) {
+        const cfg = getNetworkConfig(env);
+        const resolvedDomain = normalizeCertDomain(auditObj.linkedDomain || auditObj.domain || "");
+        if (resolvedDomain) {
+          const existingCert = await findActiveDomainCredential(env, auth.session.username, resolvedDomain, cfg.network);
+          if (existingCert) {
+            auditObj.userCertificate = formatCredentialRow(existingCert);
+          }
+        }
+      }
+    }
+  } catch (_) {}
   return jsonResponse({
     ok: true,
     ...auditObj,
     audit: auditObj,
   }, 200, rlHeaders);
+}
+
+async function handleRefreshCredentialScore(request, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, errorCode: "auth_required", error: auth.error }, auth.status, headers);
+  }
+  const dbCheck = await requireDbReady(env);
+  if (!dbCheck.ok) {
+    return jsonResponse({ ok: false, temporaryUnavailable: true, errorCode: "db_unavailable", error: dbCheck.error, errorAr: dbCheck.errorAr }, 503, headers);
+  }
+  let body = {};
+  try { body = await request.json(); } catch (_) {
+    return jsonResponse({ ok: false, errorCode: "invalid_json", error: "Invalid JSON body." }, 400, headers);
+  }
+
+  const cfg = getNetworkConfig(env);
+  const credId = String(body.credentialId || "").trim();
+  const bodyDomain = body.domain || body.url ? normalizeCertDomain(body.domain || body.url) : null;
+
+  let existingCert = null;
+  if (credId) {
+    const credsRes = await env.DB.prepare(
+      "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 50"
+    ).bind(auth.session.username).all();
+    existingCert = (credsRes?.results || []).find((c) => c.id === credId && c.type === "credential_stamp") || null;
+  } else if (bodyDomain) {
+    existingCert = await findActiveDomainCredential(env, auth.session.username, bodyDomain, cfg.network);
+  }
+
+  if (!existingCert) {
+    return jsonResponse({ ok: false, errorCode: "credential_not_found", error: "Ecosystem Certificate not found for this account." }, 404, headers);
+  }
+
+  const targetDomain = normalizeCertDomain(existingCert.domain || bodyDomain || "");
+  if (!targetDomain) {
+    return jsonResponse({ ok: false, errorCode: "invalid_url", error: "A valid app domain is required to refresh score." }, 400, headers);
+  }
+
+  const scan = await runAppAudit(`https://${targetDomain}`, env);
+  if (!scan.ok) {
+    return jsonResponse({ ok: false, errorCode: scan.errorCode || "domain_scan_error", error: scan.error }, scan.status || 400, headers);
+  }
+
+  const now = new Date().toISOString();
+  const newScore = Number(scan.audit.trustScore || 0);
+  const previousTrustScore = existingCert.trust_score !== undefined && existingCert.trust_score !== null
+    ? Number(existingCert.trust_score)
+    : null;
+
+  await env.DB.prepare(
+    "UPDATE credentials SET trust_score = ?, score_refreshed_at = ?, domain = COALESCE(domain, ?) WHERE id = ? AND username = ? COLLATE NOCASE"
+  ).bind(newScore, now, targetDomain, existingCert.id, auth.session.username).run();
+
+  const updatedCert = {
+    ...existingCert,
+    domain: existingCert.domain || targetDomain,
+    trust_score: newScore,
+    score_refreshed_at: now,
+  };
+
+  return jsonResponse({
+    ok: true,
+    freeRefresh: true,
+    domain: targetDomain,
+    previousTrustScore,
+    trustScore: newScore,
+    refreshedAt: now,
+    audit: scan.audit,
+    credential: formatCredentialRow(updatedCert),
+  }, 200, headers);
 }
 
 async function handleEcosystem(env, rlHeaders) {
@@ -2342,9 +2952,34 @@ async function handleListConnectedApps(env, rlHeaders) {
     const res = await env.DB.prepare(
       "SELECT * FROM connected_apps WHERE network = ? AND status = 'verified' ORDER BY verified_at DESC LIMIT 50"
     ).bind(cfg.network).all();
-    apps = (res && Array.isArray(res.results) ? res.results : [])
-      .filter((r) => computeEffectiveAppStatus(r) === "verified")
-      .map((r) => formatConnectedAppRow(r, env));
+    const activeRows = (res && Array.isArray(res.results) ? res.results : [])
+      .filter((r) => computeEffectiveAppStatus(r) === "verified");
+    const ownerPartnerCache = new Map();
+    apps = [];
+    for (const r of activeRows) {
+      let ownerIsGoldPartner = false;
+      const ownerKey = String(r.owner_username || "").toLowerCase();
+      if (ownerKey) {
+        if (ownerPartnerCache.has(ownerKey)) {
+          ownerIsGoldPartner = ownerPartnerCache.get(ownerKey);
+        } else {
+          try {
+            const pRow = await env.DB.prepare(
+              "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
+            ).bind(r.owner_username).first();
+            ownerIsGoldPartner = Boolean(pRow && Number(pRow.verified) === 1 && Number(pRow.node_verified || 0) === 1);
+          } catch (_) {
+            ownerIsGoldPartner = false;
+          }
+          ownerPartnerCache.set(ownerKey, ownerIsGoldPartner);
+        }
+      }
+      apps.push({
+        ...formatConnectedAppRow(r, env),
+        ownerIsGoldPartner,
+        ownerTier: ownerIsGoldPartner ? "gold" : "silver_builder",
+      });
+    }
   }
   return jsonResponse({ ok: true, network: cfg.network, apps }, 200, rlHeaders);
 }
@@ -2446,11 +3081,107 @@ function escapeXml(str) {
     .replace(/'/g, "&apos;");
 }
 
+const BADGE_LABELS = {
+  ar: {
+    verified: "✓ نطاق موثّق عبر بروف باس",
+    reverify: "يحتاج إعادة تحقق · بروف باس",
+    pending: "بانتظار إثبات الملكية · بروف باس",
+    gold: "★ شريك النظام البيئي · بروف باس",
+  },
+  en: {
+    verified: "✓ Verified Domain by ProofPass",
+    reverify: "Re-verification Needed · ProofPass",
+    pending: "Pending Verification · ProofPass",
+    gold: "★ Ecosystem Partner · ProofPass",
+  },
+  fr: {
+    verified: "✓ Domaine vérifié · ProofPass",
+    reverify: "Revérification requise · ProofPass",
+    pending: "En attente · ProofPass",
+    gold: "★ Partenaire Écosystème · ProofPass",
+  },
+  es: {
+    verified: "✓ Dominio verificado · ProofPass",
+    reverify: "Reverificación requerida · ProofPass",
+    pending: "Verificación pendiente · ProofPass",
+    gold: "★ Socio del Ecosistema · ProofPass",
+  },
+  zh: {
+    verified: "✓ ProofPass 已验证域名",
+    reverify: "需要重新验证 · ProofPass",
+    pending: "等待验证 · ProofPass",
+    gold: "★ 生态合作伙伴 · ProofPass",
+  },
+  ko: {
+    verified: "✓ ProofPass 인증 도메인",
+    reverify: "재인증 필요 · ProofPass",
+    pending: "인증 대기 중 · ProofPass",
+    gold: "★ 생태계 파트너 · ProofPass",
+  },
+  vi: {
+    verified: "✓ Tên miền đã xác minh · ProofPass",
+    reverify: "Cần xác minh lại · ProofPass",
+    pending: "Đang chờ xác minh · ProofPass",
+    gold: "★ Đối tác Hệ sinh thái · ProofPass",
+  },
+  id: {
+    verified: "✓ Domain Terverifikasi · ProofPass",
+    reverify: "Perlu Verifikasi Ulang · ProofPass",
+    pending: "Menunggu Verifikasi · ProofPass",
+    gold: "★ Mitra Ekosistem · ProofPass",
+  },
+};
+
+function resolveBadgeLang(raw) {
+  const code = String(raw || "ar").trim().toLowerCase().slice(0, 2);
+  return Object.prototype.hasOwnProperty.call(BADGE_LABELS, code) ? code : "en";
+}
+
+async function handlePartnerBadgeSvg(rawUsername, urlObj, env) {
+  const username = normalizeUsername(String(rawUsername || "").replace(/\.svg$/i, ""));
+  const lang = resolveBadgeLang(urlObj.searchParams.get("lang") || "en");
+  const labels = BADGE_LABELS[lang] || BADGE_LABELS.en;
+  let isGold = false;
+  if (username && hasValidDb(env)) {
+    try {
+      await ensureSchema(env);
+      const row = await env.DB.prepare("SELECT * FROM passports WHERE username = ? COLLATE NOCASE").bind(username).first();
+      if (row) {
+        const details = await getTrustScoreDetails(row, env);
+        isGold = Boolean(details.reputationTier?.isGoldPartner);
+      }
+    } catch (_) {}
+  }
+  const text = isGold ? labels.gold : labels.verified;
+  const border = isGold ? "#fbbf24" : "#38bdf8";
+  const dot = isGold ? "#fcd34d" : "#38bdf8";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="290" height="38" viewBox="0 0 290 38" role="img" aria-label="${escapeXml(text)}">
+  <defs>
+    <linearGradient id="ppGoldBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c1408"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="288" height="36" rx="18" fill="url(#ppGoldBg)" stroke="${border}" stroke-width="1.6"/>
+  <circle cx="20" cy="19" r="4.5" fill="${dot}"/>
+  <text x="154" y="23.5" text-anchor="middle" fill="#fef3c7" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700">${escapeXml(text)}</text>
+</svg>`;
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/svg+xml; charset=utf-8",
+      "Cache-Control": "no-cache, max-age=60",
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 async function handleAppBadgeSvg(rawDomain, urlObj, env) {
   const cleanDomain = String(rawDomain || "").replace(/\.svg$/i, "");
   const norm = normalizePublicHttpsUrl(cleanDomain);
   const cfg = getNetworkConfig(env);
-  const lang = (urlObj.searchParams.get("lang") || "ar").toLowerCase() === "en" ? "en" : "ar";
+  const lang = resolveBadgeLang(urlObj.searchParams.get("lang") || "ar");
+  const labels = BADGE_LABELS[lang] || BADGE_LABELS.en;
 
   let effectiveStatus = "unregistered";
   if (norm.ok && hasValidDb(env)) {
@@ -2463,15 +3194,15 @@ async function handleAppBadgeSvg(rawDomain, urlObj, env) {
 
   let border = "#64748b";
   let dot = "#94a3b8";
-  let text = lang === "en" ? "Pending Verification · ProofPass" : "بانتظار إثبات الملكية · بروف باس";
+  let text = labels.pending;
   if (effectiveStatus === "verified") {
     border = "#22c55e";
     dot = "#34d399";
-    text = lang === "en" ? "✓ Verified Domain by ProofPass" : "✓ نطاق موثّق عبر بروف باس";
+    text = labels.verified;
   } else if (effectiveStatus === "needs_reverification") {
     border = "#f59e0b";
     dot = "#fbbf24";
-    text = lang === "en" ? "Re-verification Needed · ProofPass" : "يحتاج إعادة تحقق · بروف باس";
+    text = labels.reverify;
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="268" height="36" viewBox="0 0 268 36" role="img" aria-label="${escapeXml(text)}">
@@ -2555,8 +3286,14 @@ export default {
       if (pathname === "/api/v1/me/passport" && request.method === "GET") {
         return handleMyPassport(request, env, rlHeaders);
       }
+      if (pathname === "/api/v1/credentials/refresh-score" && request.method === "POST") {
+        return handleRefreshCredentialScore(request, env, rlHeaders);
+      }
       if (pathname.startsWith("/api/v1/credentials/") && request.method === "GET") {
         return handlePublicCredential(pathname.slice("/api/v1/credentials/".length), env, rlHeaders);
+      }
+      if ((pathname === "/api/payments/check" || pathname === "/api/payments/preflight") && request.method === "POST") {
+        return handlePaymentPreflight(request, env, rlHeaders);
       }
       if (pathname === "/api/payments/approve" && request.method === "POST") {
         return handlePaymentApprove(request, env, rlHeaders);
@@ -2567,9 +3304,16 @@ export default {
       if (pathname === "/api/payments/complete" && request.method === "POST") {
         return handlePaymentComplete(request, env, rlHeaders);
       }
+      if (pathname.startsWith("/api/v1/verify/hash/") && request.method === "GET") {
+        const hashParam = decodeURIComponent(pathname.slice("/api/v1/verify/hash/".length));
+        return handleVerifyHash(hashParam, env, rlHeaders);
+      }
       if (pathname.startsWith("/api/v1/verify/") && request.method === "GET") {
-        const username = decodeURIComponent(pathname.slice("/api/v1/verify/".length));
-        return handlePublicVerify(username, env, rlHeaders);
+        const param = decodeURIComponent(pathname.slice("/api/v1/verify/".length));
+        if (/^[a-fA-F0-9]{64}$/.test(param.trim())) {
+          return handleVerifyHash(param.trim(), env, rlHeaders);
+        }
+        return handlePublicVerify(param, env, rlHeaders);
       }
       if (pathname === "/api/v1/verify-attestation" && request.method === "POST") {
         return handleVerifyAttestation(request, env, rlHeaders);
@@ -2607,6 +3351,10 @@ export default {
       if (pathname.startsWith("/api/v1/apps/") && request.method === "GET") {
         const domainParam = decodeURIComponent(pathname.slice("/api/v1/apps/".length));
         return handleGetConnectedApp(domainParam, env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/badge/partner/") && request.method === "GET") {
+        const userParam = decodeURIComponent(pathname.slice("/api/v1/badge/partner/".length));
+        return handlePartnerBadgeSvg(userParam, url, env);
       }
       if (pathname.startsWith("/api/v1/badge/") && request.method === "GET") {
         const domainParam = decodeURIComponent(pathname.slice("/api/v1/badge/".length));

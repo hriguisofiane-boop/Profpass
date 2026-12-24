@@ -776,16 +776,17 @@ async function runTests() {
   const hookedAppCode = appCode.replace(/boot\(\);\s*\}\)\(\);\s*$/, "window.__testHooks = { state, renderAppAuditResult, tryLiveApi, renderScoreDetails, renderEcosystemStats, displayDate, formatDisplayAppName }; })();");
   vm.runInContext(hookedAppCode, uiCtx);
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
-  assert.ok(domNodes.verifyResultBox.innerHTML.includes("proofpass5029.pinet.com"), "Arabic App Audit UI must fall back to domain when title is English-only");
+  assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "Arabic App Audit UI must preserve stored brand name verbatim");
   uiCtx.window.__testHooks.state.lang = "en";
   uiCtx.window.__testHooks.renderAppAuditResult(auditRes.json, domNodes.verifyResultBox);
   assert.ok(domNodes.verifyResultBox.innerHTML.includes("ProofPass"), "English App Audit UI must render English app name");
-  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "مباشر الآن | دليل البث"), "LIVE NOW");
-  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "لوكس سواب"), "LuxSwap");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "LIVE NOW");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "LuxSwap");
   uiCtx.window.__testHooks.state.lang = "ar";
-  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "مباشر الآن");
-  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "لوكس سواب");
-  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("other-app.example.com", "English Only App"), "other-app.example.com");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("live-now.hriguisofiane.workers.dev", "LIVE NOW"), "LIVE NOW");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("luxswap-mainnet.netlify.app", "LuxSwap"), "LuxSwap");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("zonedash.example.com", "ZoneDash"), "ZoneDash");
+  assert.equal(uiCtx.window.__testHooks.formatDisplayAppName("other-app.example.com", "English Only App"), "English Only App");
   assert.ok(domNodes.verifyResultBox.innerHTML.includes("/ 100"), "App Audit UI must render trust score with 0–9 digits");
 
   const { renderScoreDetails, renderEcosystemStats, displayDate } = uiCtx.window.__testHooks;

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check worker/index.js && node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node --check web/legal.js && node tests/security.test.mjs && node tests/release.test.mjs && python3 tests/sqlite-d1-conditional.py"
+    "check": "node --check worker/index.js && node --check web/i18n.js && node --check web/app.js && node --check web/qr.js && node --check web/legal.js && node tests/security.test.mjs && node tests/release.test.mjs && node tests/v670-upgrades.test.mjs && python3 tests/sqlite-d1-conditional.py"
   },
   "devDependencies": {
     "wrangler": "^3.100.0"

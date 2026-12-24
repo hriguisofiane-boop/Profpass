@@ -398,10 +398,11 @@ html, body {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.74rem;
+  font-size: 12px;
   color: #7dd3fc;
   direction: ltr;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 /* Verify Tab Controls */
@@ -1044,6 +1045,7 @@ html, body {
   margin-bottom: 12px;
   font-size: 1.05rem;
   color: #f8fafc;
+  flex-shrink: 0;
 }
 
 .modal-x-btn {
@@ -1066,6 +1068,8 @@ html, body {
   font-size: 0.88rem;
   line-height: 1.7;
   color: #cbd5e1;
+  padding-top: 6px;
+  padding-bottom: 4px;
   padding-inline-end: 4px;
 }
 
@@ -1090,6 +1094,7 @@ html, body {
   margin-top: 14px;
   padding-top: 10px;
   border-top: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
 }
 
 .app-modal-footer .btn {
@@ -1557,4 +1562,796 @@ html, body {
   color: #bae6fd;
   font-size: 0.82rem;
   line-height: 1.5;
+}
+
+/* === ProofPass v6.7.0 Upgrades: 8-Language Picker, Reputation Tiers, Zero-Overlap Attestation, Duplicate Prevention === */
+.topbar {
+  position: relative;
+  z-index: 65;
+}
+
+.lang-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lang-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  min-width: 178px;
+  max-width: 220px;
+  padding: 6px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(18, 28, 56, 0.98) 0%, rgba(7, 12, 28, 0.99) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.28);
+  box-shadow: 0 16px 38px rgba(2, 6, 18, 0.82), 0 0 22px rgba(56, 189, 248, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 120;
+}
+
+.lang-option {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: start;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.lang-option:hover {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #ffffff;
+}
+
+.lang-option.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.16));
+  border-color: rgba(52, 211, 153, 0.52);
+  color: #6ee7b7;
+}
+
+.lang-option-code {
+  font-size: 0.68rem;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+  font-weight: 800;
+}
+
+.lang-option.active .lang-option-code {
+  color: #6ee7b7;
+}
+
+/* Single Clean Rank Pill & Breathing Room */
+.passport-rank-row {
+  margin-top: 4px;
+  min-height: 6px;
+}
+
+.status-chip.tier-blue {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(37, 99, 235, 0.22));
+  border: 1px solid rgba(56, 189, 248, 0.68);
+  color: #bae6fd;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.22);
+}
+
+.status-chip.tier-silver {
+  background: linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 35%, #94a3b8 68%, #e2e8f0 100%);
+  border: 1px solid #f8fafc;
+  color: #0f172a;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 4px 16px rgba(203, 213, 225, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(71, 85, 105, 0.45);
+}
+
+.status-chip.tier-gold {
+  background: linear-gradient(135deg, #fef08a 0%, #fbbf24 38%, #d97706 72%, #fde047 100%);
+  border: 1px solid #fef9c3;
+  color: #1c1003;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(254, 249, 195, 0.55);
+  box-shadow:
+    0 4px 18px rgba(251, 191, 36, 0.52),
+    inset 0 1px 0 rgba(254, 249, 195, 0.85),
+    inset 0 -1px 0 rgba(146, 64, 14, 0.45);
+}
+
+.tier-emblem-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+/* Stronger Metallic Silver & Luminous Gold Rim Glow on Passport Card & QR Box */
+.passport-card.tier-silver {
+  border: 1.8px solid rgba(226, 232, 240, 0.88) !important;
+  box-shadow:
+    0 18px 42px rgba(2, 6, 18, 0.72),
+    0 0 34px rgba(226, 232, 240, 0.42),
+    0 0 12px rgba(248, 250, 252, 0.28),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.62) !important;
+}
+
+.passport-card.tier-silver .qr-wrap {
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.45),
+    0 0 0 2.5px rgba(226, 232, 240, 0.92),
+    0 0 24px rgba(226, 232, 240, 0.52);
+}
+
+.passport-card.tier-gold {
+  border: 1.8px solid rgba(251, 191, 36, 0.92) !important;
+  box-shadow:
+    0 18px 44px rgba(4, 8, 22, 0.78),
+    0 0 38px rgba(251, 191, 36, 0.46),
+    0 0 14px rgba(254, 240, 138, 0.32),
+    inset 0 1.5px 0 rgba(254, 249, 195, 0.65) !important;
+}
+
+.passport-card.tier-gold .qr-wrap {
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.45),
+    0 0 0 2.5px rgba(251, 191, 36, 0.95),
+    0 0 26px rgba(251, 191, 36, 0.56);
+}
+
+/* Zero-Overlap Passport ID Box & Attestation Sub-Line */
+.metric-box-id {
+  padding: 9px 11px;
+}
+
+.passport-id-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.passport-id-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.attestation-subline {
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #34d399;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Realistic 3D Interactive Biometric Fingerprint Sensor Button */
+.passport-fp-chip {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 11px;
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  background:
+    radial-gradient(circle at 32% 24%, rgba(56, 189, 248, 0.28) 0%, rgba(14, 116, 144, 0.16) 44%, rgba(7, 13, 30, 0.92) 100%);
+  box-shadow:
+    0 5px 14px rgba(2, 6, 23, 0.7),
+    0 0 14px rgba(34, 211, 238, 0.22),
+    inset 0 1px 1px rgba(224, 242, 254, 0.45),
+    inset 0 -2px 5px rgba(2, 6, 23, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.passport-fp-chip::before {
+  content: "";
+  position: absolute;
+  inset: 1px 2px auto 2px;
+  height: 44%;
+  border-radius: 9px 9px 14px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+}
+
+.passport-fp-chip::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, rgba(103, 232, 249, 0.95) 50%, transparent 100%);
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.85);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: fpScanShimmer 3.2s ease-in-out infinite;
+}
+
+@keyframes fpScanShimmer {
+  0%, 100% { transform: translateY(5px); opacity: 0; }
+  18% { opacity: 0.85; }
+  50% { transform: translateY(31px); opacity: 0.95; }
+  82% { opacity: 0.75; }
+}
+
+.passport-fp-chip .fp-ridges-svg {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.5));
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.passport-fp-chip:hover {
+  border-color: rgba(103, 232, 249, 0.82);
+  box-shadow:
+    0 6px 16px rgba(2, 6, 23, 0.75),
+    0 0 18px rgba(34, 211, 238, 0.36),
+    inset 0 1px 1px rgba(224, 242, 254, 0.55),
+    inset 0 -2px 5px rgba(2, 6, 23, 0.78);
+}
+
+.passport-fp-chip:active,
+.passport-fp-chip.is-scanning {
+  transform: scale(0.94);
+  border-color: rgba(52, 211, 153, 0.9);
+  box-shadow:
+    0 0 0 3px rgba(52, 211, 153, 0.24),
+    0 0 22px rgba(34, 211, 238, 0.55),
+    inset 0 1px 1px rgba(224, 242, 254, 0.55);
+}
+
+.passport-fp-chip.is-scanning .fp-ridges-svg {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 8px rgba(52, 211, 153, 0.85));
+}
+
+/* Green Verified CTA Pill (Duplicate Passport & Certified App) */
+.btn-verified-pill {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.2) 100%) !important;
+  border: 1px solid rgba(52, 211, 153, 0.68) !important;
+  color: #6ee7b7 !important;
+  text-decoration: none !important;
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.22), inset 0 1px 0 rgba(167, 243, 208, 0.25) !important;
+}
+
+.btn-refresh-free {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2) 0%, rgba(16, 185, 129, 0.16) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+/* Gold Partner Lower Card & Ecosystem Tag */
+.pill-gold {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(217, 119, 6, 0.2));
+  border: 1px solid rgba(252, 211, 77, 0.78);
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.22);
+}
+
+.gold-partner-card {
+  border-color: rgba(251, 191, 36, 0.52) !important;
+  box-shadow: 0 12px 28px rgba(2, 6, 18, 0.5), 0 0 22px rgba(251, 191, 36, 0.16), inset 0 1px 0 rgba(254, 243, 199, 0.24) !important;
+}
+
+.gold-title {
+  color: #fde68a;
+  font-size: 0.92rem;
+}
+
+.gold-badge-preview {
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.btn-gold {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: #0b0f1a;
+  font-weight: 800;
+  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.35);
+}
+
+.cert-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cert-action-row .btn,
+.cert-action-row a {
+  flex: 1 1 auto;
+  text-decoration: none;
+}
+
+/* Clean Single-Line Domain Wrapping & Local Timestamp Row in Certificate Cards at 360px */
+.cred-date-row {
+  padding: 5px 0;
+  gap: 6px;
+  font-size: 0.78rem;
+  flex-wrap: wrap;
+}
+
+.cred-date-row .kv-val {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.cred-domain-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.78rem;
+}
+
+.cred-domain-val {
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  max-width: 100%;
+  text-align: left;
+}
+
+/* Live Pi Anti-Phishing Scanner Danger & Suspicious Cards */
+.pill-danger {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fecdd3;
+  border: 1px solid rgba(251, 113, 133, 0.72);
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.28);
+}
+
+.phishing-card-high {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(244, 63, 94, 0.24), transparent 52%),
+    linear-gradient(155deg, rgba(69, 10, 26, 0.92) 0%, rgba(24, 8, 22, 0.96) 100%) !important;
+  border: 1.5px solid rgba(251, 113, 133, 0.75) !important;
+  box-shadow: 0 14px 34px rgba(2, 6, 18, 0.72), 0 0 26px rgba(244, 63, 94, 0.26), inset 0 1px 0 rgba(254, 205, 211, 0.24) !important;
+}
+
+.phishing-title-high {
+  color: #fda4af;
+  font-size: 0.96rem;
+  font-weight: 800;
+}
+
+.phishing-banner-high {
+  margin: 10px 0 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(225, 29, 72, 0.26);
+  border: 1px solid rgba(251, 113, 133, 0.72);
+  color: #ffe4e6;
+  font-size: 0.84rem;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+.phishing-card-suspicious {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(245, 158, 11, 0.2), transparent 52%),
+    linear-gradient(155deg, rgba(45, 28, 10, 0.9) 0%, rgba(18, 16, 28, 0.95) 100%) !important;
+  border: 1.5px solid rgba(251, 191, 36, 0.65) !important;
+  box-shadow: 0 12px 28px rgba(2, 6, 18, 0.62), 0 0 22px rgba(245, 158, 11, 0.2) !important;
+}
+
+.phishing-title-suspicious {
+  color: #fde68a;
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+
+.phishing-banner-suspicious {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  color: #fef3c7;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.phishing-reasons-heading {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  margin: 8px 0 6px;
+}
+
+.phishing-reason-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phishing-reason-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(6, 9, 20, 0.52);
+  border: 1px solid rgba(251, 113, 133, 0.28);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #f1f5f9;
+}
+
+.phishing-card-suspicious .phishing-reason-item {
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.btn-danger-share {
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.36);
+}
+
+.attestation-hash-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(4, 7, 17, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #7dd3fc;
+  direction: ltr;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* Fix #attestationModal top clipping & clean helper note */
+#attestationModal .app-modal-sheet {
+  max-height: min(84vh, 620px);
+}
+
+#attestationModalBody {
+  padding-top: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.attestation-status-wrap {
+  display: flex;
+  align-items: center;
+  padding-top: 4px;
+  margin-bottom: 12px;
+}
+
+.attestation-share-hint {
+  margin-top: 8px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #93c5fd;
+}
+
+/* Merchant Proof Hash Verification Cards */
+.hash-verify-authentic {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(16, 185, 129, 0.22), transparent 52%),
+    linear-gradient(155deg, rgba(6, 44, 34, 0.9) 0%, rgba(11, 20, 38, 0.96) 100%) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.72) !important;
+  box-shadow: 0 14px 32px rgba(2, 6, 18, 0.65), 0 0 24px rgba(16, 185, 129, 0.22), inset 0 1px 0 rgba(167, 243, 208, 0.25) !important;
+}
+
+.hash-title-authentic {
+  color: #6ee7b7;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.hash-verify-invalid {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(244, 63, 94, 0.22), transparent 52%),
+    linear-gradient(155deg, rgba(64, 12, 26, 0.9) 0%, rgba(20, 10, 24, 0.96) 100%) !important;
+  border: 1.5px solid rgba(251, 113, 133, 0.72) !important;
+  box-shadow: 0 14px 32px rgba(2, 6, 18, 0.68), 0 0 24px rgba(244, 63, 94, 0.22) !important;
+}
+
+.hash-title-invalid {
+  color: #fda4af;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+/* === ProofPass v6.8.2 Instant 0ms Spinners, Padlock Shimmer & 280ms Smooth Passport Unlock === */
+.btn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  border-top-color: currentColor;
+  display: inline-block;
+  flex-shrink: 0;
+  will-change: transform;
+  animation: ppSpin 0.65s linear infinite;
+}
+
+@keyframes ppSpin {
+  to { transform: rotate(360deg); }
+}
+
+.qr-wrap.is-auth-loading {
+  border-color: rgba(34, 211, 238, 0.72) !important;
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.28), inset 0 1px 0 rgba(165, 243, 252, 0.26) !important;
+}
+
+.qr-wrap.is-auth-loading .qr-locked-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 18%,
+    rgba(34, 211, 238, 0.28) 46%,
+    rgba(52, 211, 153, 0.34) 54%,
+    transparent 82%
+  );
+  will-change: transform, opacity;
+  animation: qrAuthShimmer 1.35s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.qr-wrap.is-auth-loading .qr-lock-icon {
+  color: #67e8f9;
+  animation: qrLockPulse 1.35s ease-in-out infinite;
+}
+
+.qr-wrap.is-auth-loading .qr-caption {
+  color: #67e8f9 !important;
+}
+
+@keyframes qrAuthShimmer {
+  0% { transform: translateX(-110%); opacity: 0.35; }
+  50% { opacity: 0.95; }
+  100% { transform: translateX(110%); opacity: 0.35; }
+}
+
+@keyframes qrLockPulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+
+.passport-card.passport-unlock-reveal .passport-inner {
+  will-change: opacity, transform;
+  animation: passportUnlockReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes passportUnlockReveal {
+  from {
+    opacity: 0.2;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* === ProofPass v6.8.3 60fps Passport Unlock Micro-Animations === */
+
+/* 1. Smooth QR Reveal (450ms) */
+.qr-wrap.qr-unlock-reveal {
+  will-change: opacity, transform, filter;
+  animation: qrUnlockReveal 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes qrUnlockReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+/* 2. Animated Trust Score Progress Bar Fill (700ms GPU scaleX, RTL & LTR aware) */
+.score-bar-fill {
+  transform-origin: left center;
+}
+
+html[dir="rtl"] .score-bar-fill {
+  transform-origin: right center;
+}
+
+.score-bar-fill.score-bar-unlocking {
+  will-change: transform;
+  animation: scoreBarUnlockFill 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes scoreBarUnlockFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* 3. One-Time Diagonal Metallic Shine Sweep on Rank Badge & Passport Card Rim (850ms) */
+.status-chip.tier-silver,
+.status-chip.tier-gold {
+  position: relative;
+  overflow: hidden;
+}
+
+.passport-card.tier-sheen-sweep::after {
+  content: "";
+  position: absolute;
+  inset: -25% -40%;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.08) 44%,
+    rgba(224, 242, 254, 0.34) 50%,
+    rgba(255, 255, 255, 0.08) 56%,
+    transparent 66%
+  );
+  pointer-events: none;
+  z-index: 3;
+  will-change: transform, opacity;
+  animation: metallicSheenSweep 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+.passport-card.tier-silver.tier-sheen-sweep::after {
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(226, 232, 240, 0.14) 44%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(203, 213, 225, 0.14) 56%,
+    transparent 66%
+  );
+}
+
+.passport-card.tier-gold.tier-sheen-sweep::after {
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(253, 224, 71, 0.18) 44%,
+    rgba(254, 249, 195, 0.56) 50%,
+    rgba(251, 191, 36, 0.18) 56%,
+    transparent 66%
+  );
+}
+
+.passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+.passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+.status-chip.tier-silver.tier-sheen-sweep::after,
+.status-chip.tier-gold.tier-sheen-sweep::after {
+  content: "";
+  position: absolute;
+  inset: -40% -50%;
+  background: linear-gradient(
+    112deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.22) 44%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(255, 255, 255, 0.22) 56%,
+    transparent 68%
+  );
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform, opacity;
+  animation: metallicSheenSweep 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes metallicSheenSweep {
+  0% {
+    transform: translateX(-130%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(130%);
+    opacity: 0;
+  }
+}
+
+/* 4. Biometric Unlock Pulse Ring on #ppFingerprintChip (650ms, zero layout shift) */
+.fp-chip-wrap {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.fp-chip-wrap .passport-fp-chip {
+  z-index: 1;
+}
+
+.fp-chip-wrap.fp-unlock-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  border: 1.5px solid rgba(34, 211, 238, 0.9);
+  box-shadow:
+    0 0 12px rgba(34, 211, 238, 0.55),
+    inset 0 0 6px rgba(52, 211, 153, 0.35);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: fpUnlockPulseRing 650ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes fpUnlockPulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .passport-card.passport-unlock-reveal .passport-inner,
+  .qr-wrap.qr-unlock-reveal,
+  .score-bar-fill.score-bar-unlocking,
+  .passport-card.tier-sheen-sweep::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+  .status-chip.tier-silver.tier-sheen-sweep::after,
+  .status-chip.tier-gold.tier-sheen-sweep::after,
+  .fp-chip-wrap.fp-unlock-pulse::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .passport-card.tier-sheen-sweep::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+  .status-chip.tier-silver.tier-sheen-sweep::after,
+  .status-chip.tier-gold.tier-sheen-sweep::after,
+  .fp-chip-wrap.fp-unlock-pulse::after {
+    opacity: 0 !important;
+  }
 }

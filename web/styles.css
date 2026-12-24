@@ -1885,7 +1885,19 @@ html, body {
   text-decoration: none;
 }
 
-/* Clean Single-Line Domain Wrapping in Certificate Cards at 360px */
+/* Clean Single-Line Domain Wrapping & Local Timestamp Row in Certificate Cards at 360px */
+.cred-date-row {
+  padding: 5px 0;
+  gap: 6px;
+  font-size: 0.78rem;
+  flex-wrap: wrap;
+}
+
+.cred-date-row .kv-val {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
 .cred-domain-row {
   display: flex;
   flex-direction: column;

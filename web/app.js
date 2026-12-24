@@ -801,8 +801,13 @@
     const date = new Date(value || "");
     if (!Number.isFinite(date.getTime())) return "—";
     return new Intl.DateTimeFormat(state.lang, {
-      numberingSystem: "latn", year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
-      ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit", timeZoneName: "short" }),
+      numberingSystem: "latn",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      ...(dateOnly
+        ? { timeZone: "UTC" }
+        : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     }).format(date);
   }
 
@@ -1182,7 +1187,11 @@
       qrBox.innerHTML = window.ProofPassQR.renderSvg(getVerifyUrl(p.username), 104);
     }
 
-    const creds = Array.isArray(p.credentials) ? p.credentials : [];
+    const creds = (Array.isArray(p.credentials) ? [...p.credentials] : []).sort((a, b) => {
+      const ta = Date.parse(a?.issued_at || a?.issuedAt || "") || 0;
+      const tb = Date.parse(b?.issued_at || b?.issuedAt || "") || 0;
+      return tb - ta;
+    });
     document.getElementById("ppCredCount").textContent = numberText(creds.length);
     if (!creds.length) {
       listEl.innerHTML = `<p class="muted-note">${escapeHtml(t("noCredentials"))}</p>`;
@@ -1190,6 +1199,7 @@
       listEl.innerHTML = creds.map((c) => {
         const hasValidId = /^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0;
         const isDomainCert = c.type === "credential_stamp" && Boolean(c.domain);
+        const issuedRaw = c.issued_at || c.issuedAt || "";
         const scoreBadge = isDomainCert && c.trust_score !== null && c.trust_score !== undefined
           ? `<span class="pill ${Number(c.trust_score) >= 75 ? "pill-net" : "pill-warn"} ltr-num">${numberText(Number(c.trust_score))} / ${numberText(100)}</span>`
           : "";
@@ -1199,6 +1209,7 @@
             <span>✓ ${escapeHtml(credentialTitle(c))}</span>
             <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
+          ${issuedRaw ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(issuedRaw))}</bdi></div>` : ""}
           ${isDomainCert ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
           ${scoreBadge ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialScoreLabel"))}</span><span class="kv-val">${scoreBadge}</span></div>` : ""}
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>

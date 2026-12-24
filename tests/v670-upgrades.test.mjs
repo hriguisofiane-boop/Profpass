@@ -535,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.4-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.5-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -562,10 +562,14 @@ try {
     sb.hooks.applyLanguage();
     assert.equal(sb.sb.document.documentElement.lang, expectedLang);
     assert.equal(sb.sb.document.documentElement.dir, expectedDir);
-    // Verify Latin 0-9 numerals in date & number formatting
+    // Verify Latin 0-9 numerals in date & local date+time formatting across all 8 languages
     const formattedDate = sb.hooks.displayDate("2026-12-11T00:00:00.000Z", true);
     assert.ok(/[0-9]/.test(formattedDate), `Date must use Latin digits 0-9 in ${expectedLang}: ${formattedDate}`);
     assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(formattedDate), `Arabic-Indic digits forbidden in ${expectedLang}: ${formattedDate}`);
+    const formattedLocalDateTime = sb.hooks.displayDate("2026-12-24T13:40:00.000Z", false);
+    assert.ok(/\d{2}[:.]\d{2}/.test(formattedLocalDateTime), `Local date+time must include HH:MM in ${expectedLang}: ${formattedLocalDateTime}`);
+    assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(formattedLocalDateTime), `Arabic-Indic digits forbidden in local time for ${expectedLang}: ${formattedLocalDateTime}`);
+    assert.ok(!/\bUTC\b/.test(formattedLocalDateTime), `Local device timezone date+time must not hardcode UTC suffix in ${expectedLang}: ${formattedLocalDateTime}`);
     // Verify dropdown lists all 8 languages
     for (const code of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
       assert.ok(sb.nodes.langDropdown.innerHTML.includes(`data-select-lang="${code}"`));
@@ -1058,7 +1062,68 @@ try {
   assert.equal(renewBtn.disabled, false);
   assert.equal(renewBtn.textContent, "تجديد التحقق");
 
-  console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners & Verify duplicate guard");
+  // 9f. Certificate list (#ppCredList) displays localized local date+time row & sorts newest-first across all 8 languages
+  const certSortUi = makeSandbox({ navLang: "ar-SA" });
+  certSortUi.hooks.state.authenticated = true;
+  certSortUi.hooks.state.passport = {
+    username: "PioneerAlpha",
+    passportId: "PP-1111-PI",
+    verified: true,
+    trustScore: 90,
+    credentials: [
+      {
+        id: "cred_old",
+        type: "identity_verify",
+        title: "Verified Pioneer Passport",
+        proof_hash: "1".repeat(64),
+        txid: makeTx(901),
+        amount_pi: 0.1,
+        payment_network: "pi-testnet",
+        issued_at: "2026-12-10T09:15:00.000Z",
+      },
+      {
+        id: "cred_newest",
+        type: "credential_stamp",
+        title: "Verified Ecosystem Credential",
+        domain: "alpha.piapp.test",
+        trust_score: 100,
+        proof_hash: "2".repeat(64),
+        txid: makeTx(902),
+        amount_pi: 0.1,
+        payment_network: "pi-testnet",
+        issued_at: "2026-12-24T13:40:00.000Z",
+      },
+      {
+        id: "cred_mid",
+        type: "credential_stamp",
+        title: "Verified Ecosystem Credential",
+        domain: "beta.piapp.test",
+        trust_score: 85,
+        proof_hash: "3".repeat(64),
+        txid: makeTx(903),
+        amount_pi: 0.1,
+        payment_network: "pi-testnet",
+        issued_at: "2026-12-18T11:20:00.000Z",
+      },
+    ],
+  };
+  certSortUi.hooks.renderPassport();
+  const renderedCredHtml = certSortUi.nodes.ppCredList.innerHTML;
+  const idxNewest = renderedCredHtml.indexOf("cred_newest");
+  const idxMid = renderedCredHtml.indexOf("cred_mid");
+  const idxOld = renderedCredHtml.indexOf("cred_old");
+  assert.ok(idxNewest > 0 && idxMid > idxNewest && idxOld > idxMid, "Certificates must be sorted newest-first");
+  assert.ok(renderedCredHtml.includes("cred-date-row"), "Certificate cards must include issued date metadata row");
+  assert.ok(renderedCredHtml.includes("تاريخ الإصدار"), "AR certificate cards must show localized تاريخ الإصدار label");
+  assert.ok(renderedCredHtml.includes(certSortUi.hooks.displayDate("2026-12-24T13:40:00.000Z")), "Certificate card must render formatted local date & time");
+
+  // Verify English switch updates label & local date+time immediately
+  certSortUi.hooks.setLanguage("en");
+  const renderedCredEn = certSortUi.nodes.ppCredList.innerHTML;
+  assert.ok(renderedCredEn.includes("Issued on"), "EN certificate cards must show localized Issued on label");
+  assert.ok(renderedCredEn.includes(certSortUi.hooks.displayDate("2026-12-24T13:40:00.000Z")));
+
+  console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners, local cert timestamps & Verify duplicate guard");
 
   console.log("\nALL V6.8.2 UPGRADE, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {

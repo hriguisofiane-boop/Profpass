@@ -202,6 +202,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     attestationModal: makeEl("attestationModal"),
     attestationModalTitle: makeEl("attestationModalTitle"),
     attestationModalBody: makeEl("attestationModalBody"),
+    ppFingerprintWrap: makeEl("ppFingerprintWrap"),
     ppFingerprintChip: makeEl("ppFingerprintChip"),
     toast: makeEl("toast"),
   };
@@ -528,7 +529,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.2-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.3-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -929,7 +930,52 @@ try {
   assert.equal(loginUi.nodes.qrWrap.classList.contains("is-auth-loading"), false);
   assert.equal(loginUi.nodes.ppUsername.textContent, "@PioneerAlpha");
   assert.equal(loginUi.nodes.passportCard.classList.contains("passport-unlock-reveal"), true);
+  assert.equal(loginUi.nodes.passportCard.classList.contains("tier-sheen-sweep"), true);
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("qr-unlock-reveal"), true);
+  assert.equal(loginUi.nodes.ppScoreBar.classList.contains("score-bar-unlocking"), true);
+  assert.equal(loginUi.nodes.ppFingerprintWrap.classList.contains("fp-unlock-pulse"), true);
+  assert.equal(loginUi.nodes.ppFingerprintChip.classList.contains("fp-unlock-pulse"), true);
   assert.deepEqual(loginUi.vibrateCalls, [20], "Login success must trigger silent 20ms haptic pulse");
+
+  // 9b-ii. Verify animated rAF Trust Score counter (0 -> 90 with Latin digits) & prefers-reduced-motion respect
+  const stylesCss = fs.readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
+  assert.ok(stylesCss.includes("@keyframes qrUnlockReveal"), "Smooth QR reveal keyframe must exist");
+  assert.ok(stylesCss.includes("@keyframes scoreBarUnlockFill"), "Score bar unlock fill keyframe must exist");
+  assert.ok(stylesCss.includes("@keyframes metallicSheenSweep"), "Metallic sheen sweep keyframe must exist");
+  assert.ok(stylesCss.includes("@keyframes fpUnlockPulseRing"), "Biometric pulse ring keyframe must exist");
+  assert.ok(stylesCss.includes("@media (prefers-reduced-motion: reduce)"), "prefers-reduced-motion media query must exist");
+
+  const rafQueue = [];
+  let fakeNow = 1000;
+  loginUi.sb.performance = { now: () => fakeNow };
+  loginUi.sb.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  loginUi.sb.cancelAnimationFrame = () => {};
+  loginUi.hooks.state.passport.trustScore = 90;
+  loginUi.hooks.triggerPassportUnlockFeedback();
+  assert.equal(loginUi.nodes.ppScore.textContent, "0 / 100", "Unlock counter must start at 0 / 100");
+  assert.equal(rafQueue.length, 1);
+  // Halfway through 700ms ease-out
+  fakeNow = 1350;
+  rafQueue.shift()(fakeNow);
+  const midVal = Number(loginUi.nodes.ppScore.textContent.split(" / ")[0]);
+  assert.ok(midVal > 0 && midVal < 90, `Expected intermediate animated score between 0 and 90, got ${midVal}`);
+  // Complete at 700ms+
+  fakeNow = 1750;
+  rafQueue.shift()(fakeNow);
+  assert.equal(loginUi.nodes.ppScore.textContent, "90 / 100", "Unlock counter must land cleanly on 90 / 100");
+
+  // Respect prefers-reduced-motion: no animation classes added & score jumps immediately to 90 / 100
+  loginUi.nodes.passportCard.classList.remove("passport-unlock-reveal", "tier-sheen-sweep");
+  loginUi.nodes.qrWrap.classList.remove("qr-unlock-reveal");
+  loginUi.nodes.ppScoreBar.classList.remove("score-bar-unlocking");
+  loginUi.nodes.ppFingerprintWrap.classList.remove("fp-unlock-pulse");
+  loginUi.sb.window.matchMedia = (q) => ({ matches: q.includes("prefers-reduced-motion") });
+  loginUi.hooks.triggerPassportUnlockFeedback();
+  assert.equal(loginUi.nodes.qrWrap.classList.contains("qr-unlock-reveal"), false, "Reduced motion must skip QR reveal animation");
+  assert.equal(loginUi.nodes.ppScoreBar.classList.contains("score-bar-unlocking"), false, "Reduced motion must skip bar animation");
+  assert.equal(loginUi.nodes.ppFingerprintWrap.classList.contains("fp-unlock-pulse"), false, "Reduced motion must skip pulse ring");
+  assert.equal(loginUi.nodes.ppScore.textContent, "90 / 100", "Reduced motion must display final score immediately");
+  loginUi.sb.window.matchMedia = () => ({ matches: false });
 
   // 9c. Action button spinners (#btnRunVerify & Free Score Refresh) disable while awaiting & always reset cleanly
   assert.equal(loginUi.nodes.btnRunVerify.disabled, false);

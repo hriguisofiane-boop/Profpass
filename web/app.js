@@ -31,6 +31,7 @@
     myAppsError: false,
     myAppsRequest: 0,
     passportRefreshTimer: null,
+    scoreUnlockAnim: null,
     publicCredential: null,
     passport: {
       username: null,
@@ -184,6 +185,76 @@
     btn.disabled = Boolean(state.authenticatingPi || (state.completingPayment && state.activePaymentSeq === state.sessionSeq));
   }
 
+  function prefersReducedMotion() {
+    try {
+      return typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        Boolean(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function cancelScoreUnlockAnimation() {
+    const anim = state.scoreUnlockAnim;
+    if (anim && anim.rafId && typeof cancelAnimationFrame === "function") {
+      try { cancelAnimationFrame(anim.rafId); } catch (_) {}
+    }
+    state.scoreUnlockAnim = null;
+  }
+
+  function animateTrustScoreUnlock(targetScore) {
+    cancelScoreUnlockAnimation();
+    const scoreEl = document.getElementById("ppScore");
+    const barEl = document.getElementById("ppScoreBar");
+    const safeTarget = Math.max(0, Math.min(100, Math.round(Number(targetScore || 0))));
+    const targetPct = Math.min(100, Math.max(5, safeTarget));
+    if (barEl) {
+      barEl.style.width = `${targetPct}%`;
+    }
+    const reduced = prefersReducedMotion();
+    if (barEl && barEl.classList && !reduced) {
+      barEl.classList.remove("score-bar-unlocking");
+      void barEl.offsetWidth;
+      barEl.classList.add("score-bar-unlocking");
+      clearTimeout(barEl._unlockBarTimer);
+      barEl._unlockBarTimer = setTimeout(() => barEl.classList.remove("score-bar-unlocking"), 740);
+    }
+    if (!scoreEl) return;
+    if (reduced || safeTarget <= 0 || typeof requestAnimationFrame !== "function") {
+      scoreEl.textContent = `${numberText(safeTarget)} / ${numberText(100)}`;
+      return;
+    }
+    const duration = 700;
+    const nowFn = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+    const startTime = nowFn();
+    let lastRendered = -1;
+    const animState = { active: true, rafId: null, targetScore: safeTarget };
+    state.scoreUnlockAnim = animState;
+
+    const step = (ts) => {
+      if (state.scoreUnlockAnim !== animState || !state.authenticated) return;
+      const elapsed = Math.max(0, (typeof ts === "number" ? ts : nowFn()) - startTime);
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = progress >= 1 ? safeTarget : Math.round(safeTarget * eased);
+      if (current !== lastRendered) {
+        lastRendered = current;
+        scoreEl.textContent = `${numberText(current)} / ${numberText(100)}`;
+      }
+      if (progress < 1) {
+        animState.rafId = requestAnimationFrame(step);
+      } else {
+        animState.active = false;
+        animState.rafId = null;
+        if (state.scoreUnlockAnim === animState) state.scoreUnlockAnim = null;
+      }
+    };
+
+    scoreEl.textContent = `${numberText(0)} / ${numberText(100)}`;
+    animState.rafId = requestAnimationFrame(step);
+  }
+
   function triggerPassportUnlockFeedback() {
     // Silent gentle haptic pulse (no audio)
     try {
@@ -191,13 +262,61 @@
         navigator.vibrate(20);
       }
     } catch (_) {}
+
+    const reduced = prefersReducedMotion();
     const cardEl = document.getElementById("passportCard");
-    if (cardEl && cardEl.classList) {
-      cardEl.classList.remove("passport-unlock-reveal");
+    if (cardEl && cardEl.classList && !reduced) {
+      cardEl.classList.remove("passport-unlock-reveal", "tier-sheen-sweep");
       void cardEl.offsetWidth;
-      cardEl.classList.add("passport-unlock-reveal");
+      cardEl.classList.add("passport-unlock-reveal", "tier-sheen-sweep");
       clearTimeout(cardEl._unlockTimer);
       cardEl._unlockTimer = setTimeout(() => cardEl.classList.remove("passport-unlock-reveal"), 320);
+      clearTimeout(cardEl._sheenTimer);
+      cardEl._sheenTimer = setTimeout(() => cardEl.classList.remove("tier-sheen-sweep"), 900);
+    }
+
+    // 1. Smooth QR reveal (450ms)
+    const qrBox = document.getElementById("ppQrContainer");
+    const qrWrap = qrBox && typeof qrBox.closest === "function" ? qrBox.closest(".qr-wrap") : null;
+    if (qrWrap && qrWrap.classList && !reduced) {
+      qrWrap.classList.remove("qr-unlock-reveal");
+      void qrWrap.offsetWidth;
+      qrWrap.classList.add("qr-unlock-reveal");
+      clearTimeout(qrWrap._qrUnlockTimer);
+      qrWrap._qrUnlockTimer = setTimeout(() => qrWrap.classList.remove("qr-unlock-reveal"), 490);
+    }
+
+    // 2. Animated Trust Score Counter & Progress Bar Fill (700ms)
+    animateTrustScoreUnlock(state.passport ? state.passport.trustScore : 0);
+
+    // 3. One-time metallic shine sweep on Silver/Gold rank badge (850ms)
+    const badgeEl = document.getElementById("ppBadge");
+    if (badgeEl && badgeEl.classList && !reduced) {
+      const isMetallic = typeof badgeEl.classList.contains === "function"
+        ? (badgeEl.classList.contains("tier-silver") || badgeEl.classList.contains("tier-gold"))
+        : /\btier-(silver|gold)\b/.test(String(badgeEl.className || ""));
+      if (isMetallic) {
+        badgeEl.classList.remove("tier-sheen-sweep");
+        void badgeEl.offsetWidth;
+        badgeEl.classList.add("tier-sheen-sweep");
+        clearTimeout(badgeEl._sheenTimer);
+        badgeEl._sheenTimer = setTimeout(() => badgeEl.classList.remove("tier-sheen-sweep"), 900);
+      }
+    }
+
+    // 4. Biometric unlock pulse ring around #ppFingerprintChip (650ms)
+    const fpWrap = document.getElementById("ppFingerprintWrap");
+    const fpChip = document.getElementById("ppFingerprintChip");
+    if (!reduced) {
+      for (const el of [fpWrap, fpChip]) {
+        if (el && el.classList) {
+          el.classList.remove("fp-unlock-pulse");
+          void el.offsetWidth;
+          el.classList.add("fp-unlock-pulse");
+          clearTimeout(el._fpPulseTimer);
+          el._fpPulseTimer = setTimeout(() => el.classList.remove("fp-unlock-pulse"), 700);
+        }
+      }
     }
   }
 
@@ -958,6 +1077,7 @@
     }
 
     if (!isAuth) {
+      cancelScoreUnlockAnimation();
       const isConnecting = Boolean(state.authenticatingPi);
       document.getElementById("ppUsername").textContent = t("guestUsername");
       document.getElementById("ppPassportId").textContent = "PP-XXXX-PI";
@@ -1012,8 +1132,13 @@
 
     document.getElementById("ppUsername").textContent = `@${p.username}`;
     document.getElementById("ppPassportId").textContent = p.passportId || "PP-0000-PI";
-    document.getElementById("ppScore").textContent = `${numberText(p.trustScore || 0)} / ${numberText(100)}`;
-    document.getElementById("ppScoreBar").style.width = `${Math.min(100, Math.max(5, Number(p.trustScore || 0)))}%`;
+    const resolvedScore = Math.max(0, Math.min(100, Math.round(Number(p.trustScore || 0))));
+    const scoreAnimActive = Boolean(state.scoreUnlockAnim && state.scoreUnlockAnim.active && state.scoreUnlockAnim.targetScore === resolvedScore);
+    if (!scoreAnimActive) {
+      cancelScoreUnlockAnimation();
+      document.getElementById("ppScore").textContent = `${numberText(resolvedScore)} / ${numberText(100)}`;
+    }
+    document.getElementById("ppScoreBar").style.width = `${Math.min(100, Math.max(5, resolvedScore))}%`;
 
     const tierInfo = computeClientReputationTier(p);
     if (cardEl && cardEl.classList && tierInfo.cardClass) {

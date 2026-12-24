@@ -2141,11 +2141,205 @@ html, body {
 
 @keyframes passportUnlockReveal {
   from {
-    opacity: 0.18;
-    transform: translateY(5px) scale(0.99);
+    opacity: 0.2;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
+  }
+}
+
+/* === ProofPass v6.8.3 60fps Passport Unlock Micro-Animations === */
+
+/* 1. Smooth QR Reveal (450ms) */
+.qr-wrap.qr-unlock-reveal {
+  will-change: opacity, transform, filter;
+  animation: qrUnlockReveal 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes qrUnlockReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+/* 2. Animated Trust Score Progress Bar Fill (700ms GPU scaleX, RTL & LTR aware) */
+.score-bar-fill {
+  transform-origin: left center;
+}
+
+html[dir="rtl"] .score-bar-fill {
+  transform-origin: right center;
+}
+
+.score-bar-fill.score-bar-unlocking {
+  will-change: transform;
+  animation: scoreBarUnlockFill 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes scoreBarUnlockFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* 3. One-Time Diagonal Metallic Shine Sweep on Rank Badge & Passport Card Rim (850ms) */
+.status-chip.tier-silver,
+.status-chip.tier-gold {
+  position: relative;
+  overflow: hidden;
+}
+
+.passport-card.tier-sheen-sweep::after {
+  content: "";
+  position: absolute;
+  inset: -25% -40%;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.08) 44%,
+    rgba(224, 242, 254, 0.34) 50%,
+    rgba(255, 255, 255, 0.08) 56%,
+    transparent 66%
+  );
+  pointer-events: none;
+  z-index: 3;
+  will-change: transform, opacity;
+  animation: metallicSheenSweep 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+.passport-card.tier-silver.tier-sheen-sweep::after {
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(226, 232, 240, 0.14) 44%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(203, 213, 225, 0.14) 56%,
+    transparent 66%
+  );
+}
+
+.passport-card.tier-gold.tier-sheen-sweep::after {
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(253, 224, 71, 0.18) 44%,
+    rgba(254, 249, 195, 0.56) 50%,
+    rgba(251, 191, 36, 0.18) 56%,
+    transparent 66%
+  );
+}
+
+.passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+.passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+.status-chip.tier-silver.tier-sheen-sweep::after,
+.status-chip.tier-gold.tier-sheen-sweep::after {
+  content: "";
+  position: absolute;
+  inset: -40% -50%;
+  background: linear-gradient(
+    112deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.22) 44%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(255, 255, 255, 0.22) 56%,
+    transparent 68%
+  );
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform, opacity;
+  animation: metallicSheenSweep 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes metallicSheenSweep {
+  0% {
+    transform: translateX(-130%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(130%);
+    opacity: 0;
+  }
+}
+
+/* 4. Biometric Unlock Pulse Ring on #ppFingerprintChip (650ms, zero layout shift) */
+.fp-chip-wrap {
+  position: relative;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.fp-chip-wrap .passport-fp-chip {
+  z-index: 1;
+}
+
+.fp-chip-wrap.fp-unlock-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  border: 1.5px solid rgba(34, 211, 238, 0.9);
+  box-shadow:
+    0 0 12px rgba(34, 211, 238, 0.55),
+    inset 0 0 6px rgba(52, 211, 153, 0.35);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: fpUnlockPulseRing 650ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes fpUnlockPulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .passport-card.passport-unlock-reveal .passport-inner,
+  .qr-wrap.qr-unlock-reveal,
+  .score-bar-fill.score-bar-unlocking,
+  .passport-card.tier-sheen-sweep::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+  .status-chip.tier-silver.tier-sheen-sweep::after,
+  .status-chip.tier-gold.tier-sheen-sweep::after,
+  .fp-chip-wrap.fp-unlock-pulse::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .passport-card.tier-sheen-sweep::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-silver::after,
+  .passport-card.tier-sheen-sweep .status-chip.tier-gold::after,
+  .status-chip.tier-silver.tier-sheen-sweep::after,
+  .status-chip.tier-gold.tier-sheen-sweep::after,
+  .fp-chip-wrap.fp-unlock-pulse::after {
+    opacity: 0 !important;
   }
 }

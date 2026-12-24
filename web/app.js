@@ -809,12 +809,12 @@
     const p = state.passport || {};
     const isAuth = Boolean(state.authenticated && p.username);
     const isVerified = Boolean(isAuth && p.verified);
-    const fullHash = p.pqHashSha512 || p.proofHash || "";
+    const fullHash = p.proofHash || p.pqHashSha512 || "";
     const passportId = isAuth ? (p.passportId || "PP-0000-PI") : "PP-XXXX-PI";
 
     if (!isVerified || !fullHash) {
       bodyEl.innerHTML = `
-        <div style="margin-bottom:10px;"><span class="status-chip guest">${escapeHtml(t("attestationModalStatusUnverified"))}</span></div>
+        <div class="attestation-status-wrap"><span class="status-chip guest">${escapeHtml(t("attestationModalStatusUnverified"))}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
         <p class="muted-note" style="margin-top:10px;">${escapeHtml(t("attestationModalUnverifiedNote"))}</p>
       `;
@@ -822,11 +822,12 @@
     }
 
     bodyEl.innerHTML = `
-      <div style="margin-bottom:10px;"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
+      <div class="attestation-status-wrap"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(p.verifiedAt))}</bdi></div>
       <div class="metric-label" style="margin-top:12px;">${escapeHtml(t("attestationModalHashLabel"))}</div>
       <div id="attestationFullHash" class="attestation-hash-box" dir="ltr">${escapeHtml(fullHash)}</div>
+      <p class="muted-note attestation-share-hint">${escapeHtml(t("attestationShareHint"))}</p>
       <button id="btnCopyAttestationHash" class="btn btn-primary btn-sm" type="button" style="margin-top:12px;width:100%;" data-copy-attestation-hash="1">${escapeHtml(t("btnCopyProofHash"))}</button>
     `;
   }
@@ -1354,13 +1355,54 @@
     state.publicCredential = null;
     if (overrideQuery !== undefined) input.value = q;
 
+    const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
     const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(q);
-    const looksLikeChain = /^G[A-Z2-7]{55}$/.test(q) || /^[a-fA-F0-9]{64}$/.test(q);
+    const looksLikeWallet = /^G[A-Z2-7]{55}$/.test(q);
+
+    if (isHex64) {
+      const request = ++state.verifyRequest;
+      const activeMode = state.verifyMode;
+      state.verifyResult = { message: "loading" };
+      renderVerifyResult();
+      try {
+        const hashRes = await fetch(`/api/v1/verify/hash/${encodeURIComponent(q)}`);
+        const hashData = await hashRes.json();
+        if (request !== state.verifyRequest) return;
+        if (hashRes.ok && hashData.ok && hashData.found && hashData.authentic) {
+          state.verifyResult = { mode: "hash", data: hashData };
+          renderVerifyResult();
+          return;
+        }
+        // If user explicitly picked Tx / Wallet tile and hash wasn't a ProofPass hash, try Horizon Tx lookup
+        if (activeMode === "chain") {
+          const chainRes = await fetch(`/api/v1/blockchain/lookup?q=${encodeURIComponent(q)}&chain=${encodeURIComponent(state.chain)}`);
+          const chainData = await chainRes.json();
+          if (request !== state.verifyRequest) return;
+          if (chainRes.ok && chainData.ok) {
+            state.verifyResult = { mode: "chain", data: chainData };
+            renderVerifyResult();
+            return;
+          }
+        }
+        state.verifyResult = {
+          mode: "hash",
+          data: hashData && typeof hashData === "object"
+            ? { ...hashData, ok: true, found: false, authentic: false, proofHash: q.toLowerCase() }
+            : { ok: true, found: false, authentic: false, proofHash: q.toLowerCase() },
+        };
+      } catch (_) {
+        if (request !== state.verifyRequest) return;
+        state.verifyResult = { message: "apiConnectionError" };
+      }
+      renderVerifyResult();
+      return;
+    }
+
     if (state.verifyMode !== "node") {
       if (looksLikeUrl && state.verifyMode !== "app") {
         setVerifyMode("app");
         showToast(t("autoSwitchApp"), 2600);
-      } else if (looksLikeChain && state.verifyMode !== "chain") {
+      } else if (looksLikeWallet && state.verifyMode !== "chain") {
         setVerifyMode("chain");
         showToast(t("autoSwitchChain"), 2600);
       }
@@ -1396,6 +1438,54 @@
     renderVerifyResult();
   }
 
+  function renderHashVerifyResult(data, area) {
+    if (!data || !data.found || !data.authentic) {
+      area.innerHTML = `
+        <div class="glass-card hash-verify-invalid">
+          <div class="eco-head" style="margin-bottom:8px;">
+            <span class="hash-title-invalid">${escapeHtml(t("hashUnrecognizedTitle"))}</span>
+          </div>
+          <p class="muted-note" style="color:#fecdd3;margin-bottom:10px;">${escapeHtml(t("hashUnrecognizedDesc"))}</p>
+          ${data?.proofHash ? `<div class="metric-label">${escapeHtml(t("proofHashLabel"))}</div><div class="mono" dir="ltr">${escapeHtml(data.proofHash)}</div>` : ""}
+        </div>
+      `;
+      return;
+    }
+
+    const tierInfo = computeClientReputationTier({
+      verified: true,
+      trustScore: data.passportTrustScore ?? data.trustScore,
+      reputationTier: data.reputationTier,
+      verifiedAppsCount: data.verifiedAppsCount,
+    });
+    const badgeHtml = tierInfo.badgeText
+      ? `<span class="status-chip ${escapeHtml(tierInfo.badgeClass || "tier-blue")}">${getTierEmblemSvg(tierInfo.tier || "blue")}<span>${escapeHtml(tierInfo.badgeText)}</span></span>`
+      : "";
+    const recordTypeLabel = data.type === "credential_stamp"
+      ? t("credentialStampTitle")
+      : t("credentialIdentityTitle");
+
+    area.innerHTML = `
+      <div class="glass-card hash-verify-authentic">
+        <div class="eco-head" style="margin-bottom:10px;flex-wrap:wrap;">
+          <span class="hash-title-authentic">${escapeHtml(t("hashAuthenticTitle"))}</span>
+          <span class="pill pill-net ltr-num">${numberText(Number(data.trustScore || 0))} / ${numberText(100)}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <div style="font-size:1.05rem;font-weight:800;direction:ltr;">@${escapeHtml(data.username)}</div>
+          ${badgeHtml}
+        </div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("hashTypeLabel"))}</span><span class="kv-val">${escapeHtml(recordTypeLabel)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(data.passportId)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${numberText(Number(data.trustScore || 0))} / ${numberText(100)}</span></div>
+        ${data.domain ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(data.domain)}</span></div>` : ""}
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(data.issuedAt))}</bdi></div>
+        <div class="metric-label" style="margin-top:8px;">${escapeHtml(t("proofHashLabel"))}</div>
+        <div class="mono" dir="ltr">${escapeHtml(data.proofHash)}</div>
+      </div>
+    `;
+  }
+
   function renderVerifyResult() {
     const { mode, message, data } = state.verifyResult;
     const area = document.getElementById("verifyResultArea");
@@ -1403,7 +1493,13 @@
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t(message))}</p></div>`;
       return;
     }
-    const renderers = { pioneer: renderPioneerLookupResult, chain: renderChainLookupResult, app: renderAppAuditResult, node: renderNodeLookup };
+    const renderers = {
+      pioneer: renderPioneerLookupResult,
+      chain: renderChainLookupResult,
+      app: renderAppAuditResult,
+      node: renderNodeLookup,
+      hash: renderHashVerifyResult,
+    };
     renderers[mode](data, area);
   }
 
@@ -2216,7 +2312,7 @@
       }
       const copyAttHashBtn = event.target.closest?.("[data-copy-attestation-hash]");
       if (copyAttHashBtn) {
-        const fullHash = state.passport?.pqHashSha512 || state.passport?.proofHash || "";
+        const fullHash = state.passport?.proofHash || state.passport?.pqHashSha512 || "";
         if (fullHash) void copyText(fullHash);
         return;
       }

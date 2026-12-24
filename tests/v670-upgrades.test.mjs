@@ -241,7 +241,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, computeClientReputationTier, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, hooks: sb.window.__t };
@@ -515,7 +515,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.0-testnet'), "Cache-busting query params must be bumped");
+  assert.ok(indexHtml.includes('?v=6.8.1-testnet'), "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -667,6 +667,7 @@ try {
     "passportIdLabel", "scoreBreakdownTitle", "passportAlreadyVerifiedBtn",
     "appAlreadyCertifiedBtn", "btnFreeScoreRefresh", "tierGoldPartner", "footerPrivacy", "footerTerms",
     "phishingHighTitle", "phishingHighBanner", "btnSharePhishingWarning", "attestationModalTitle",
+    "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -779,7 +780,9 @@ try {
   arUi.hooks.openAttestationModal();
   assert.equal(arUi.nodes.attestationModal.classList.contains("hidden"), false, "Clicking #ppFingerprintChip must open #attestationModal");
   assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("PP-8087-PI"));
-  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("f".repeat(128)));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("a".repeat(64)));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("attestation-share-hint"));
+  assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("بصمة عامة آمنة للمشاركة"));
   assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("btnCopyAttestationHash"));
   assert.ok(arUi.nodes.attestationModalBody.innerHTML.includes("نسخ بصمة التشفير"));
 
@@ -789,7 +792,72 @@ try {
   assert.ok(indexHtml.includes('<button id="ppFingerprintChip"'), "#ppFingerprintChip must be an interactive <button>");
   console.log("PASS V680-7: Verbatim brand names in AR, interactive #ppFingerprintChip Attestation Modal & strict 4-tile Verify grid");
 
-  console.log("\nALL V6.8.0 UPGRADE, ANTI-PHISHING & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 8. AUTOMATIC CRYPTOGRAPHIC PROOF HASH VERIFICATION FOR MERCHANTS
+  // =========================================================================
+  // 8a. Invalid hash format rejected with 400
+  const badHashRes = await req("/api/v1/verify/hash/not-a-valid-hash");
+  assert.equal(badHashRes.status, 400);
+  assert.equal(badHashRes.data.authentic, false);
+
+  // 8b. Authentic Pioneer Passport proof hash lookup (both /api/v1/verify/hash/:hash and /api/v1/verify/:hash)
+  const passportProofHash = comp1.data.credential.proof_hash;
+  assert.match(passportProofHash, /^[a-f0-9]{64}$/);
+  const verifyPassHash = await req(`/api/v1/verify/hash/${passportProofHash.toUpperCase()}`);
+  assert.equal(verifyPassHash.status, 200);
+  assert.equal(verifyPassHash.data.ok, true);
+  assert.equal(verifyPassHash.data.found, true);
+  assert.equal(verifyPassHash.data.authentic, true);
+  assert.equal(verifyPassHash.data.type, "identity_verify");
+  assert.equal(verifyPassHash.data.username, "PioneerAlpha");
+  assert.equal(verifyPassHash.data.passportId, comp1.data.passport.passportId);
+  assert.equal(verifyPassHash.data.trustScore, 85);
+  assert.equal(verifyPassHash.data.tier, "blue");
+  assert.equal(verifyPassHash.data.domain, null);
+  assert.ok(verifyPassHash.data.issuedAt);
+  assert.equal(verifyPassHash.data.proofHash, passportProofHash);
+
+  // Also supported when pasted into /api/v1/verify/:hash
+  const verifyViaExisting = await req(`/api/v1/verify/${passportProofHash}`);
+  assert.equal(verifyViaExisting.status, 200);
+  assert.equal(verifyViaExisting.data.authentic, true);
+  assert.equal(verifyViaExisting.data.username, "PioneerAlpha");
+
+  // 8c. Authentic Ecosystem Certificate proof hash lookup (includes domain & refreshed trustScore 100)
+  const certProofHash = compDom1.data.credential.proof_hash;
+  const verifyCertHash = await req(`/api/v1/verify/hash/${certProofHash}`);
+  assert.equal(verifyCertHash.status, 200);
+  assert.equal(verifyCertHash.data.ok, true);
+  assert.equal(verifyCertHash.data.found, true);
+  assert.equal(verifyCertHash.data.authentic, true);
+  assert.equal(verifyCertHash.data.type, "credential_stamp");
+  assert.equal(verifyCertHash.data.username, "PioneerAlpha");
+  assert.equal(verifyCertHash.data.domain, "alpha.piapp.test");
+  assert.equal(verifyCertHash.data.trustScore, 100);
+
+  // 8d. Fake / unknown 64-char hex hash -> { ok: true, found: false, authentic: false }
+  const fakeHash = "deadbeef".repeat(8);
+  const verifyFakeHash = await req(`/api/v1/verify/hash/${fakeHash}`);
+  assert.equal(verifyFakeHash.status, 200);
+  assert.equal(verifyFakeHash.data.ok, true);
+  assert.equal(verifyFakeHash.data.found, false);
+  assert.equal(verifyFakeHash.data.authentic, false);
+
+  // 8e. Frontend auto-detects 64-char hash regardless of active tile & renders authentic / invalid cards
+  const merchantUi = makeSandbox({ navLang: "ar-SA" });
+  merchantUi.hooks.state.verifyMode = "app"; // Even when on App / Link tile!
+  await merchantUi.hooks.runVerifyLookup(certProofHash);
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("hash-verify-authentic"));
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("✓ بصمة إثبات أصلية ومطابقة"));
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("@PioneerAlpha"));
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("alpha.piapp.test"));
+
+  await merchantUi.hooks.runVerifyLookup(fakeHash);
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("hash-verify-invalid"));
+  assert.ok(merchantUi.nodes.verifyResultArea.innerHTML.includes("✕ بصمة غير مسجلة / غير مطابقة"));
+  console.log("PASS V681-8: Merchant Proof Hash Verification (passport hash, app cert hash, unknown hash rejection & auto-detection)");
+
+  console.log("\nALL V6.8.1 UPGRADE, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

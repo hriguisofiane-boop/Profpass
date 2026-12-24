@@ -1045,6 +1045,7 @@ html, body {
   margin-bottom: 12px;
   font-size: 1.05rem;
   color: #f8fafc;
+  flex-shrink: 0;
 }
 
 .modal-x-btn {
@@ -1067,6 +1068,8 @@ html, body {
   font-size: 0.88rem;
   line-height: 1.7;
   color: #cbd5e1;
+  padding-top: 6px;
+  padding-bottom: 4px;
   padding-inline-end: 4px;
 }
 
@@ -1091,6 +1094,7 @@ html, body {
   margin-top: 14px;
   padding-top: 10px;
   border-top: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
 }
 
 .app-modal-footer .btn {
@@ -2015,4 +2019,58 @@ html, body {
   word-break: break-all;
   user-select: all;
   -webkit-user-select: all;
+}
+
+/* Fix #attestationModal top clipping & clean helper note */
+#attestationModal .app-modal-sheet {
+  max-height: min(84vh, 620px);
+}
+
+#attestationModalBody {
+  padding-top: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.attestation-status-wrap {
+  display: flex;
+  align-items: center;
+  padding-top: 4px;
+  margin-bottom: 12px;
+}
+
+.attestation-share-hint {
+  margin-top: 8px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #93c5fd;
+}
+
+/* Merchant Proof Hash Verification Cards */
+.hash-verify-authentic {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(16, 185, 129, 0.22), transparent 52%),
+    linear-gradient(155deg, rgba(6, 44, 34, 0.9) 0%, rgba(11, 20, 38, 0.96) 100%) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.72) !important;
+  box-shadow: 0 14px 32px rgba(2, 6, 18, 0.65), 0 0 24px rgba(16, 185, 129, 0.22), inset 0 1px 0 rgba(167, 243, 208, 0.25) !important;
+}
+
+.hash-title-authentic {
+  color: #6ee7b7;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.hash-verify-invalid {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(244, 63, 94, 0.22), transparent 52%),
+    linear-gradient(155deg, rgba(64, 12, 26, 0.9) 0%, rgba(20, 10, 24, 0.96) 100%) !important;
+  border: 1.5px solid rgba(251, 113, 133, 0.72) !important;
+  box-shadow: 0 14px 32px rgba(2, 6, 18, 0.68), 0 0 24px rgba(244, 63, 94, 0.22) !important;
+}
+
+.hash-title-invalid {
+  color: #fda4af;
+  font-size: 0.95rem;
+  font-weight: 800;
 }

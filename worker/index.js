@@ -366,6 +366,7 @@ async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE connected_apps ADD COLUMN pinet_domain TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_connected_apps_pinet ON connected_apps(pinet_domain, network)").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_user_type_domain ON credentials(username, type, domain)").run(); } catch (_) {}
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_proof_hash ON credentials(proof_hash)").run(); } catch (_) {}
   return true;
 }
 
@@ -1499,6 +1500,116 @@ async function handlePublicCredential(id, env, rlHeaders) {
       payment_network: network,
       explorerUrl,
     },
+  }, 200, headers);
+}
+
+async function handleVerifyHash(rawHash, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const cleanHash = String(rawHash || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(cleanHash)) {
+    return jsonResponse({
+      ok: false,
+      found: false,
+      authentic: false,
+      errorCode: "invalid_hash",
+      error: "Proof hash must be a valid 64-character hex SHA-256 string.",
+    }, 400, headers);
+  }
+
+  if (!hasValidDb(env)) {
+    return jsonResponse({
+      ok: false,
+      found: false,
+      authentic: false,
+      errorCode: "db_unavailable",
+      error: "Database unavailable.",
+    }, 503, headers);
+  }
+
+  await ensureSchema(env);
+
+  // 1. Search Ecosystem Certificates & Pioneer Passport credentials first
+  const cred = await env.DB.prepare(`
+    SELECT id, username, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
+    FROM credentials
+    WHERE LOWER(proof_hash) = ?
+    ORDER BY issued_at DESC
+    LIMIT 1
+  `).bind(cleanHash).first();
+
+  if (cred && cred.username) {
+    const passportRow = await env.DB.prepare(
+      "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
+    ).bind(cred.username).first();
+
+    const details = passportRow ? await getTrustScoreDetails(passportRow, env) : null;
+    const tierInfo = details?.reputationTier || {
+      tier: passportRow && Number(passportRow.verified) === 1 ? "blue" : "unverified",
+      badgeKey: passportRow && Number(passportRow.verified) === 1 ? "tierBluePioneer" : null,
+      verifiedAppsCount: 0,
+      isGoldPartner: false,
+      hasFreeScoreRefresh: false,
+    };
+    const isAppCert = cred.type === "credential_stamp";
+    const hasCertScore = cred.trust_score !== undefined && cred.trust_score !== null && cred.trust_score !== "";
+    const passportScore = details ? details.total : (passportRow ? Number(passportRow.trust_score || 0) : 85);
+    const trustScore = isAppCert && hasCertScore ? Number(cred.trust_score) : passportScore;
+
+    return jsonResponse({
+      ok: true,
+      found: true,
+      authentic: true,
+      type: cred.type,
+      credentialId: cred.id,
+      username: passportRow?.username || cred.username,
+      passportId: passportRow?.passport_id || makePassportId(cred.username),
+      verified: Boolean(passportRow ? passportRow.verified : true),
+      trustScore,
+      passportTrustScore: passportScore,
+      tier: tierInfo.tier,
+      reputationTier: tierInfo,
+      verifiedAppsCount: details?.verifiedAppsCount || 0,
+      domain: cred.domain || null,
+      issuedAt: cred.issued_at,
+      proofHash: cred.proof_hash,
+      network: cred.payment_network || getNetworkConfig(env).network,
+    }, 200, headers);
+  }
+
+  // 2. Fallback: search verified passports table directly (for legacy passports)
+  const passportRow = await env.DB.prepare(
+    "SELECT * FROM passports WHERE LOWER(proof_hash) = ? AND verified = 1 LIMIT 1"
+  ).bind(cleanHash).first();
+
+  if (passportRow && passportRow.username) {
+    const details = await getTrustScoreDetails(passportRow, env);
+    const tierInfo = details.reputationTier;
+    return jsonResponse({
+      ok: true,
+      found: true,
+      authentic: true,
+      type: "identity_verify",
+      credentialId: null,
+      username: passportRow.username,
+      passportId: passportRow.passport_id,
+      verified: true,
+      trustScore: details.total,
+      passportTrustScore: details.total,
+      tier: tierInfo.tier,
+      reputationTier: tierInfo,
+      verifiedAppsCount: details.verifiedAppsCount,
+      domain: null,
+      issuedAt: passportRow.updated_at || passportRow.created_at,
+      proofHash: passportRow.proof_hash,
+      network: getNetworkConfig(env).network,
+    }, 200, headers);
+  }
+
+  return jsonResponse({
+    ok: true,
+    found: false,
+    authentic: false,
+    proofHash: cleanHash,
   }, 200, headers);
 }
 
@@ -3176,9 +3287,16 @@ export default {
       if (pathname === "/api/payments/complete" && request.method === "POST") {
         return handlePaymentComplete(request, env, rlHeaders);
       }
+      if (pathname.startsWith("/api/v1/verify/hash/") && request.method === "GET") {
+        const hashParam = decodeURIComponent(pathname.slice("/api/v1/verify/hash/".length));
+        return handleVerifyHash(hashParam, env, rlHeaders);
+      }
       if (pathname.startsWith("/api/v1/verify/") && request.method === "GET") {
-        const username = decodeURIComponent(pathname.slice("/api/v1/verify/".length));
-        return handlePublicVerify(username, env, rlHeaders);
+        const param = decodeURIComponent(pathname.slice("/api/v1/verify/".length));
+        if (/^[a-fA-F0-9]{64}$/.test(param.trim())) {
+          return handleVerifyHash(param.trim(), env, rlHeaders);
+        }
+        return handlePublicVerify(param, env, rlHeaders);
       }
       if (pathname === "/api/v1/verify-attestation" && request.method === "POST") {
         return handleVerifyAttestation(request, env, rlHeaders);

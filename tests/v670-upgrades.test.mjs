@@ -261,7 +261,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -535,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.5-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.6-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -562,14 +562,14 @@ try {
     sb.hooks.applyLanguage();
     assert.equal(sb.sb.document.documentElement.lang, expectedLang);
     assert.equal(sb.sb.document.documentElement.dir, expectedDir);
-    // Verify Latin 0-9 numerals in date & local date+time formatting across all 8 languages
+    // Verify Latin 0-9 numerals & unified YYYY-MM-DD • HH:MM format across all 8 languages
     const formattedDate = sb.hooks.displayDate("2026-12-11T00:00:00.000Z", true);
     assert.ok(/[0-9]/.test(formattedDate), `Date must use Latin digits 0-9 in ${expectedLang}: ${formattedDate}`);
     assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(formattedDate), `Arabic-Indic digits forbidden in ${expectedLang}: ${formattedDate}`);
-    const formattedLocalDateTime = sb.hooks.displayDate("2026-12-24T13:40:00.000Z", false);
-    assert.ok(/\d{2}[:.]\d{2}/.test(formattedLocalDateTime), `Local date+time must include HH:MM in ${expectedLang}: ${formattedLocalDateTime}`);
-    assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(formattedLocalDateTime), `Arabic-Indic digits forbidden in local time for ${expectedLang}: ${formattedLocalDateTime}`);
-    assert.ok(!/\bUTC\b/.test(formattedLocalDateTime), `Local device timezone date+time must not hardcode UTC suffix in ${expectedLang}: ${formattedLocalDateTime}`);
+    const formattedLocalDateTime = sb.hooks.formatLocalDateTime("2026-12-24T13:40:00.000Z");
+    assert.match(formattedLocalDateTime, /^\d{4}-\d{2}-\d{2} • \d{2}:\d{2}$/, `Unified local timestamp must match YYYY-MM-DD • HH:MM in ${expectedLang}: ${formattedLocalDateTime}`);
+    assert.equal(sb.hooks.displayDate("2026-12-24T13:40:00.000Z", false), formattedLocalDateTime, `displayDate() must delegate to formatLocalDateTime() in ${expectedLang}`);
+    assert.equal(sb.hooks.formatLocalDateTime("not-a-date"), "—");
     // Verify dropdown lists all 8 languages
     for (const code of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
       assert.ok(sb.nodes.langDropdown.innerHTML.includes(`data-select-lang="${code}"`));
@@ -1114,14 +1114,36 @@ try {
   const idxOld = renderedCredHtml.indexOf("cred_old");
   assert.ok(idxNewest > 0 && idxMid > idxNewest && idxOld > idxMid, "Certificates must be sorted newest-first");
   assert.ok(renderedCredHtml.includes("cred-date-row"), "Certificate cards must include issued date metadata row");
+  assert.ok(renderedCredHtml.includes('class="kv-val pp-timestamp" dir="ltr"'), "Certificate timestamps must render with pp-timestamp and dir=ltr");
   assert.ok(renderedCredHtml.includes("تاريخ الإصدار"), "AR certificate cards must show localized تاريخ الإصدار label");
-  assert.ok(renderedCredHtml.includes(certSortUi.hooks.displayDate("2026-12-24T13:40:00.000Z")), "Certificate card must render formatted local date & time");
+  const expectedUnifiedTs = certSortUi.hooks.formatLocalDateTime("2026-12-24T13:40:00.000Z");
+  assert.match(expectedUnifiedTs, /^\d{4}-\d{2}-\d{2} • \d{2}:\d{2}$/);
+  assert.ok(renderedCredHtml.includes(expectedUnifiedTs), "Certificate card must render unified YYYY-MM-DD • HH:MM local timestamp");
 
-  // Verify English switch updates label & local date+time immediately
+  // Verify English switch updates label & keeps unified YYYY-MM-DD • HH:MM local timestamp
   certSortUi.hooks.setLanguage("en");
   const renderedCredEn = certSortUi.nodes.ppCredList.innerHTML;
   assert.ok(renderedCredEn.includes("Issued on"), "EN certificate cards must show localized Issued on label");
-  assert.ok(renderedCredEn.includes(certSortUi.hooks.displayDate("2026-12-24T13:40:00.000Z")));
+  assert.ok(renderedCredEn.includes(expectedUnifiedTs));
+
+  // Verify My Apps valid-until & #attestationModal also use unified YYYY-MM-DD • HH:MM + pp-timestamp dir="ltr"
+  certSortUi.hooks.state.myApps = [{
+    domain: "alpha.piapp.test",
+    appName: "Alpha",
+    status: "verified",
+    verified: true,
+    expiresAt: "2027-01-24T13:40:00.000Z",
+    verifyPageUrl: "https://proofpass-testnet.hriguisofiane.workers.dev/?app=alpha.piapp.test",
+  }];
+  certSortUi.hooks.renderMyApps();
+  assert.ok(certSortUi.nodes.myAppsList.innerHTML.includes('class="kv-val pp-timestamp" dir="ltr"'));
+  assert.ok(certSortUi.nodes.myAppsList.innerHTML.includes(certSortUi.hooks.formatLocalDateTime("2027-01-24T13:40:00.000Z")));
+
+  certSortUi.hooks.state.passport.verifiedAt = "2026-12-24T13:40:00.000Z";
+  certSortUi.hooks.state.passport.proofHash = "a".repeat(64);
+  certSortUi.hooks.renderAttestationModal();
+  assert.ok(certSortUi.nodes.attestationModalBody.innerHTML.includes('class="kv-val pp-timestamp" dir="ltr"'));
+  assert.ok(certSortUi.nodes.attestationModalBody.innerHTML.includes(expectedUnifiedTs));
 
   console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners, local cert timestamps & Verify duplicate guard");
 

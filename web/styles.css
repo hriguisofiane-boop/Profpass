@@ -1885,12 +1885,31 @@ html, body {
   text-decoration: none;
 }
 
-/* Clean Single-Line Domain Wrapping & Local Timestamp Row in Certificate Cards at 360px */
+/* Clean Single-Line Domain Wrapping & Zero-Bidi Single-Line Local Timestamp Row at 360px */
+.pp-timestamp {
+  direction: ltr;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
 .cred-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
   padding: 5px 0;
-  gap: 6px;
+  gap: 8px;
   font-size: 0.78rem;
-  flex-wrap: wrap;
+}
+
+.cred-date-row .kv-key {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cred-date-row .kv-val {

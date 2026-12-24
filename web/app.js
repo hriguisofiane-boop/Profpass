@@ -723,7 +723,7 @@
     if (state.apiPreviewOffline) renderOfflineApiPreview();
     renderOwnershipStatus();
     const expiry = document.getElementById("ownershipTokenExpiry");
-    if (expiry && state.connectChallenge) expiry.textContent = displayDate(state.connectChallenge.tokenExpiresAt);
+    if (expiry && state.connectChallenge) expiry.textContent = formatLocalDateTime(state.connectChallenge.tokenExpiresAt);
     if (Array.isArray(state.connectedApps)) {
       renderConnectedAppsList(state.connectedApps);
     }
@@ -797,7 +797,20 @@
     return `${window.location.origin}/?credential=${encodeURIComponent(id)}`;
   }
 
+  function formatLocalDateTime(value) {
+    const date = new Date(value || "");
+    if (!Number.isFinite(date.getTime())) return "—";
+    const pad = (n) => String(n).padStart(2, "0");
+    const year = String(date.getFullYear()).padStart(4, "0");
+    const month = pad(date.getMonth() + 1);
+    const day = pad(date.getDate());
+    const hours = pad(date.getHours());
+    const minutes = pad(date.getMinutes());
+    return `${year}-${month}-${day} • ${hours}:${minutes}`;
+  }
+
   function displayDate(value, dateOnly = false) {
+    if (!dateOnly) return formatLocalDateTime(value);
     const date = new Date(value || "");
     if (!Number.isFinite(date.getTime())) return "—";
     return new Intl.DateTimeFormat(state.lang, {
@@ -805,9 +818,7 @@
       year: "numeric",
       month: "short",
       day: "numeric",
-      ...(dateOnly
-        ? { timeZone: "UTC" }
-        : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+      timeZone: "UTC",
     }).format(date);
   }
 
@@ -989,7 +1000,7 @@
     bodyEl.innerHTML = `
       <div class="attestation-status-wrap"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(p.verifiedAt))}</bdi></div>
+      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(p.verifiedAt))}</span></div>
       <div class="metric-label" style="margin-top:12px;">${escapeHtml(t("attestationModalHashLabel"))}</div>
       <div id="attestationFullHash" class="attestation-hash-box" dir="ltr">${escapeHtml(fullHash)}</div>
       <p class="muted-note attestation-share-hint">${escapeHtml(t("attestationShareHint"))}</p>
@@ -1209,7 +1220,7 @@
             <span>✓ ${escapeHtml(credentialTitle(c))}</span>
             <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
-          ${issuedRaw ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(issuedRaw))}</bdi></div>` : ""}
+          ${issuedRaw ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(issuedRaw))}</span></div>` : ""}
           ${isDomainCert ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
           ${scoreBadge ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialScoreLabel"))}</span><span class="kv-val">${scoreBadge}</span></div>` : ""}
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
@@ -1710,7 +1721,7 @@
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(data.passportId)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${numberText(Number(data.trustScore || 0))} / ${numberText(100)}</span></div>
         ${data.domain ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(data.domain)}</span></div>` : ""}
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><bdi class="kv-val ltr-num">${escapeHtml(displayDate(data.issuedAt))}</bdi></div>
+        <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(data.issuedAt))}</span></div>
         <div class="metric-label" style="margin-top:8px;">${escapeHtml(t("proofHashLabel"))}</div>
         <div class="mono" dir="ltr">${escapeHtml(data.proofHash)}</div>
       </div>
@@ -1746,7 +1757,7 @@
       <div class="glass-card">
         <h3 class="section-title">${escapeHtml(t(statuses[data.status] || "nodeRankingUnavailable"))}</h3>
         <p class="mono" dir="ltr">${escapeHtml(data.publicKey)}</p>
-        ${data.status === "listed" ? `${row("nodeRankingRank", numberText(data.rank))}${row("nodeRankingActive", displayDate(data.lastActiveAt, true))}` : ""}
+        ${data.status === "listed" ? `${row("nodeRankingRank", numberText(data.rank))}<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("nodeRankingActive"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(data.lastActiveAt))}</span></div>` : ""}
         <p class="muted-note">${escapeHtml(t("nodeRankingHint"))}</p>
         <div class="compact-actions"><a href="${escapeHtml(data.explorerUrl)}" class="btn btn-glass btn-sm" target="_blank" rel="noopener noreferrer">${escapeHtml(t("nodeRankingLink"))}</a></div>
       </div>
@@ -2140,7 +2151,7 @@
       const tokBox = document.getElementById("ownershipTokenBox");
       const metaBox = document.getElementById("ownershipMetaTagBox");
       const expiry = document.getElementById("ownershipTokenExpiry");
-      if (expiry) expiry.textContent = displayDate(data.tokenExpiresAt);
+      if (expiry) expiry.textContent = formatLocalDateTime(data.tokenExpiresAt);
       if (fileBox) fileBox.textContent = data.verificationUrl || data.verificationFilePath;
       if (tokBox) tokBox.textContent = data.verificationToken;
       if (metaBox) metaBox.textContent = data.verificationMetaTag || `<meta name="proofpass-verify" content="${data.verificationToken}">`;
@@ -2265,7 +2276,7 @@
         </div>
         <div class="mono" dir="ltr">${escapeHtml(app.domain)}</div>
         ${app.pinetDomain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblPinetLink"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.pinetDomain)}</span></div>` : ""}
-        ${app.expiresAt ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><bdi class="kv-val">${escapeHtml(displayDate(app.expiresAt))}</bdi></div>` : ""}
+        ${app.expiresAt ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(app.expiresAt))}</span></div>` : ""}
         ${app.challengePending ? `<p class="muted-note">${escapeHtml(t("appRenewalPending"))}</p>` : ""}
         <div class="compact-actions">
           <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending || app.status === "pending_ownership" ? "btnRestartAppProof" : "btnRenewApp"))}</button>
@@ -2340,6 +2351,7 @@
     const { credential, error } = state.publicCredential;
     const area = document.getElementById("verifyResultArea");
     const row = (key, value, full = false) => `<div class="kv-row"><span class="kv-key">${escapeHtml(t(key))}</span><bdi class="kv-val ${full ? "proof-value" : ""}">${escapeHtml(value)}</bdi></div>`;
+    const dateRow = (key, value) => `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t(key))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(value))}</span></div>`;
     if (!credential) {
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t(error || "loading"))}</p></div>`;
       return;
@@ -2353,8 +2365,8 @@
         <p><strong>${escapeHtml(credentialTitle(c))}</strong></p>
         ${c.domain ? row("credentialDomainLabel", c.domain) : ""}
         ${c.trust_score !== null && c.trust_score !== undefined ? row("credentialScoreLabel", `${numberText(Number(c.trust_score))} / ${numberText(100)}`) : ""}
-        ${c.score_refreshed_at ? row("credentialRefreshedLabel", displayDate(c.score_refreshed_at)) : ""}
-        ${row("credentialDate", displayDate(c.issued_at))}
+        ${c.score_refreshed_at ? dateRow("credentialRefreshedLabel", c.score_refreshed_at) : ""}
+        ${dateRow("credentialDate", c.issued_at)}
         ${row("credentialNetwork", network)}
         ${row("credentialAmount", c.payment_network ? formatCredentialAmount(c) : numberText(c.amount_pi))}
         ${row("proofHashLabel", c.proof_hash, true)}
@@ -2439,8 +2451,8 @@
     if (!body || !app) return;
     const mark = (ok) => (ok ? "✓" : "✕");
     const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
-    const verifiedDate = displayDate(app.verifiedAt, true);
-    const expiresDate = displayDate(app.expiresAt, true);
+    const verifiedDate = formatLocalDateTime(app.verifiedAt);
+    const expiresDate = formatLocalDateTime(app.expiresAt);
     body.innerHTML = `
       <div class="eco-head" style="margin-bottom:8px;">
         <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
@@ -2451,8 +2463,8 @@
       </div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono">${escapeHtml(app.domain)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val ltr-num">${escapeHtml(verifiedDate)}</span></div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val ltr-num">${escapeHtml(expiresDate)}</span></div>
+      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(verifiedDate)}</span></div>
+      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(expiresDate)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(app.checks && app.checks.validationKeyOk)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(app.checks && app.checks.piSdkOk)}</span></div>

@@ -1789,12 +1789,30 @@ async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limi
   return false;
 }
 
+const OFFICIAL_PINET_APPS = Object.freeze({
+  "wallet.pinet.com": "Pi Wallet",
+  "kyc.pinet.com": "Pi KYC",
+  "chat.pinet.com": "Pi Chats",
+  "fireside.pinet.com": "Fireside Forum",
+  "brainstorm.pinet.com": "Pi Brainstorm",
+  "mine.pinet.com": "Pi Mining App",
+  "develop.pinet.com": "Pi Developer Platform",
+  "ecosystem.pinet.com": "Pi Ecosystem",
+});
+
+function getOfficialPinetAppName(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h || !Object.prototype.hasOwnProperty.call(OFFICIAL_PINET_APPS, h)) return null;
+  return OFFICIAL_PINET_APPS[h];
+}
+
 function isOfficialPiCoreDomain(hostname) {
   const h = String(hostname || "").trim().toLowerCase();
   if (!h) return false;
   return (
     h === "minepi.com" || h.endsWith(".minepi.com") ||
-    h === "pi.app" || h.endsWith(".pi.app")
+    h === "pi.app" || h.endsWith(".pi.app") ||
+    Boolean(getOfficialPinetAppName(h))
   );
 }
 
@@ -1965,11 +1983,12 @@ async function runAppAudit(rawUrlInput, env) {
     "luxswap.netlify.app": { appName: "LuxSwap — Luxury Marketplace on Pi (Testnet)", piSdkOk: true, validationKeyOk: true },
   };
   const registryHit = VERIFIED_ECOSYSTEM_REGISTRY[host] || null;
+  const officialPinetName = getOfficialPinetAppName(host);
 
   let reachable = false;
   let piSdkOk = false;
   let validationKeyOk = false;
-  let appName = registryHit ? registryHit.appName : parsed.hostname;
+  let appName = registryHit ? registryHit.appName : (officialPinetName || parsed.hostname);
   let securityHeadersOk = false;
   let fetchedHtmlText = "";
 
@@ -2003,7 +2022,8 @@ async function runAppAudit(rawUrlInput, env) {
       const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
         const cleanedTitle = decodeHtmlEntities(titleMatch[1]).slice(0, 100).trim();
-        if (cleanedTitle) appName = cleanedTitle;
+        const isGeneric = /^(pi network|loading|home|index|welcome|403|404|error|untitled)$/i.test(cleanedTitle);
+        if (cleanedTitle && !(officialPinetName && isGeneric)) appName = cleanedTitle;
       }
       securityHeadersOk = reachable;
       if (!piSdkOk && httpsOk && reachable) {
@@ -2062,7 +2082,7 @@ async function runAppAudit(rawUrlInput, env) {
     piSdkOk,
   });
 
-  const officialPiCoreDomain = isOfficialPiCoreDomain(host);
+  const officialPiCoreDomain = Boolean(httpsOk && isOfficialPiCoreDomain(host));
 
   let status = "Caution";
   if (officialPiCoreDomain) {
@@ -2074,12 +2094,12 @@ async function runAppAudit(rawUrlInput, env) {
   } else if (phishing.phishingRisk === "suspicious") {
     trustScore = Math.min(trustScore, 25);
     status = "Suspicious Link";
+  } else if (!httpsOk) {
+    status = "Unsafe (No HTTPS)";
   } else if (trustScore >= 85) {
     status = "Verified Pi App";
   } else if (trustScore >= 55) {
     status = "Partially Verified";
-  } else if (!httpsOk) {
-    status = "Unsafe (No HTTPS)";
   }
 
   const now = new Date().toISOString();
@@ -2094,7 +2114,14 @@ async function runAppAudit(rawUrlInput, env) {
     ).run();
   }
 
-  const pinetWrapperLimited = /(^|\.)pinet\.com$/i.test(host) && !registryHit && !linkedVerifiedApp && !(validationKeyOk && piSdkOk);
+  const pinetWrapperLimited = Boolean(
+    httpsOk &&
+    !officialPiCoreDomain &&
+    /(^|\.)pinet\.com$/i.test(host) &&
+    !registryHit &&
+    !linkedVerifiedApp &&
+    !(validationKeyOk && piSdkOk)
+  );
   const pinetHint = pinetWrapperLimited;
   if (pinetWrapperLimited && phishing.phishingRisk === "none") status = "PiNet Gateway (Limited Scan)";
 
@@ -2106,6 +2133,7 @@ async function runAppAudit(rawUrlInput, env) {
     linkedOwner: linkedVerifiedApp ? (linkedVerifiedApp.owner_username || null) : null,
     pinetSelfDeclared: Boolean(linkedVerifiedApp),
     appName,
+    https: httpsOk,
     httpsOk,
     reachable,
     piSdkOk,
@@ -2550,7 +2578,8 @@ async function performTechnicalAppScan(rawUrl, env) {
   const httpsOk = true;
   let piSdkOk = false;
   let validationKeyOk = false;
-  let appName = domain;
+  const officialPinetName = getOfficialPinetAppName(domain);
+  let appName = officialPinetName || domain;
 
   let pageRes = await safePublicHttpsFetch(targetUrl, { env, headers: { Accept: "text/html,*/*" } }, 6500);
   if (pageRes.blocked) {
@@ -2565,9 +2594,10 @@ async function performTechnicalAppScan(rawUrl, env) {
   }
   if (pageRes.ok && pageRes.text) {
     const titleMatch = pageRes.text.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
-    if (titleMatch && titleMatch[1] && titleMatch[1].trim()) {
+    if (titleMatch && titleMatch[1] && titleMatch[1].trim() && !(officialPinetName && /just a moment|attention required|pinet/i.test(titleMatch[1]))) {
       const cleanedTitle = decodeHtmlEntities(titleMatch[1]).slice(0, 100).trim();
-      if (cleanedTitle) appName = cleanedTitle;
+      const isGeneric = /^(pi network|loading|home|index|welcome|403|404|error|untitled)$/i.test(cleanedTitle);
+      if (cleanedTitle && !(officialPinetName && isGeneric)) appName = cleanedTitle;
     }
     if (hasPiSdkSignature(pageRes.text)) {
       piSdkOk = true;

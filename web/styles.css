@@ -2106,6 +2106,41 @@ html, body {
   font-weight: 800;
 }
 
+/* Official Pi Network Core Domain Card & External Website Note */
+.official-pi-card {
+  background:
+    radial-gradient(circle at 85% 12%, rgba(16, 185, 129, 0.2), transparent 52%),
+    linear-gradient(155deg, rgba(6, 44, 34, 0.88) 0%, rgba(11, 20, 38, 0.96) 100%) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.68) !important;
+  box-shadow: 0 14px 32px rgba(2, 6, 18, 0.62), 0 0 22px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(167, 243, 208, 0.22) !important;
+}
+
+.official-pi-badge {
+  font-weight: 800;
+}
+
+.official-pi-note {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.external-site-note {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
 /* === ProofPass v6.8.2 Instant 0ms Spinners, Padlock Shimmer & 280ms Smooth Passport Unlock === */
 .btn-spinner {
   width: 14px;

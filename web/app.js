@@ -90,6 +90,7 @@
     domain_already_verified: "domainProofAlready",
     pinet_invalid: "pinetLinkInvalid",
     pinet_conflict: "pinetLinkConflict",
+    official_pi_domain: "officialPiConnectBlockedNote",
     payment_cancelled: "toastPaymentCancelled",
     payment_mismatch: "errPaymentMismatch",
   };
@@ -1905,6 +1906,23 @@
       return;
     }
 
+    const isOfficialPiCore = Boolean(a.official_pi_domain || data.official_pi_domain || a.officialPiDomain);
+    if (isOfficialPiCore) {
+      area.innerHTML = `
+        <div class="glass-card official-pi-card">
+          <div class="eco-head" style="margin-bottom:8px;flex-wrap:wrap;">
+            <span class="pill pill-net official-pi-badge">✓ ${escapeHtml(t("officialPiDomainBadge"))}</span>
+            <span class="pill pill-net ltr-num">${numberText(100)} / ${numberText(100)}</span>
+          </div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
+          <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(domainLabel)}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk !== false)}</span></div>
+          <div class="official-pi-note">✓ ${escapeHtml(t("officialPiDomainNote"))}</div>
+        </div>
+      `;
+      return;
+    }
+
     const isPinetLimited = Boolean(
       a.pinetWrapperLimited || (a.pinetHint && !a.linkedDomain && score < 85)
     );
@@ -1935,7 +1953,11 @@
       }
     }
     const existingCert = serverUserCert || (targetDomain ? findUserDomainCertificate(targetDomain) : null);
-    const certActionHtml = state.authenticated && targetDomain && !isPinetLimited
+    const hasPiAppSignals = Boolean(a.validationKeyOk || a.piSdkOk || a.registryVerified || a.linkedDomain || existingCert);
+    const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals
+      ? `<div class="external-site-note">ℹ ${escapeHtml(t("externalSiteNotPiAppNote"))}</div>`
+      : "";
+    const certActionHtml = state.authenticated && targetDomain && !isPinetLimited && hasPiAppSignals
       ? (existingCert
         ? `<div class="cert-action-row">
             <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(existingCert.id))}" data-open-credential="${escapeHtml(existingCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
@@ -1955,6 +1977,7 @@
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${pinetCheckVal(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${pinetCheckVal(a.piSdkOk)}</span></div>
         ${pinetNoticeHtml}
+        ${externalSiteNoteHtml}
         ${certActionHtml}
       </div>
     `;
@@ -2056,6 +2079,18 @@
       box.innerHTML = `<p class="muted-note" style="color:#fda4af;">${escapeHtml(t(data?.messageKey || "domainScanError"))}</p>`;
       return;
     }
+    if (data.official_pi_domain || data.officialPiDomain) {
+      box.innerHTML = `
+        <div class="eco-head" style="margin-bottom:6px;flex-wrap:wrap;">
+          <strong>${escapeHtml(formatDisplayAppName(data.domain, data.appName))}</strong>
+          <span class="pill pill-net official-pi-badge">✓ ${escapeHtml(t("officialPiDomainBadge"))}</span>
+        </div>
+        <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(data.domain || "")}</span></div>
+        <div class="official-pi-note">ℹ ${escapeHtml(t("officialPiConnectBlockedNote"))}</div>
+      `;
+      return;
+    }
+
     const mark = (ok) => (ok ? "✓" : "✕");
     const summary = String(t("checksPassedSummary")).replace("{n}", numberText(data.checksPassed || 0));
     const pinetHintHtml = data.pinetHint && !data.allChecksPassed

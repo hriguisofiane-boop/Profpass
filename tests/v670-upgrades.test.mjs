@@ -261,7 +261,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -535,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.ok(indexHtml.includes('?v=6.8.6-testnet'), "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.7-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -693,6 +693,7 @@ try {
     "phishingHighTitle", "phishingHighBanner", "btnSharePhishingWarning", "attestationModalTitle",
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
+    "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -1147,7 +1148,95 @@ try {
 
   console.log("PASS V682-9: Instant 0ms Pi login feedback, silent haptic unlock, clean error reset, action spinners, local cert timestamps & Verify duplicate guard");
 
-  console.log("\nALL V6.8.2 UPGRADE, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 10. OFFICIAL PI CORE DOMAINS, SMART STAMP GATING & HTML ENTITY TITLE DECODING
+  // =========================================================================
+  // 10a. Official Pi core domain https://minepi.com/ + HTML entity decoding in <title>
+  appFixtures.set("minepi.com", {
+    title: "Pi Network — Community &amp; Developer &#8212; &#x2605; &quot;Core&quot; &apos;Hub&apos;",
+    hasValidationKey: false,
+    hasPiSdk: false,
+  });
+  appFixtures.set("pi.app", {
+    title: "Pi App Hub",
+    hasValidationKey: false,
+    hasPiSdk: false,
+  });
+  appFixtures.set("thirdparty999.pinet.com", {
+    title: "Third Party App",
+    hasValidationKey: false,
+    hasPiSdk: false,
+  });
+  appFixtures.set("external-blog.example.org", {
+    title: "News &amp; Updates &lt;script&gt;alert(1)&lt;/script&gt;",
+    hasValidationKey: false,
+    hasPiSdk: false,
+  });
+
+  const minepiAudit = await req("/api/v1/audit-app", { token: token1, body: { url: "https://minepi.com/" } });
+  assert.equal(minepiAudit.status, 200);
+  assert.equal(minepiAudit.data.official_pi_domain, true);
+  assert.equal(minepiAudit.data.trustScore, 100);
+  assert.equal(minepiAudit.data.trust_score, 100);
+  assert.equal(minepiAudit.data.phishingRisk, "none");
+  assert.ok(minepiAudit.data.appName.includes("Community & Developer — ★ \"Core\" 'Hub'"), `Expected decoded title, got: ${minepiAudit.data.appName}`);
+  assert.ok(!minepiAudit.data.appName.includes("&amp;"), "Raw &amp; entity must be decoded");
+
+  // pi.app is also official core domain, whereas *.pinet.com stays on PiNet Gateway Limited Scan
+  const piAppAudit = await req("/api/v1/audit-app", { body: { url: "https://pi.app" } });
+  assert.equal(piAppAudit.data.official_pi_domain, true);
+  assert.equal(piAppAudit.data.trust_score, 100);
+
+  const pinetThirdPartyAudit = await req("/api/v1/audit-app", { body: { url: "https://thirdparty999.pinet.com" } });
+  assert.equal(pinetThirdPartyAudit.data.official_pi_domain, false, "*.pinet.com must NOT be treated as official Pi core domain");
+  assert.equal(pinetThirdPartyAudit.data.pinetWrapperLimited, true, "*.pinet.com must remain on PiNet Gateway Limited Scan");
+
+  // Verify tab UI for https://minepi.com/ (signed in): green Official Pi Network Domain badge, 100/100, NO red X, NO stamp button
+  const scanUi = makeSandbox({ navLang: "ar-SA" });
+  scanUi.hooks.state.authenticated = true;
+  scanUi.hooks.state.sessionToken = token1;
+  scanUi.hooks.renderAppAuditResult(minepiAudit.data, scanUi.nodes.verifyResultArea);
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("official-pi-card"));
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("✓ نطاق رسمي لشبكة باي"));
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("100 / 100"));
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("audit-mark-fail"), "Official Pi domain must never show red X marks");
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Official Pi domain must hide Stamp CTA");
+
+  // Ecosystem Connect App scan & challenge for https://minepi.com/
+  const minepiConnectScan = await req("/api/v1/apps/scan", { body: { url: "https://minepi.com/" } });
+  assert.equal(minepiConnectScan.status, 200);
+  assert.equal(minepiConnectScan.data.official_pi_domain, true);
+  assert.equal(minepiConnectScan.data.canProveOwnership, false);
+  assert.ok(minepiConnectScan.data.appName.includes("Community & Developer"));
+  scanUi.hooks.state.connectScan = minepiConnectScan.data;
+  scanUi.hooks.renderConnectScanResult(minepiConnectScan.data);
+  assert.ok(scanUi.nodes.connectScanResult.innerHTML.includes("لا يمكن ربط أو المطالبة بنطاقات شبكة باي الرسمية"));
+  assert.ok(!scanUi.nodes.connectScanResult.innerHTML.includes("btnStartOwnership"));
+
+  const minepiChallenge = await req("/api/v1/apps/challenge", { token: token1, body: { url: "https://minepi.com/" } });
+  assert.equal(minepiChallenge.status, 403);
+  assert.equal(minepiChallenge.data.errorCode, "official_pi_domain");
+
+  // 10b. External non-Pi website hides Stamp button & shows localized external note + safe XSS escaping after entity decoding
+  const extAudit = await req("/api/v1/audit-app", { token: token1, body: { url: "https://external-blog.example.org" } });
+  assert.equal(extAudit.status, 200);
+  assert.equal(extAudit.data.official_pi_domain, false);
+  assert.equal(extAudit.data.validationKeyOk, false);
+  assert.equal(extAudit.data.piSdkOk, false);
+  assert.equal(extAudit.data.appName, "News & Updates <script>alert(1)</script>");
+  scanUi.hooks.renderAppAuditResult(extAudit.data, scanUi.nodes.verifyResultArea);
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("external-site-note"), "External site must show localized external website note");
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("موقع ويب خارجي — ليس تطبيق باي مدمج"));
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "External non-Pi site must hide paid Stamp CTA");
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("<script>alert(1)</script>"), "Decoded HTML entities must remain safely escaped on render (zero XSS)");
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+  // Genuine Pi app (with Pi SDK / validation-key.txt) STILL shows Stamp CTA for authenticated user
+  scanUi.hooks.renderAppAuditResult(legitRes.data, scanUi.nodes.verifyResultArea);
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash.example.app"'), "Genuine Pi app must keep Stamp CTA");
+  console.log("PASS V687-10: Official Pi core domains, smart stamp CTA gating, HTML entity title decoding & XSS-safe render");
+
+  console.log("\nALL V6.8.7 UPGRADE, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

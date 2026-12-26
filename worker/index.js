@@ -1789,14 +1789,67 @@ async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limi
   return false;
 }
 
-function isOfficialPiDomain(hostname) {
+function isOfficialPiCoreDomain(hostname) {
   const h = String(hostname || "").trim().toLowerCase();
   if (!h) return false;
   return (
     h === "minepi.com" || h.endsWith(".minepi.com") ||
-    h === "pinet.com" || h.endsWith(".pinet.com") ||
     h === "pi.app" || h.endsWith(".pi.app")
   );
+}
+
+function isOfficialPiDomain(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h) return false;
+  return (
+    isOfficialPiCoreDomain(h) ||
+    h === "pinet.com" || h.endsWith(".pinet.com")
+  );
+}
+
+const NAMED_HTML_ENTITIES = {
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+};
+
+function decodeHtmlEntities(input) {
+  const raw = String(input || "");
+  if (!raw || !raw.includes("&")) return raw.replace(/\s+/g, " ").trim();
+  const decoded = raw.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, body) => {
+    const lower = body.toLowerCase();
+    if (lower[0] === "#") {
+      const cp = lower[1] === "x"
+        ? Number.parseInt(lower.slice(2), 16)
+        : Number.parseInt(lower.slice(1), 10);
+      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        return match;
+      }
+      if (cp < 0x20 && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return "";
+      try {
+        return String.fromCodePoint(cp);
+      } catch (_) {
+        return match;
+      }
+    }
+    return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, lower)
+      ? NAMED_HTML_ENTITIES[lower]
+      : match;
+  });
+  return decoded.replace(/\s+/g, " ").trim();
 }
 
 function detectPassphraseHarvestingHtml(html) {
@@ -1947,9 +2000,10 @@ async function runAppAudit(rawUrlInput, env) {
     if (htmlRes.text) {
       fetchedHtmlText = htmlRes.text;
       piSdkOk = hasPiSdkSignature(htmlRes.text);
-      const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
+      const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
-        appName = titleMatch[1].trim();
+        const cleanedTitle = decodeHtmlEntities(titleMatch[1]).slice(0, 100).trim();
+        if (cleanedTitle) appName = cleanedTitle;
       }
       securityHeadersOk = reachable;
       if (!piSdkOk && httpsOk && reachable) {
@@ -2008,8 +2062,13 @@ async function runAppAudit(rawUrlInput, env) {
     piSdkOk,
   });
 
+  const officialPiCoreDomain = isOfficialPiCoreDomain(host);
+
   let status = "Caution";
-  if (phishing.phishingRisk === "high") {
+  if (officialPiCoreDomain) {
+    trustScore = 100;
+    status = "Official Pi Network Domain";
+  } else if (phishing.phishingRisk === "high") {
     trustScore = 0;
     status = "High Phishing Risk";
   } else if (phishing.phishingRisk === "suspicious") {
@@ -2054,11 +2113,14 @@ async function runAppAudit(rawUrlInput, env) {
     securityHeadersOk,
     registryVerified: Boolean(registryHit || linkedVerifiedApp),
     trustScore,
+    trust_score: trustScore,
     pinetHint,
     pinetWrapperLimited,
     phishingRisk: phishing.phishingRisk,
     phishingReasons: phishing.phishingReasons,
     isOfficialPiDomain: phishing.isOfficialPiDomain,
+    official_pi_domain: officialPiCoreDomain,
+    officialPiDomain: officialPiCoreDomain,
     status,
     checkedAt: now,
   };
@@ -2502,9 +2564,10 @@ async function performTechnicalAppScan(rawUrl, env) {
     if (rootRes.ok && rootRes.text) pageRes = rootRes;
   }
   if (pageRes.ok && pageRes.text) {
-    const titleMatch = pageRes.text.match(/<title[^>]*>([^<]{1,80})<\/title>/i);
+    const titleMatch = pageRes.text.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
     if (titleMatch && titleMatch[1] && titleMatch[1].trim()) {
-      appName = titleMatch[1].trim();
+      const cleanedTitle = decodeHtmlEntities(titleMatch[1]).slice(0, 100).trim();
+      if (cleanedTitle) appName = cleanedTitle;
     }
     if (hasPiSdkSignature(pageRes.text)) {
       piSdkOk = true;
@@ -2521,9 +2584,10 @@ async function performTechnicalAppScan(rawUrl, env) {
     validationKeyOk = true;
   }
 
+  const officialPiCoreDomain = isOfficialPiCoreDomain(domain);
   const checksPassed = (httpsOk ? 1 : 0) + (validationKeyOk ? 1 : 0) + (piSdkOk ? 1 : 0);
-  const allChecksPassed = checksPassed === 3;
-  const trustScore = (httpsOk ? 34 : 0) + (validationKeyOk ? 33 : 0) + (piSdkOk ? 33 : 0);
+  const allChecksPassed = officialPiCoreDomain ? false : checksPassed === 3;
+  const trustScore = officialPiCoreDomain ? 100 : ((httpsOk ? 34 : 0) + (validationKeyOk ? 33 : 0) + (piSdkOk ? 33 : 0));
 
   const pinetHint = /(^|\.)pinet\.com$/i.test(domain);
 
@@ -2540,9 +2604,12 @@ async function performTechnicalAppScan(rawUrl, env) {
     checksTotal: 3,
     allChecksPassed,
     trustScore,
+    trust_score: trustScore,
     pinetHint,
-    status: "pending_ownership",
-    canProveOwnership: allChecksPassed,
+    official_pi_domain: officialPiCoreDomain,
+    officialPiDomain: officialPiCoreDomain,
+    status: officialPiCoreDomain ? "official_pi_domain" : "pending_ownership",
+    canProveOwnership: !officialPiCoreDomain && allChecksPassed,
   };
 }
 
@@ -2681,6 +2748,14 @@ async function handleAppConnectChallenge(request, env, rlHeaders) {
   const renew = body.renew === true;
   const norm = normalizePublicHttpsUrl(body.url || body.domain);
   if (!norm.ok) return jsonResponse({ ok: false, error: norm.error }, norm.status, rlHeaders);
+  if (isOfficialPiCoreDomain(norm.domain)) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "official_pi_domain",
+      official_pi_domain: true,
+      error: "Official Pi Network core domains cannot be claimed as third-party developer apps.",
+    }, 403, rlHeaders);
+  }
   const existing = await env.DB.prepare(
     "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
   ).bind(norm.domain, cfg.network).first();

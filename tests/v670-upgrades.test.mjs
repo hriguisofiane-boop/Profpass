@@ -1234,7 +1234,68 @@ try {
   // Genuine Pi app (with Pi SDK / validation-key.txt) STILL shows Stamp CTA for authenticated user
   scanUi.hooks.renderAppAuditResult(legitRes.data, scanUi.nodes.verifyResultArea);
   assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash.example.app"'), "Genuine Pi app must keep Stamp CTA");
-  console.log("PASS V687-10: Official Pi core domains, smart stamp CTA gating, HTML entity title decoding & XSS-safe render");
+
+  // 10c. Exact 8 official Pi Core Team *.pinet.com apps (HTTPS only) vs non-HTTPS & third-party *.pinet.com apps
+  const officialPinetExpected = [
+    ["wallet.pinet.com", "Pi Wallet"],
+    ["kyc.pinet.com", "Pi KYC"],
+    ["chat.pinet.com", "Pi Chats"],
+    ["fireside.pinet.com", "Fireside Forum"],
+    ["brainstorm.pinet.com", "Pi Brainstorm"],
+    ["mine.pinet.com", "Pi Mining App"],
+    ["develop.pinet.com", "Pi Developer Platform"],
+    ["ecosystem.pinet.com", "Pi Ecosystem"],
+  ];
+  for (const [host, expectedName] of officialPinetExpected) {
+    appFixtures.set(host, { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+    const res = await req("/api/v1/audit-app", { token: token1, body: { url: `https://${host}` } });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.official_pi_domain, true, `${host} must be recognized as official Pi Core Team app`);
+    assert.equal(res.data.trust_score, 100);
+    assert.equal(res.data.trustScore, 100);
+    assert.equal(res.data.https, true);
+    assert.equal(res.data.httpsOk, true);
+    assert.equal(res.data.pinetWrapperLimited, false);
+    assert.equal(res.data.appName, expectedName, `Generic PiNet title must fall back to official name ${expectedName}`);
+  }
+
+  // Verify UI renders green .official-pi-card (100/100, no Stamp CTA) for https://wallet.pinet.com
+  const walletHttpsRes = await req("/api/v1/audit-app", { token: token1, body: { url: "https://wallet.pinet.com" } });
+  scanUi.hooks.renderAppAuditResult(walletHttpsRes.data, scanUi.nodes.verifyResultArea);
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("official-pi-card"));
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("Pi Wallet"));
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="));
+
+  // Ecosystem Connect App blocks claiming https://kyc.pinet.com as a third-party app
+  const kycConnectScan = await req("/api/v1/apps/scan", { body: { url: "https://kyc.pinet.com" } });
+  assert.equal(kycConnectScan.status, 200);
+  assert.equal(kycConnectScan.data.official_pi_domain, true);
+  assert.equal(kycConnectScan.data.canProveOwnership, false);
+  assert.equal(kycConnectScan.data.appName, "Pi KYC");
+  const kycChallenge = await req("/api/v1/apps/challenge", { token: token1, body: { url: "https://kyc.pinet.com" } });
+  assert.equal(kycChallenge.status, 403);
+  assert.equal(kycChallenge.data.errorCode, "official_pi_domain");
+
+  // Security rule: http://wallet.pinet.com (non-HTTPS) MUST NOT get official_pi_domain:true or 100/100
+  const walletHttpRes = await req("/api/v1/audit-app", { body: { url: "http://wallet.pinet.com" } });
+  assert.equal(walletHttpRes.status, 200);
+  assert.equal(walletHttpRes.data.https, false);
+  assert.equal(walletHttpRes.data.httpsOk, false);
+  assert.equal(walletHttpRes.data.official_pi_domain, false, "Non-HTTPS http://wallet.pinet.com must NOT be marked official_pi_domain");
+  assert.ok(walletHttpRes.data.trustScore < 100 && walletHttpRes.data.trust_score < 100, "Non-HTTPS http://wallet.pinet.com must NOT score 100/100");
+  assert.equal(walletHttpRes.data.status, "Unsafe (No HTTPS)");
+
+  // Third-party *.pinet.com protection: livenow2769.pinet.com and unlinked third-party *.pinet.com are NEVER official_pi_domain
+  const livenowPinetRes = await req("/api/v1/audit-app", { body: { url: "https://livenow2769.pinet.com" } });
+  assert.equal(livenowPinetRes.status, 200);
+  assert.equal(livenowPinetRes.data.official_pi_domain, false, "livenow2769.pinet.com must NEVER be marked official_pi_domain");
+  appFixtures.set("devshop4242.pinet.com", { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+  const devShopPinetRes = await req("/api/v1/audit-app", { body: { url: "https://devshop4242.pinet.com" } });
+  assert.equal(devShopPinetRes.data.official_pi_domain, false);
+  assert.equal(devShopPinetRes.data.pinetWrapperLimited, true);
+  assert.equal(devShopPinetRes.data.status, "PiNet Gateway (Limited Scan)");
+
+  console.log("PASS V687-10: Official Pi core domains (+ exact 8 PiNet apps, HTTPS guard), smart stamp CTA gating, HTML entity title decoding & XSS-safe render");
 
   console.log("\nALL V6.8.7 UPGRADE, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {

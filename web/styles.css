@@ -2149,6 +2149,61 @@ html, body {
   gap: 14px;
 }
 
+.passport-card-app-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding: 2px 2px 4px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.passport-card-app-selector::-webkit-scrollbar {
+  display: none;
+}
+
+.passport-card-app-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.passport-card-app-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.65);
+  flex-shrink: 0;
+}
+
+.passport-card-app-pill.active {
+  border-color: rgba(52, 211, 153, 0.78);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(34, 211, 238, 0.2));
+  color: #ecfeff;
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.22);
+}
+
+.passport-card-app-pill.active .passport-card-app-pill-dot {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
 .passport-card-preview-frame {
   border-radius: 14px;
   overflow: hidden;

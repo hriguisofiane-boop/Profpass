@@ -217,6 +217,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     attestationModalTitle: makeEl("attestationModalTitle"),
     attestationModalBody: makeEl("attestationModalBody"),
     passportCardModal: makeEl("passportCardModal"),
+    passportCardAppSelector: makeEl("passportCardAppSelector"),
     passportCardPreviewImg: makeEl("passportCardPreviewImg"),
     btnDownloadPassportPng: makeEl("btnDownloadPassportPng"),
     btnSharePassportLinkFallback: makeEl("btnSharePassportLinkFallback"),
@@ -276,7 +277,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -550,7 +551,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.18-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.19-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1553,7 +1554,7 @@ try {
   assert.ok(pngCard.dataUrl.startsWith("data:image/png;base64,"));
   assert.equal(pngCard.publicHost, "proofpass5829.pinet.com");
   assert.equal(pngCard.shareUrl, "https://proofpass5829.pinet.com/?verify=Pepe08087");
-  assert.match(pngCard.dateStamp, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(pngCard.dateStamp, /^\d{4}-\d{2}-\d{2} • \d{2}:\d{2}$/);
   assert.ok(qrRectCount > 100, `Expected scannable QR modules drawn on canvas, got ${qrRectCount}`);
   assert.ok(drawnTexts.some((s) => s.includes("@Pepe08087")));
   assert.ok(drawnTexts.some((s) => s.includes("PP-8087-PI")));
@@ -1976,7 +1977,187 @@ try {
 
   console.log("PASS V6819-16: Universal same-origin Pi SDK bootstrap script fallback scan, cross-origin/SSRF blocking & strict anti-phishing 0/100 priority verified");
 
-  console.log("\nALL V6.8.18 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 17. SHAREABLE PASSPORT PNG CARD: UNIFIED TIMESTAMP, VERIFIED-APP STRIP & MULTI-APP SELECTOR PILLS
+  // =========================================================================
+  let cardRenderCounter = 0;
+  const showcaseSb = makeSandbox({ navLang: "en-US" });
+  vm.runInContext(qrCode, showcaseSb.sb);
+  const scDrawn = [];
+  const scEntries = [];
+  showcaseSb.sb.Path2D = function MockPath2D(d) { this.d = d; };
+  const scCtx = {
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arcTo() {},
+    bezierCurveTo() {},
+    arc() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    clip() {},
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    setLineDash() {},
+    measureText: (txt) => ({ width: String(txt || "").length * 9 }),
+    fillText(txt, x, y) { scDrawn.push(String(txt || "")); scEntries.push({ txt: String(txt || ""), x, y, font: String(this.font || "") }); },
+  };
+  showcaseSb.sb.document.createElement = (tag) => {
+    if (tag !== "canvas") return {};
+    const seq = ++cardRenderCounter;
+    return {
+      width: 0,
+      height: 0,
+      getContext: () => scCtx,
+      toDataURL: () => `data:image/png;base64,CARD_SEQ_${seq}`,
+      toBlob: (cb) => cb(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })),
+    };
+  };
+  showcaseSb.sb.window.location = {
+    hostname: "proofpass5029.pinet.com",
+    origin: "https://proofpass5029.pinet.com",
+    search: "",
+  };
+  showcaseSb.sb.window.PROOFPASS_NET = { isMainnet: false, network: "pi-testnet" };
+  showcaseSb.hooks.state.authenticated = true;
+  showcaseSb.hooks.state.passport = {
+    username: "Pepe08087",
+    passportId: "PP-8087-PI",
+    verified: true,
+    trustScore: 95,
+    trustScoreDetails: { domainBonus: 5, nodeBonus: 5, total: 95 },
+    verifiedAppsCount: 2,
+  };
+
+  // (a) + (b0): 0 ownership-verified apps (even when pending_ownership / expired apps exist) ->
+  //     footer uses YYYY-MM-DD • HH:MM, strip is omitted, selector row is hidden
+  const futureExpCard = new Date(Date.now() + 86_400_000 * 30).toISOString();
+  const pastExpCard = new Date(Date.now() - 86_400_000).toISOString();
+  showcaseSb.hooks.state.myApps = [
+    { domain: "unverified-pending.example.app", appName: "PendingApp", status: "pending_ownership", verified: false },
+    { domain: "expired-old.example.app", appName: "ExpiredApp", status: "verified", verified: true, expiresAt: pastExpCard },
+  ];
+  scDrawn.length = 0;
+  scEntries.length = 0;
+  const zeroAppsCard = await showcaseSb.hooks.generatePassportCardPng(showcaseSb.hooks.state.passport);
+  assert.match(zeroAppsCard.dateStamp, /^\d{4}-\d{2}-\d{2} • \d{2}:\d{2}$/, "Footer timestamp must use YYYY-MM-DD • HH:MM");
+  assert.ok(!/[\u0660-\u0669\u06F0-\u06F9]/.test(zeroAppsCard.dateStamp), "Footer timestamp must use Latin 0-9 digits");
+  assert.ok(scDrawn.includes(zeroAppsCard.dateStamp), "Footer YYYY-MM-DD • HH:MM must be rendered on canvas");
+  assert.equal(zeroAppsCard.featuredApp, null, "0 verified apps must omit featured app strip");
+  assert.equal(zeroAppsCard.verifiedApps.length, 0);
+  assert.ok(!scDrawn.some((s) => s.includes("unverified-pending.example.app") || s.includes("expired-old.example.app")), "Unverified or expired apps must NEVER appear on card");
+  const zeroFooterEntry = scEntries.find((e) => e.txt === zeroAppsCard.dateStamp);
+  assert.equal(zeroFooterEntry?.y, 668, "0 verified apps must keep original footer layout y=668");
+
+  showcaseSb.hooks.openPassportCardPreviewModal(zeroAppsCard, () => {}, showcaseSb.hooks.state.passport);
+  assert.equal(showcaseSb.nodes.passportCardAppSelector.classList.contains("hidden"), true, "Selector row must be hidden for 0 verified apps");
+  assert.equal(showcaseSb.nodes.passportCardAppSelector.innerHTML, "");
+
+  // (b1): 1 ownership-verified app -> strip drawn with short name & preferred PiNet host, no +1 badge, selector still hidden
+  showcaseSb.hooks.state.myApps = [
+    {
+      domain: "live-now-mainnet.hriguisofiane.workers.dev",
+      pinetDomain: "livenow2769.pinet.com",
+      appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)",
+      status: "verified",
+      verified: true,
+      expiresAt: futureExpCard,
+    },
+  ];
+  scDrawn.length = 0;
+  scEntries.length = 0;
+  const oneAppCard = await showcaseSb.hooks.generatePassportCardPng(showcaseSb.hooks.state.passport);
+  assert.equal(oneAppCard.verifiedApps.length, 1);
+  assert.equal(oneAppCard.featuredApp.shortName, "LIVE NOW");
+  assert.equal(oneAppCard.featuredApp.displayHost, "livenow2769.pinet.com");
+  assert.ok(scDrawn.some((s) => s.includes("LIVE NOW")), "Strip must render short brand name LIVE NOW");
+  assert.ok(scDrawn.some((s) => s.includes("livenow2769.pinet.com")), "Strip must prefer linked pinet_url hostname");
+  assert.ok(!scDrawn.some((s) => s.includes("workers.dev")), "Strip must NOT leak workers.dev when pinet hostname exists");
+  assert.ok(!scDrawn.some((s) => /\+\d+/.test(s)), "Strip must NOT render any +1/+2 count badge");
+  const oneAppFooterEntry = scEntries.find((e) => e.txt === oneAppCard.dateStamp);
+  assert.equal(oneAppFooterEntry?.y, 690, "1+ verified app must shift footer cleanly below strip");
+
+  showcaseSb.hooks.openPassportCardPreviewModal(oneAppCard, () => {}, showcaseSb.hooks.state.passport);
+  assert.equal(showcaseSb.nodes.passportCardAppSelector.classList.contains("hidden"), true, "Selector row must remain hidden for 1 verified app");
+
+  // (b2) + (c): 2+ ownership-verified apps -> strip has NO +1 badge, selector row is VISIBLE,
+  //     and switching pills immediately re-renders preview + updates Download Card href
+  showcaseSb.hooks.state.myApps = [
+    {
+      domain: "live-now-mainnet.hriguisofiane.workers.dev",
+      pinet_url: "https://livenow2769.pinet.com",
+      appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)",
+      status: "verified",
+      verified: true,
+      expiresAt: futureExpCard,
+    },
+    {
+      domain: "zonedash-testnet.pages.dev",
+      appName: "ZoneDash — لعبة احتلال المساحات",
+      status: "verified",
+      verified: true,
+      expiresAt: futureExpCard,
+    },
+    {
+      domain: "luxswap-mainnet.netlify.app",
+      appName: "LuxSwap | Luxury Marketplace",
+      status: "verified",
+      verified: true,
+      expiresAt: futureExpCard,
+    },
+  ];
+  scDrawn.length = 0;
+  const multiAppCard1 = await showcaseSb.hooks.generatePassportCardPng(showcaseSb.hooks.state.passport);
+  assert.equal(multiAppCard1.verifiedApps.length, 3);
+  assert.equal(multiAppCard1.featuredApp.shortName, "LIVE NOW");
+  assert.equal(multiAppCard1.featuredApp.displayHost, "livenow2769.pinet.com");
+  assert.ok(!scDrawn.some((s) => /\+\d+/.test(s)), "Multi-app card strip must NEVER show +1 / +2 suffix");
+
+  showcaseSb.hooks.openPassportCardPreviewModal(multiAppCard1, () => {}, showcaseSb.hooks.state.passport);
+  assert.equal(showcaseSb.nodes.passportCardAppSelector.classList.contains("hidden"), false, "Selector row must be visible for 2+ verified apps");
+  assert.ok(showcaseSb.nodes.passportCardAppSelector.innerHTML.includes("LIVE NOW"));
+  assert.ok(showcaseSb.nodes.passportCardAppSelector.innerHTML.includes("ZoneDash"));
+  assert.ok(showcaseSb.nodes.passportCardAppSelector.innerHTML.includes("LuxSwap"));
+  assert.equal(showcaseSb.nodes.passportCardPreviewImg.src, multiAppCard1.dataUrl);
+  assert.equal(showcaseSb.nodes.btnDownloadPassportPng.href, multiAppCard1.dataUrl);
+
+  // Switch pill to ZoneDash via selectPassportCardApp -> preview & download link immediately update
+  scDrawn.length = 0;
+  const switchedCard = await showcaseSb.hooks.selectPassportCardApp("zonedash-testnet.pages.dev");
+  assert.equal(switchedCard.featuredApp.shortName, "ZoneDash");
+  assert.equal(switchedCard.featuredApp.displayHost, "zonedash-testnet.pages.dev");
+  assert.notEqual(switchedCard.dataUrl, multiAppCard1.dataUrl, "Switching pill must re-render PNG preview");
+  assert.equal(showcaseSb.nodes.passportCardPreviewImg.src, switchedCard.dataUrl, "Preview img src must update immediately");
+  assert.equal(showcaseSb.nodes.btnDownloadPassportPng.href, switchedCard.dataUrl, "Download Card href must save exact previewed card");
+  assert.ok(scDrawn.some((s) => s.includes("ZoneDash")), "Re-rendered card must feature ZoneDash");
+  assert.ok(scDrawn.some((s) => s.includes("zonedash-testnet.pages.dev")), "Re-rendered card must feature ZoneDash canonical host");
+  assert.ok(!scDrawn.some((s) => /\+\d+/.test(s)), "Switched card strip must NEVER include +1 / +2 count badge");
+  assert.ok(
+    showcaseSb.nodes.passportCardAppSelector.innerHTML.includes('class="passport-card-app-pill active" role="tab" aria-selected="true" data-card-app-domain="zonedash-testnet.pages.dev"'),
+    "Active pill must switch to ZoneDash"
+  );
+
+  // Also verify delegated click handler on #passportCardAppSelector switches to LuxSwap
+  scDrawn.length = 0;
+  showcaseSb.nodes.passportCardAppSelector.onclick({
+    target: {
+      closest: (sel) => (sel === "[data-card-app-domain]" ? { getAttribute: () => "luxswap-mainnet.netlify.app" } : null),
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(scDrawn.some((s) => s.includes("LuxSwap")), "Delegated click on pill must re-render card with LuxSwap");
+  assert.ok(scDrawn.some((s) => s.includes("luxswap-mainnet.netlify.app")));
+  assert.ok(indexHtml.includes('id="passportCardAppSelector"'), "web/index.html must include #passportCardAppSelector");
+
+  console.log("PASS V6819-17: Passport PNG Card unified YYYY-MM-DD • HH:MM footer, verified-app showcase strip (no +N badge) & multi-app selector pills verified");
+
+  console.log("\nALL V6.8.19 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

@@ -2184,6 +2184,11 @@ html, body {
   text-decoration: none;
 }
 
+.passport-card-modal-actions a.is-busy {
+  pointer-events: none;
+  opacity: 0.72;
+}
+
 /* === ProofPass v6.8.2 Instant 0ms Spinners, Padlock Shimmer & 280ms Smooth Passport Unlock === */
 .btn-spinner {
   width: 14px;

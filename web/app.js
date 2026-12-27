@@ -1235,17 +1235,7 @@
     ctx.fillText(dateStamp, W - 72, 594);
 
     const dataUrl = canvas.toDataURL("image/png");
-    let blob = null;
-    if (typeof canvas.toBlob === "function") {
-      blob = await new Promise((resolve) => {
-        try {
-          canvas.toBlob((b) => resolve(b || null), "image/png");
-        } catch (_) {
-          resolve(null);
-        }
-      });
-    }
-    if (!blob) blob = dataUrlToBlob(dataUrl);
+    const blob = dataUrlToBlob(dataUrl);
     let file = null;
     if (blob && typeof File === "function") {
       try {
@@ -1254,6 +1244,58 @@
     }
 
     return { dataUrl, blob, file, filename, width: W, height: H, shareUrl, publicHost, dateStamp };
+  }
+
+  function triggerAnchorDownload(href, filename) {
+    if (!href || typeof document === "undefined" || typeof document.createElement !== "function") return false;
+    const temp = document.createElement("a");
+    temp.href = href;
+    if (filename) temp.setAttribute?.("download", filename);
+    temp.rel = "noopener noreferrer";
+    if (temp.style) temp.style.display = "none";
+    const body = document.body;
+    if (body && typeof body.appendChild === "function") body.appendChild(temp);
+    if (typeof temp.click === "function") temp.click();
+    if (body && typeof body.removeChild === "function") body.removeChild(temp);
+    return true;
+  }
+
+  async function downloadPassportCardViaHttps(cardResult, buttonEl) {
+    if (!cardResult || !cardResult.dataUrl) return { ok: false };
+    const safeFilename = cardResult.filename || "proofpass-card.png";
+    if (buttonEl && buttonEl.dataset?.downloading === "1") return { ok: false, busy: true };
+    if (buttonEl && buttonEl.dataset) buttonEl.dataset.downloading = "1";
+    if (buttonEl) {
+      buttonEl.setAttribute?.("aria-disabled", "true");
+      setButtonBusy(buttonEl, true, t("btnDownloadCardPng"));
+    }
+    try {
+      const res = await fetch("/api/v1/passport/card-prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ png_base64: cardResult.dataUrl, filename: safeFilename }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok && data.download_path) {
+        const origin = (typeof window !== "undefined" && window.location && window.location.origin && window.location.origin !== "null")
+          ? window.location.origin
+          : getPublicShareOrigin();
+        const downloadUrl = `${origin}${data.download_path}`;
+        triggerAnchorDownload(downloadUrl, data.filename || safeFilename);
+        return { ok: true, downloadUrl, download_path: data.download_path };
+      }
+      throw new Error("prepare_failed");
+    } catch (_) {
+      triggerAnchorDownload(cardResult.dataUrl, safeFilename);
+      showToast(t("passportCardLongPressHint"), 3800);
+      return { ok: false, fallback: true };
+    } finally {
+      if (buttonEl && buttonEl.dataset) delete buttonEl.dataset.downloading;
+      if (buttonEl) {
+        buttonEl.removeAttribute?.("aria-disabled");
+        setButtonBusy(buttonEl, false, t("btnDownloadCardPng"));
+      }
+    }
   }
 
   function openPassportCardPreviewModal(cardResult, onShareLinkFallback) {
@@ -1267,6 +1309,10 @@
     if (dl && cardResult?.dataUrl) {
       dl.href = cardResult.dataUrl;
       dl.setAttribute?.("download", cardResult.filename || "proofpass-passport.png");
+      dl.onclick = (ev) => {
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        void downloadPassportCardViaHttps(cardResult, dl);
+      };
     }
     if (shareLinkBtn && typeof onShareLinkFallback === "function") {
       shareLinkBtn.onclick = () => {

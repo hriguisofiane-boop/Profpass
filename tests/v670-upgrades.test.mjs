@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.11-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.12-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1552,9 +1552,60 @@ try {
   assert.equal(cardSb.nodes.passportCardPreviewImg.src, pngCard.dataUrl);
   assert.equal(cardSb.nodes.btnDownloadPassportPng.href, pngCard.dataUrl);
   assert.equal(cardSb.nodes.btnDownloadPassportPng.getAttribute("download"), "proofpass-Pepe08087.png");
-  console.log("PASS V6811-13: Pure-Canvas 1080x660 Passport PNG Card generator & Pi Browser preview modal fallback (0 workers.dev leaks)");
 
-  console.log("\nALL V6.8.11 UPGRADE, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // 13b. Ephemeral HTTPS PNG Download endpoints (/api/v1/passport/card-prepare & card-download)
+  // Reject non-PNG payload
+  const badPngRes = await req("/api/v1/passport/card-prepare", {
+    body: { png_base64: `data:image/png;base64,${Buffer.from("NOT_A_PNG_FILE").toString("base64")}`, filename: "proofpass-Pepe08087.png" },
+  });
+  assert.equal(badPngRes.status, 400);
+  assert.equal(badPngRes.data.ok, false);
+
+  // Reject oversized payload (> 1.5 MB)
+  const hugePng = Buffer.alloc(1_600_000, 0x41);
+  hugePng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const hugePngRes = await req("/api/v1/passport/card-prepare", {
+    body: { png_base64: `data:image/png;base64,${hugePng.toString("base64")}`, filename: "proofpass-Pepe08087.png" },
+  });
+  assert.equal(hugePngRes.status, 413);
+  assert.equal(hugePngRes.data.ok, false);
+
+  // Valid PNG -> prepare returns download_path -> GET returns 200 image/png with exact bytes & attachment header
+  const validPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const expectedPngBytes = Buffer.from(validPngB64, "base64");
+  const prepRes = await req("/api/v1/passport/card-prepare", {
+    body: { png_base64: `data:image/png;base64,${validPngB64}`, filename: "proofpass-Pepe08087.png" },
+  });
+  assert.equal(prepRes.status, 200);
+  assert.equal(prepRes.data.ok, true);
+  assert.match(prepRes.data.download_path, /^\/api\/v1\/passport\/card-download\/[a-f0-9-]{36}\/proofpass-Pepe08087\.png$/);
+
+  const dlRawRes = await worker.fetch(new Request(`https://proofpass-testnet.hriguisofiane.workers.dev${prepRes.data.download_path}`, {
+    method: "GET",
+    headers: { "CF-Connecting-IP": "198.51.100.240" },
+  }), env);
+  assert.equal(dlRawRes.status, 200);
+  assert.equal(dlRawRes.headers.get("Content-Type"), "image/png");
+  assert.equal(dlRawRes.headers.get("Content-Disposition"), 'attachment; filename="proofpass-Pepe08087.png"');
+  assert.equal(dlRawRes.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(dlRawRes.headers.get("Cache-Control"), "private, max-age=120");
+  const downloadedBytes = Buffer.from(await dlRawRes.arrayBuffer());
+  assert.deepEqual(downloadedBytes, expectedPngBytes, "Downloaded PNG bytes must match uploaded PNG verbatim");
+
+  // Unknown token returns 404
+  const missingDl = await req("/api/v1/passport/card-download/00000000-0000-4000-8000-000000000000/proofpass-Pepe08087.png");
+  assert.equal(missingDl.status, 404);
+
+  // Invalid filename falls back safely to proofpass-card.png
+  const badNamePrep = await req("/api/v1/passport/card-prepare", {
+    body: { png_base64: validPngB64, filename: "../../evil.exe" },
+  });
+  assert.equal(badNamePrep.status, 200);
+  assert.ok(badNamePrep.data.download_path.endsWith("/proofpass-card.png"));
+
+  console.log("PASS V6811-13: Pure-Canvas 1080x660 Passport PNG Card generator, ephemeral HTTPS download endpoint & Pi Browser preview modal (0 workers.dev leaks)");
+
+  console.log("\nALL V6.8.12 UPGRADE, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

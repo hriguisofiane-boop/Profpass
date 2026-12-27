@@ -855,11 +855,36 @@
     }
   }
 
-  function findUserDomainCertificate(domain) {
-    const target = normalizeDomainClient(domain);
-    if (!target || !state.authenticated || !state.passport) return null;
+  function collectAppDomainAliases(domainsOrSingle) {
+    const rawList = Array.isArray(domainsOrSingle) ? domainsOrSingle : [domainsOrSingle];
+    const aliasSet = new Set();
+    for (const item of rawList) {
+      const n = normalizeDomainClient(item);
+      if (n) aliasSet.add(n);
+    }
+    if (!aliasSet.size) return [];
+    const appSources = [
+      ...(Array.isArray(state.myApps) ? state.myApps : []),
+      ...(Array.isArray(state.connectedApps) ? state.connectedApps : []),
+    ];
+    for (const app of appSources) {
+      if (!app) continue;
+      const appDomain = normalizeDomainClient(app.domain || app.appUrl || "");
+      const appPinet = normalizeDomainClient(app.pinetDomain || app.pinet_domain || app.pinetUrl || app.pinet_url || "");
+      if ((appDomain && aliasSet.has(appDomain)) || (appPinet && aliasSet.has(appPinet))) {
+        if (appDomain) aliasSet.add(appDomain);
+        if (appPinet) aliasSet.add(appPinet);
+      }
+    }
+    return [...aliasSet];
+  }
+
+  function findUserDomainCertificate(domainOrAliases) {
+    const aliases = collectAppDomainAliases(domainOrAliases);
+    if (!aliases.length || !state.authenticated || !state.passport) return null;
+    const aliasSet = new Set(aliases);
     const creds = Array.isArray(state.passport.credentials) ? state.passport.credentials : [];
-    return creds.find((c) => c && c.type === "credential_stamp" && normalizeDomainClient(c.domain || "") === target) || null;
+    return creds.find((c) => c && c.type === "credential_stamp" && aliasSet.has(normalizeDomainClient(c.domain || ""))) || null;
   }
 
   function computeClientReputationTier(passport) {
@@ -1367,10 +1392,20 @@
         if (idx >= 0) state.passport.credentials[idx] = data.credential;
         else state.passport.credentials.unshift(data.credential);
       }
-      if (state.verifyResult?.mode === "app" && data.audit && normalizeDomainClient(state.verifyResult.data?.domain || state.verifyResult.data?.url) === cleanDomain) {
-        const refreshedAudit = { ...data.audit, userCertificate: data.credential || state.verifyResult.data?.userCertificate || null };
-        state.verifyResult = { mode: "app", data: { ok: true, ...refreshedAudit, audit: refreshedAudit } };
-        renderVerifyResult();
+      if (state.verifyResult?.mode === "app" && data.audit) {
+        const currentAliases = new Set(collectAppDomainAliases([
+          state.verifyResult.data?.domain,
+          state.verifyResult.data?.url,
+          state.verifyResult.data?.canonical_domain,
+          state.verifyResult.data?.canonicalDomain,
+          state.verifyResult.data?.pinet_domain,
+          state.verifyResult.data?.linkedDomain,
+        ]));
+        if (currentAliases.has(cleanDomain) || (data.credential?.domain && currentAliases.has(normalizeDomainClient(data.credential.domain)))) {
+          const refreshedAudit = { ...data.audit, userCertificate: data.credential || state.verifyResult.data?.userCertificate || null };
+          state.verifyResult = { mode: "app", data: { ok: true, ...refreshedAudit, audit: refreshedAudit } };
+          renderVerifyResult();
+        }
       }
       if (state.publicCredential?.credential && data.credential && state.publicCredential.credential.id === data.credential.id) {
         state.publicCredential = { credential: { ...state.publicCredential.credential, ...data.credential } };
@@ -1945,14 +1980,18 @@
       : (a.pinetSelfDeclared
         ? `<div class="pinet-declared-note">ℹ ${escapeHtml(t("pinetSelfDeclaredNote"))}</div>`
         : "");
-    const targetDomain = normalizeDomainClient(a.linkedDomain || a.domain || a.url || data.url || "");
+    const scannedDomain = normalizeDomainClient(a.domain || a.url || data.url || "");
+    const canonicalDomain = normalizeDomainClient(a.canonical_domain || data.canonical_domain || a.canonicalDomain || a.linkedDomain || "");
+    const pinetAliasDomain = normalizeDomainClient(a.pinet_domain || data.pinet_domain || a.pinetDomain || "");
+    const aliasCandidates = [scannedDomain, canonicalDomain, pinetAliasDomain, a.linkedDomain].filter(Boolean);
     const serverUserCert = a.userCertificate || data.userCertificate || null;
     if (serverUserCert && state.authenticated && state.passport && Array.isArray(state.passport.credentials)) {
       if (!state.passport.credentials.some((c) => c.id === serverUserCert.id)) {
         state.passport.credentials.unshift(serverUserCert);
       }
     }
-    const existingCert = serverUserCert || (targetDomain ? findUserDomainCertificate(targetDomain) : null);
+    const existingCert = serverUserCert || (aliasCandidates.length ? findUserDomainCertificate(aliasCandidates) : null);
+    const targetDomain = normalizeDomainClient(existingCert?.domain || canonicalDomain || scannedDomain);
     const hasPiAppSignals = Boolean(a.validationKeyOk || a.piSdkOk || a.registryVerified || a.linkedDomain || existingCert);
     const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals
       ? `<div class="external-site-note">ℹ ${escapeHtml(t("externalSiteNotPiAppNote"))}</div>`

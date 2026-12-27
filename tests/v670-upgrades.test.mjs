@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.12-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.13-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -701,7 +701,7 @@ try {
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
-    "btnGeneratingCard", "passportCardModalTitle", "passportCardLongPressHint", "btnDownloadCardPng", "btnShareCardLink",
+    "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;

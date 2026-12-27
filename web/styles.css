@@ -2143,10 +2143,10 @@ html, body {
 
 /* Shareable Passport PNG Card Preview Modal */
 .passport-card-modal-body {
-  padding-top: 10px;
+  padding-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .passport-card-preview-frame {
@@ -2165,18 +2165,10 @@ html, body {
   -webkit-touch-callout: default;
 }
 
-.passport-card-hint {
-  text-align: center;
-  font-size: 0.78rem;
-  color: #93c5fd;
-  margin: 0;
-}
-
 .passport-card-modal-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 10px;
 }
 
 .passport-card-modal-actions .btn {

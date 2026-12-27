@@ -1287,7 +1287,7 @@
       throw new Error("prepare_failed");
     } catch (_) {
       triggerAnchorDownload(cardResult.dataUrl, safeFilename);
-      showToast(t("passportCardLongPressHint"), 3800);
+      showToast(t("toastError"), 3400);
       return { ok: false, fallback: true };
     } finally {
       if (buttonEl && buttonEl.dataset) delete buttonEl.dataset.downloading;

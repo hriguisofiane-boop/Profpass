@@ -535,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.7-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.9-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1297,7 +1297,116 @@ try {
 
   console.log("PASS V687-10: Official Pi core domains (+ exact 8 PiNet apps, HTTPS guard), smart stamp CTA gating, HTML entity title decoding & XSS-safe render");
 
-  console.log("\nALL V6.8.7 UPGRADE, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 11. CANONICAL DOMAIN <-> PINET ALIAS DUPLICATE-STAMP RESOLUTION
+  // =========================================================================
+  // 11a. App certified under canonical domain live-now-mainnet.hriguisofiane.workers.dev -> scanning linked PiNet alias livenow2769.pinet.com recognizes certificate!
+  const txLiveNow = makeTx(951);
+  payments.set("pay-livenow-canonical", {
+    identifier: "pay-livenow-canonical",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: txLiveNow },
+    metadata: { type: "credential_stamp", domain: "live-now-mainnet.hriguisofiane.workers.dev" },
+    status: {},
+  });
+  assert.equal((await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-livenow-canonical" } })).status, 200);
+  const compLiveNow = await req("/api/payments/complete", { token: token1, body: { paymentId: "pay-livenow-canonical", txid: txLiveNow } });
+  assert.equal(compLiveNow.status, 200);
+  assert.equal(compLiveNow.data.credential.domain, "live-now-mainnet.hriguisofiane.workers.dev");
+
+  // Scanning PiNet alias returns canonical_domain, pinet_domain & matched userCertificate
+  const aliasAuditRes = await req("/api/v1/audit-app", { token: token1, body: { url: "https://livenow2769.pinet.com" } });
+  assert.equal(aliasAuditRes.status, 200);
+  assert.equal(aliasAuditRes.data.canonical_domain, "live-now-mainnet.hriguisofiane.workers.dev");
+  assert.equal(aliasAuditRes.data.pinet_domain, "livenow2769.pinet.com");
+  assert.ok(aliasAuditRes.data.userCertificate, "Scanning PiNet alias must attach userCertificate from canonical domain");
+  assert.equal(aliasAuditRes.data.userCertificate.id, compLiveNow.data.credential.id);
+
+  // Payment preflight & /approve block double-stamping under the PiNet alias!
+  const aliasPreflight = await req("/api/payments/check", {
+    token: token1,
+    body: { type: "credential_stamp", url: "https://livenow2769.pinet.com" },
+  });
+  assert.equal(aliasPreflight.status, 200);
+  assert.equal(aliasPreflight.data.eligible, false);
+  assert.equal(aliasPreflight.data.already_certified, true);
+  assert.equal(aliasPreflight.data.credential.id, compLiveNow.data.credential.id);
+
+  payments.set("pay-livenow-pinet-dup", {
+    identifier: "pay-livenow-pinet-dup",
+    user_uid: "uid-u1",
+    network: "pi-testnet",
+    amount: 0.1,
+    direction: "user_to_app",
+    transaction: { txid: makeTx(952) },
+    metadata: { type: "credential_stamp", domain: "livenow2769.pinet.com" },
+    status: {},
+  });
+  const approveCallsBeforeAliasDup = piApproveCalls;
+  const aliasApproveDup = await req("/api/payments/approve", { token: token1, body: { paymentId: "pay-livenow-pinet-dup" } });
+  assert.equal(aliasApproveDup.status, 409);
+  assert.equal(aliasApproveDup.data.already_certified, true);
+  assert.equal(piApproveCalls, approveCallsBeforeAliasDup, "PiNet alias duplicate must NOT call Pi /approve");
+
+  // Frontend Verify tab renders View Certificate + Free Score Refresh (and NO paid Stamp CTA)
+  const aliasUi = makeSandbox({ navLang: "ar-SA" });
+  aliasUi.hooks.state.authenticated = true;
+  aliasUi.hooks.state.sessionToken = token1;
+  aliasUi.hooks.state.passport = {
+    username: "PioneerAlpha",
+    verified: true,
+    trustScore: 90,
+    credentials: [compLiveNow.data.credential],
+  };
+  aliasUi.hooks.renderAppAuditResult(aliasAuditRes.data, aliasUi.nodes.verifyResultArea);
+  assert.ok(aliasUi.nodes.verifyResultArea.innerHTML.includes("✓ تم ختم هذا التطبيق — عرض الشهادة"));
+  assert.ok(aliasUi.nodes.verifyResultArea.innerHTML.includes("تحديث النتيجة مجاناً"));
+  assert.ok(!aliasUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Paid Stamp CTA must be suppressed for linked PiNet alias");
+
+  // Also test client-side myApps domain <-> pinetDomain fallback even if scan response had no serverUserCert
+  aliasUi.hooks.state.myApps = [{ domain: "custom-app.example.dev", pinetDomain: "custom9999.pinet.com", verified: true }];
+  aliasUi.hooks.state.passport.credentials.push({
+    id: "cred_custom_1",
+    type: "credential_stamp",
+    domain: "custom-app.example.dev",
+    trust_score: 100,
+    proof_hash: "e".repeat(64),
+    txid: makeTx(953),
+    amount_pi: 0.1,
+  });
+  aliasUi.hooks.renderAppAuditResult({
+    ok: true,
+    domain: "custom9999.pinet.com",
+    appName: "Custom App",
+    httpsOk: true,
+    validationKeyOk: true,
+    piSdkOk: true,
+    trustScore: 100,
+    pinetWrapperLimited: false,
+    phishingRisk: "none",
+  }, aliasUi.nodes.verifyResultArea);
+  assert.ok(aliasUi.nodes.verifyResultArea.innerHTML.includes("✓ تم ختم هذا التطبيق — عرض الشهادة"));
+  assert.ok(aliasUi.nodes.verifyResultArea.innerHTML.includes("تحديث النتيجة مجاناً"));
+  assert.ok(!aliasUi.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="));
+
+  // D1 connected_apps pinet_domain linking works bi-directionally too (alpha.piapp.test <-> alpha7777.pinet.com)
+  sqlite.prepare(`INSERT OR REPLACE INTO connected_apps (
+    id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verified_at, expires_at,
+    https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, pinet_domain, created_at, updated_at
+  ) VALUES ('app_alpha_alias', 'alpha.piapp.test', 'pi-testnet', 'Alpha Pi App', 'https://alpha.piapp.test', 'PioneerAlpha', 'uid-u1', 'verified', ?, ?, 1, 1, 1, 3, 100, 'alpha7777.pinet.com', ?, ?)`)
+    .run(nowIso, futureExp, nowIso, nowIso);
+  appFixtures.set("alpha7777.pinet.com", { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+  const d1AliasAudit = await req("/api/v1/audit-app", { token: token1, body: { url: "https://alpha7777.pinet.com" } });
+  assert.equal(d1AliasAudit.status, 200);
+  assert.equal(d1AliasAudit.data.canonical_domain, "alpha.piapp.test");
+  assert.equal(d1AliasAudit.data.pinet_domain, "alpha7777.pinet.com");
+  assert.equal(d1AliasAudit.data.userCertificate?.id, compDom1.data.credential.id);
+  console.log("PASS V689-11: Canonical domain <-> PiNet alias duplicate-stamp resolution (backend + D1 + Verify UI)");
+
+  console.log("\nALL V6.8.9 UPGRADE, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

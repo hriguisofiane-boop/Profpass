@@ -865,8 +865,74 @@ async function findActivePassportForSession(env, session) {
   };
 }
 
-async function findActiveDomainCredential(env, username, normalizedDomain, network) {
+const VERIFIED_ECOSYSTEM_REGISTRY = Object.freeze({
+  "livenow2769.pinet.com": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "live-now-mainnet.hriguisofiane.workers.dev", pinetDomain: "livenow2769.pinet.com" },
+  "livenow6490.pinet.com": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Testnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "live-now.hriguisofiane.workers.dev", pinetDomain: "livenow6490.pinet.com" },
+  "live-now-mainnet.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "live-now-mainnet.hriguisofiane.workers.dev", pinetDomain: "livenow2769.pinet.com" },
+  "live-now.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Testnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "live-now.hriguisofiane.workers.dev", pinetDomain: "livenow6490.pinet.com" },
+  "proofpass5029.pinet.com": { appName: "ProofPass — Universal Verification Gateway (Testnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "proofpass-testnet.hriguisofiane.workers.dev", pinetDomain: "proofpass5029.pinet.com" },
+  "proofpass-testnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Testnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "proofpass-testnet.hriguisofiane.workers.dev", pinetDomain: "proofpass5029.pinet.com" },
+  "proofpass-mainnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "proofpass-mainnet.hriguisofiane.workers.dev", pinetDomain: "proofpass5829.pinet.com" },
+  "proofpass5829.pinet.com": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "proofpass-mainnet.hriguisofiane.workers.dev", pinetDomain: "proofpass5829.pinet.com" },
+  "luxswap-mainnet.netlify.app": { appName: "LuxSwap — Luxury Marketplace on Pi", piSdkOk: true, validationKeyOk: true, canonicalDomain: "luxswap-mainnet.netlify.app", pinetDomain: null },
+  "luxswap.netlify.app": { appName: "LuxSwap — Luxury Marketplace on Pi (Testnet)", piSdkOk: true, validationKeyOk: true, canonicalDomain: "luxswap.netlify.app", pinetDomain: null },
+});
+
+async function resolveDomainAliasGroup(env, rawDomain, network) {
+  const norm = normalizeCertDomain(rawDomain);
+  if (!norm) return { canonicalDomain: null, pinetDomain: null, aliases: new Set() };
+  const aliases = new Set([norm]);
+  let canonicalDomain = null;
+  let pinetDomain = null;
+
+  const reg = VERIFIED_ECOSYSTEM_REGISTRY[norm] || null;
+  if (reg) {
+    if (reg.canonicalDomain) {
+      canonicalDomain = normalizeCertDomain(reg.canonicalDomain) || canonicalDomain;
+      if (canonicalDomain) aliases.add(canonicalDomain);
+    }
+    if (reg.pinetDomain) {
+      pinetDomain = normalizeCertDomain(reg.pinetDomain) || pinetDomain;
+      if (pinetDomain) aliases.add(pinetDomain);
+    }
+  }
+
+  if (hasValidDb(env)) {
+    try {
+      const lookupRes = await env.DB.prepare(
+        "SELECT domain, pinet_domain FROM connected_apps WHERE (domain = ? OR pinet_domain = ?) AND network = ? LIMIT 5"
+      ).bind(norm, norm, network || "").all();
+      const linkedRows = (lookupRes && Array.isArray(lookupRes.results)) ? lookupRes.results : [];
+      for (const r of linkedRows) {
+        const d = normalizeCertDomain(r?.domain || "");
+        const p = normalizeCertDomain(r?.pinet_domain || "");
+        if (d) {
+          aliases.add(d);
+          if (!canonicalDomain) canonicalDomain = d;
+        }
+        if (p) {
+          aliases.add(p);
+          if (!pinetDomain) pinetDomain = p;
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!canonicalDomain) canonicalDomain = norm;
+  if (!pinetDomain && /(^|\.)pinet\.com$/i.test(norm)) pinetDomain = norm;
+  return { canonicalDomain, pinetDomain, aliases };
+}
+
+async function findActiveDomainCredential(env, username, normalizedDomain, network, extraAliases = []) {
   if (!hasValidDb(env) || !username || !normalizedDomain) return null;
+  const aliasInfo = await resolveDomainAliasGroup(env, normalizedDomain, network);
+  const aliasSet = new Set(aliasInfo.aliases);
+  const direct = normalizeCertDomain(normalizedDomain);
+  if (direct) aliasSet.add(direct);
+  for (const extra of Array.isArray(extraAliases) ? extraAliases : []) {
+    const n = normalizeCertDomain(extra);
+    if (n) aliasSet.add(n);
+  }
   const credsRes = await env.DB.prepare(
     "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 50"
   ).bind(username).all();
@@ -874,7 +940,7 @@ async function findActiveDomainCredential(env, username, normalizedDomain, netwo
   const match = rows.find((c) => {
     if (c.type !== "credential_stamp") return false;
     const d = normalizeCertDomain(c.domain || "");
-    if (!d || d !== normalizedDomain) return false;
+    if (!d || !aliasSet.has(d)) return false;
     if (c.payment_network && network && c.payment_network !== network) return false;
     return true;
   });
@@ -1970,18 +2036,6 @@ async function runAppAudit(rawUrlInput, env) {
   const httpsOk = parsed.protocol === "https:";
   const host = parsed.hostname.toLowerCase();
 
-  const VERIFIED_ECOSYSTEM_REGISTRY = {
-    "livenow2769.pinet.com": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)", piSdkOk: true, validationKeyOk: true },
-    "livenow6490.pinet.com": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Testnet)", piSdkOk: true, validationKeyOk: true },
-    "live-now-mainnet.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)", piSdkOk: true, validationKeyOk: true },
-    "live-now.hriguisofiane.workers.dev": { appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Testnet)", piSdkOk: true, validationKeyOk: true },
-    "proofpass5029.pinet.com": { appName: "ProofPass — Universal Verification Gateway (Testnet)", piSdkOk: true, validationKeyOk: true },
-    "proofpass-testnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Testnet)", piSdkOk: true, validationKeyOk: true },
-    "proofpass-mainnet.hriguisofiane.workers.dev": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true },
-    "proofpass5829.pinet.com": { appName: "ProofPass — Universal Verification Gateway (Mainnet)", piSdkOk: true, validationKeyOk: true },
-    "luxswap-mainnet.netlify.app": { appName: "LuxSwap — Luxury Marketplace on Pi", piSdkOk: true, validationKeyOk: true },
-    "luxswap.netlify.app": { appName: "LuxSwap — Luxury Marketplace on Pi (Testnet)", piSdkOk: true, validationKeyOk: true },
-  };
   const registryHit = VERIFIED_ECOSYSTEM_REGISTRY[host] || null;
   const officialPinetName = getOfficialPinetAppName(host);
 
@@ -2125,9 +2179,21 @@ async function runAppAudit(rawUrlInput, env) {
   const pinetHint = pinetWrapperLimited;
   if (pinetWrapperLimited && phishing.phishingRisk === "none") status = "PiNet Gateway (Limited Scan)";
 
+  const aliasInfo = await resolveDomainAliasGroup(env, host, cfg.network);
+  const canonicalDomain = normalizeCertDomain(
+    linkedVerifiedApp?.domain || registryHit?.canonicalDomain || aliasInfo.canonicalDomain || host
+  ) || host;
+  const resolvedPinetDomain = normalizeCertDomain(
+    linkedVerifiedApp?.pinet_domain || registryHit?.pinetDomain || aliasInfo.pinetDomain || (/(^|\.)pinet\.com$/i.test(host) ? host : "")
+  ) || null;
+
   const auditObj = {
     url: origin,
     domain: host,
+    canonical_domain: canonicalDomain,
+    canonicalDomain,
+    pinet_domain: resolvedPinetDomain,
+    pinetDomain: resolvedPinetDomain,
     scannedUrl: targetUrl,
     linkedDomain: linkedVerifiedApp ? linkedVerifiedApp.domain : null,
     linkedOwner: linkedVerifiedApp ? (linkedVerifiedApp.owner_username || null) : null,
@@ -2172,9 +2238,10 @@ async function handleAuditApp(request, env, rlHeaders) {
       const auth = await verifySessionToken(request, env);
       if (auth.ok && auth.session?.username) {
         const cfg = getNetworkConfig(env);
-        const resolvedDomain = normalizeCertDomain(auditObj.linkedDomain || auditObj.domain || "");
+        const resolvedDomain = normalizeCertDomain(auditObj.canonical_domain || auditObj.linkedDomain || auditObj.domain || "");
+        const extraAliases = [auditObj.domain, auditObj.canonical_domain, auditObj.pinet_domain, auditObj.linkedDomain].filter(Boolean);
         if (resolvedDomain) {
-          const existingCert = await findActiveDomainCredential(env, auth.session.username, resolvedDomain, cfg.network);
+          const existingCert = await findActiveDomainCredential(env, auth.session.username, resolvedDomain, cfg.network, extraAliases);
           if (existingCert) {
             auditObj.userCertificate = formatCredentialRow(existingCert);
           }

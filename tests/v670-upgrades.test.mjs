@@ -208,6 +208,10 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     attestationModal: makeEl("attestationModal"),
     attestationModalTitle: makeEl("attestationModalTitle"),
     attestationModalBody: makeEl("attestationModalBody"),
+    passportCardModal: makeEl("passportCardModal"),
+    passportCardPreviewImg: makeEl("passportCardPreviewImg"),
+    btnDownloadPassportPng: makeEl("btnDownloadPassportPng"),
+    btnSharePassportLinkFallback: makeEl("btnSharePassportLinkFallback"),
     ppFingerprintWrap: makeEl("ppFingerprintWrap"),
     ppFingerprintChip: makeEl("ppFingerprintChip"),
     toast: makeEl("toast"),
@@ -217,6 +221,9 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   const sb = {
     URLSearchParams,
     URL,
+    TextEncoder,
+    Blob,
+    File,
     navigator: {
       language: navLang !== undefined ? navLang : "en-US",
       languages: [navLang !== undefined ? navLang : "en-US"],
@@ -261,7 +268,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -535,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.10-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.11-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -694,6 +701,7 @@ try {
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
+    "btnGeneratingCard", "passportCardModalTitle", "passportCardLongPressHint", "btnDownloadCardPng", "btnShareCardLink",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -1466,7 +1474,87 @@ try {
   assert.ok(!phishPayloadAr.fullText.includes("workers.dev"));
   console.log("PASS V6810-12: Public PiNet share origin (Mainnet/Testnet, never workers.dev) & defanged phishing share warnings");
 
-  console.log("\nALL V6.8.10 UPGRADE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 13. PURE-CANVAS SHAREABLE PASSPORT PNG CARD GENERATOR & PREVIEW MODAL
+  // =========================================================================
+  const qrCode = fs.readFileSync(new URL("../web/qr.js", import.meta.url), "utf8");
+  const cardSb = makeSandbox({ navLang: "en-US" });
+  vm.runInContext(qrCode, cardSb.sb);
+  assert.equal(typeof cardSb.sb.window.ProofPassQR.encode, "function", "web/qr.js must expose encode() for Canvas QR drawing");
+
+  const drawnTexts = [];
+  let qrRectCount = 0;
+  const fakeGrad = () => ({ addColorStop() {} });
+  const fakeCtx = {
+    createLinearGradient: fakeGrad,
+    createRadialGradient: fakeGrad,
+    fillRect(x, y, w, h) { if (w === h && w >= 4 && w <= 12) qrRectCount += 1; },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arcTo() {},
+    bezierCurveTo() {},
+    arc() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    clip() {},
+    save() {},
+    restore() {},
+    measureText: (txt) => ({ width: String(txt || "").length * 10 }),
+    fillText(txt) { drawnTexts.push(String(txt || "")); },
+  };
+  cardSb.sb.document.createElement = (tag) => {
+    if (tag !== "canvas") return {};
+    return {
+      width: 0,
+      height: 0,
+      getContext: () => fakeCtx,
+      toDataURL: () => "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      toBlob: (cb) => cb(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })),
+    };
+  };
+  cardSb.sb.window.location = {
+    hostname: "proofpass-mainnet.hriguisofiane.workers.dev",
+    origin: "https://proofpass-mainnet.hriguisofiane.workers.dev",
+    search: "",
+  };
+  cardSb.sb.window.PROOFPASS_NET = { isMainnet: true, network: "pi-mainnet" };
+  cardSb.hooks.state.authenticated = true;
+  cardSb.hooks.state.passport = {
+    username: "Pepe08087",
+    passportId: "PP-8087-PI",
+    verified: true,
+    trustScore: 95,
+    trustScoreDetails: { domainBonus: 5, nodeBonus: 5, total: 95 },
+    verifiedAppsCount: 2,
+  };
+
+  const pngCard = await cardSb.hooks.generatePassportCardPng(cardSb.hooks.state.passport);
+  assert.equal(pngCard.width, 1080);
+  assert.equal(pngCard.height, 660);
+  assert.equal(pngCard.filename, "proofpass-Pepe08087.png");
+  assert.ok(pngCard.dataUrl.startsWith("data:image/png;base64,"));
+  assert.equal(pngCard.publicHost, "proofpass5829.pinet.com");
+  assert.equal(pngCard.shareUrl, "https://proofpass5829.pinet.com/?verify=Pepe08087");
+  assert.match(pngCard.dateStamp, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(qrRectCount > 100, `Expected scannable QR modules drawn on canvas, got ${qrRectCount}`);
+  assert.ok(drawnTexts.includes("@Pepe08087"));
+  assert.ok(drawnTexts.includes("PP-8087-PI"));
+  assert.ok(drawnTexts.includes("95 / 100"));
+  assert.ok(drawnTexts.includes("proofpass5829.pinet.com"));
+  assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")), "Canvas Passport Card must NEVER leak workers.dev");
+
+  // Preview Modal fallback opens with PNG src & download link
+  cardSb.nodes.passportCardModal.classList.add("hidden");
+  cardSb.hooks.openPassportCardPreviewModal(pngCard, () => {});
+  assert.equal(cardSb.nodes.passportCardModal.classList.contains("hidden"), false);
+  assert.equal(cardSb.nodes.passportCardPreviewImg.src, pngCard.dataUrl);
+  assert.equal(cardSb.nodes.btnDownloadPassportPng.href, pngCard.dataUrl);
+  assert.equal(cardSb.nodes.btnDownloadPassportPng.getAttribute("download"), "proofpass-Pepe08087.png");
+  console.log("PASS V6811-13: Pure-Canvas 1080x660 Passport PNG Card generator & Pi Browser preview modal fallback (0 workers.dev leaks)");
+
+  console.log("\nALL V6.8.11 UPGRADE, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

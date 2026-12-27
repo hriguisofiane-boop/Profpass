@@ -838,6 +838,445 @@
     return `${getPublicShareOrigin()}/?credential=${encodeURIComponent(id)}`;
   }
 
+  function formatLocalDateOnly(value) {
+    const date = value ? new Date(value) : new Date();
+    const safe = Number.isFinite(date.getTime()) ? date : new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${String(safe.getFullYear()).padStart(4, "0")}-${pad(safe.getMonth() + 1)}-${pad(safe.getDate())}`;
+  }
+
+  function drawCanvasRoundedRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    try {
+      const parts = String(dataUrl || "").split(",");
+      if (parts.length < 2) return null;
+      const mimeMatch = parts[0].match(/:(.*?);/);
+      const mime = mimeMatch ? mimeMatch[1] : "image/png";
+      if (typeof atob !== "function" || typeof Blob !== "function") return null;
+      const bin = atob(parts[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function generatePassportCardPng(passportData) {
+    const p = passportData || state.passport || {};
+    const username = String(p.username || "").replace(/^@+/, "").trim() || "Pioneer";
+    const passportId = String(p.passportId || "PP-XXXX-PI");
+    const score = Math.max(0, Math.min(100, Math.round(Number(p.trustScore || 0))));
+    const tierInfo = computeClientReputationTier(p);
+    const shareOrigin = getPublicShareOrigin();
+    let publicHost = "proofpass5029.pinet.com";
+    try {
+      publicHost = new URL(shareOrigin).hostname;
+    } catch (_) {}
+    const shareUrl = `${shareOrigin}/?verify=${encodeURIComponent(username)}`;
+    const dateStamp = formatLocalDateOnly();
+    const safeFileUser = username.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "pioneer";
+    const filename = `proofpass-${safeFileUser}.png`;
+
+    const W = 1080;
+    const H = 660;
+    const canvas = typeof document !== "undefined" && typeof document.createElement === "function"
+      ? document.createElement("canvas")
+      : null;
+    if (!canvas || typeof canvas.getContext !== "function") {
+      throw new Error("Canvas unavailable");
+    }
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+    // Tier palette (35 slate, 85 blue, 90 silver metallic, 95 gold metallic)
+    const palettes = {
+      gold: {
+        border: "#fbbf24",
+        glow: "rgba(251, 191, 36, 0.34)",
+        pillStops: ["#fef08a", "#fbbf24", "#d97706"],
+        pillBorder: "#fef9c3",
+        pillText: "#1c1003",
+        barStops: ["#fbbf24", "#34d399"],
+        qrBorder: "#fbbf24",
+      },
+      silver_builder: {
+        border: "#cbd5e1",
+        glow: "rgba(226, 232, 240, 0.32)",
+        pillStops: ["#f1f5f9", "#94a3b8", "#e2e8f0"],
+        pillBorder: "#f8fafc",
+        pillText: "#0f172a",
+        barStops: ["#e2e8f0", "#38bdf8"],
+        qrBorder: "#cbd5e1",
+      },
+      silver_node: {
+        border: "#cbd5e1",
+        glow: "rgba(226, 232, 240, 0.32)",
+        pillStops: ["#f1f5f9", "#94a3b8", "#e2e8f0"],
+        pillBorder: "#f8fafc",
+        pillText: "#0f172a",
+        barStops: ["#e2e8f0", "#38bdf8"],
+        qrBorder: "#cbd5e1",
+      },
+      blue: {
+        border: "#38bdf8",
+        glow: "rgba(56, 189, 248, 0.32)",
+        pillStops: ["#0284c7", "#0369a1", "#0ea5e9"],
+        pillBorder: "#7dd3fc",
+        pillText: "#e0f2fe",
+        barStops: ["#38bdf8", "#10b981"],
+        qrBorder: "#38bdf8",
+      },
+      unverified: {
+        border: "#64748b",
+        glow: "rgba(148, 163, 184, 0.2)",
+        pillStops: ["#334155", "#1e293b", "#475569"],
+        pillBorder: "#94a3b8",
+        pillText: "#e2e8f0",
+        barStops: ["#38bdf8", "#64748b"],
+        qrBorder: "#94a3b8",
+      },
+    };
+    const pal = palettes[tierInfo.tier] || palettes.unverified;
+    const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
+    const mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+    // 1. Deep midnight-navy gradient background + subtle emerald & violet ambient glow
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, "#050914");
+    bgGrad.addColorStop(0.52, "#0d1630");
+    bgGrad.addColorStop(1, "#071022");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const glowA = ctx.createRadialGradient(180, 560, 20, 180, 560, 420);
+    glowA.addColorStop(0, "rgba(16, 185, 129, 0.24)");
+    glowA.addColorStop(1, "rgba(16, 185, 129, 0)");
+    ctx.fillStyle = glowA;
+    ctx.fillRect(0, 0, W, H);
+
+    const glowB = ctx.createRadialGradient(880, 120, 20, 880, 120, 460);
+    glowB.addColorStop(0, "rgba(139, 92, 246, 0.26)");
+    glowB.addColorStop(1, "rgba(139, 92, 246, 0)");
+    ctx.fillStyle = glowB;
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. Rounded dark-glass Passport frame with tier border & soft glow
+    ctx.save();
+    ctx.shadowColor = pal.glow;
+    ctx.shadowBlur = 32;
+    drawCanvasRoundedRect(ctx, 32, 32, W - 64, H - 64, 34);
+    const cardGrad = ctx.createLinearGradient(32, 32, W - 32, H - 32);
+    cardGrad.addColorStop(0, "rgba(17, 27, 54, 0.92)");
+    cardGrad.addColorStop(0.55, "rgba(12, 19, 41, 0.94)");
+    cardGrad.addColorStop(1, "rgba(9, 17, 36, 0.94)");
+    ctx.fillStyle = cardGrad;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = pal.border;
+    ctx.stroke();
+    ctx.restore();
+
+    // Subtle circuit accent lines & Pi watermark inside frame
+    ctx.save();
+    drawCanvasRoundedRect(ctx, 32, 32, W - 64, H - 64, 34);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(32, 148); ctx.lineTo(140, 148); ctx.lineTo(175, 182); ctx.lineTo(310, 182);
+    ctx.moveTo(W - 32, 520); ctx.lineTo(860, 520); ctx.lineTo(820, 480); ctx.lineTo(690, 480);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(125, 211, 252, 0.06)";
+    ctx.font = "700 220px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("π", 545, 345);
+    ctx.restore();
+
+    // 3. Top Header: ProofPass shield emblem + title + Network badge
+    ctx.save();
+    const sx = 72;
+    const sy = 64;
+    ctx.beginPath();
+    ctx.moveTo(sx + 24, sy);
+    ctx.lineTo(sx, sy + 10);
+    ctx.lineTo(sx, sy + 27);
+    ctx.bezierCurveTo(sx, sy + 42, sx + 10, sy + 53, sx + 24, sy + 58);
+    ctx.bezierCurveTo(sx + 38, sy + 53, sx + 48, sy + 42, sx + 48, sy + 27);
+    ctx.lineTo(sx + 48, sy + 10);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.fill();
+    const shieldGrad = ctx.createLinearGradient(sx, sy, sx + 48, sy + 58);
+    shieldGrad.addColorStop(0, "#38bdf8");
+    shieldGrad.addColorStop(0.55, "#8b5cf6");
+    shieldGrad.addColorStop(1, "#34d399");
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = shieldGrad;
+    ctx.stroke();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.font = `800 20px ${sans}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("PP", sx + 24, sy + 30);
+    // Verified green dot on shield
+    ctx.beginPath();
+    ctx.arc(sx + 42, sy + 46, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#10b981";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#080d1e";
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = `800 32px ${sans}`;
+    ctx.fillText("ProofPass", 136, 94);
+    ctx.fillStyle = "#93c5fd";
+    ctx.font = `600 17px ${sans}`;
+    ctx.fillText(String(t("cardTitle") || "Digital Trust Passport"), 136, 120);
+
+    // Network pill (Mainnet / Testnet)
+    const isMainnetNet = Boolean((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) || publicHost.includes("proofpass5829"));
+    const netLabel = isMainnetNet ? "Mainnet" : "Testnet";
+    ctx.font = `700 19px ${sans}`;
+    const netTextW = ctx.measureText(netLabel).width;
+    const netPillW = netTextW + 52;
+    const netPillX = W - 72 - netPillW;
+    const netPillY = 72;
+    drawCanvasRoundedRect(ctx, netPillX, netPillY, netPillW, 40, 20);
+    ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(52, 211, 153, 0.62)";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(netPillX + 22, netPillY + 20, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#34d399";
+    ctx.fill();
+    ctx.fillStyle = "#a7f3d0";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(netLabel, netPillX + 36, netPillY + 20);
+
+    // 4. Identity Section (Left column: @username, Tier Pill, Trust Score, Passport ID)
+    const leftX = 72;
+    const leftW = 608;
+    const handleText = `@${username}`;
+    const handleSize = handleText.length > 20 ? 36 : handleText.length > 15 ? 42 : 48;
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `800 ${handleSize}px ${sans}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(handleText, leftX, 206, leftW);
+
+    // Localized Tier Rank Pill
+    const badgeLabel = p.verified
+      ? (tierInfo.badgeText || t("tierBluePioneer"))
+      : (t("unverifiedBadge") || "Unverified");
+    ctx.font = `800 20px ${sans}`;
+    const badgeTextW = Math.min(leftW - 44, ctx.measureText(badgeLabel).width);
+    const pillW = Math.max(180, badgeTextW + 44);
+    const pillY = 224;
+    drawCanvasRoundedRect(ctx, leftX, pillY, pillW, 42, 21);
+    const pillGrad = ctx.createLinearGradient(leftX, pillY, leftX + pillW, pillY + 42);
+    pillGrad.addColorStop(0, pal.pillStops[0]);
+    pillGrad.addColorStop(0.5, pal.pillStops[1]);
+    pillGrad.addColorStop(1, pal.pillStops[2]);
+    ctx.fillStyle = pillGrad;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = pal.pillBorder;
+    ctx.stroke();
+    ctx.fillStyle = pal.pillText;
+    ctx.textBaseline = "middle";
+    ctx.fillText(badgeLabel, leftX + 22, pillY + 21, pillW - 44);
+
+    // Trust Score Box
+    const scoreBoxY = 290;
+    const scoreBoxH = 114;
+    drawCanvasRoundedRect(ctx, leftX, scoreBoxY, leftW, scoreBoxH, 20);
+    ctx.fillStyle = "rgba(6, 10, 24, 0.62)";
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+    ctx.stroke();
+
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = `600 17px ${sans}`;
+    ctx.fillText(String(t("trustScoreLabel") || "Trust Score"), leftX + 22, scoreBoxY + 34);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `800 32px ${sans}`;
+    ctx.textAlign = "right";
+    ctx.fillText(`${numberText(score)} / 100`, leftX + leftW - 22, scoreBoxY + 52);
+
+    // Glowing progress bar
+    const trackX = leftX + 22;
+    const trackY = scoreBoxY + 74;
+    const trackW = leftW - 44;
+    const trackH = 16;
+    drawCanvasRoundedRect(ctx, trackX, trackY, trackW, trackH, 8);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.fill();
+
+    const fillW = Math.max(16, Math.round((trackW * Math.min(100, Math.max(5, score))) / 100));
+    ctx.save();
+    ctx.shadowColor = pal.glow;
+    ctx.shadowBlur = 14;
+    drawCanvasRoundedRect(ctx, trackX, trackY, fillW, trackH, 8);
+    const barGrad = ctx.createLinearGradient(trackX, trackY, trackX + fillW, trackY);
+    barGrad.addColorStop(0, pal.barStops[0]);
+    barGrad.addColorStop(1, pal.barStops[1]);
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // Passport ID & Attestation Box
+    const idBoxY = 422;
+    const idBoxH = 112;
+    drawCanvasRoundedRect(ctx, leftX, idBoxY, leftW, idBoxH, 20);
+    ctx.fillStyle = "rgba(6, 10, 24, 0.62)";
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = `600 17px ${sans}`;
+    ctx.fillText(String(t("passportIdLabel") || "Passport ID"), leftX + 22, idBoxY + 32);
+
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = `800 30px ${mono}`;
+    ctx.fillText(passportId, leftX + 22, idBoxY + 68);
+
+    if (p.verified) {
+      ctx.fillStyle = "#34d399";
+      ctx.font = `700 18px ${sans}`;
+      ctx.fillText(String(t("verifiedAttestationSub") || "✓ Verified Attestation"), leftX + 22, idBoxY + 97);
+    }
+
+    // 5. Right Column: Crisp Scannable QR Code inside White Rounded Card
+    const qrCardX = 720;
+    const qrCardY = 176;
+    const qrCardW = 288;
+    const qrCardH = 358;
+    ctx.save();
+    ctx.shadowColor = pal.glow;
+    ctx.shadowBlur = 24;
+    drawCanvasRoundedRect(ctx, qrCardX, qrCardY, qrCardW, qrCardH, 26);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = pal.qrBorder;
+    ctx.stroke();
+    ctx.restore();
+
+    if (window.ProofPassQR && typeof window.ProofPassQR.encode === "function") {
+      const grid = window.ProofPassQR.encode(shareUrl);
+      const n = grid.length;
+      const quiet = 2;
+      const total = n + quiet * 2;
+      const qrArea = 248;
+      const cell = Math.floor(qrArea / total);
+      const drawnSize = cell * total;
+      const qrOriginX = qrCardX + Math.floor((qrCardW - drawnSize) / 2);
+      const qrOriginY = qrCardY + 20 + Math.floor((qrArea - drawnSize) / 2);
+      ctx.fillStyle = "#090d1f";
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (grid[r][c]) {
+            ctx.fillRect(qrOriginX + (c + quiet) * cell, qrOriginY + (r + quiet) * cell, cell, cell);
+          }
+        }
+      }
+    }
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 20px ${mono}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(passportId, qrCardX + qrCardW / 2, qrCardY + 314);
+
+    // 6. Footer: Divider + Public PiNet host (never workers.dev) + unified date YYYY-MM-DD
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(72, 560);
+    ctx.lineTo(W - 72, 560);
+    ctx.stroke();
+
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#7dd3fc";
+    ctx.font = `700 20px ${mono}`;
+    ctx.fillText(publicHost, 72, 594);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = `700 20px ${mono}`;
+    ctx.fillText(dateStamp, W - 72, 594);
+
+    const dataUrl = canvas.toDataURL("image/png");
+    let blob = null;
+    if (typeof canvas.toBlob === "function") {
+      blob = await new Promise((resolve) => {
+        try {
+          canvas.toBlob((b) => resolve(b || null), "image/png");
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+    if (!blob) blob = dataUrlToBlob(dataUrl);
+    let file = null;
+    if (blob && typeof File === "function") {
+      try {
+        file = new File([blob], filename, { type: "image/png" });
+      } catch (_) {}
+    }
+
+    return { dataUrl, blob, file, filename, width: W, height: H, shareUrl, publicHost, dateStamp };
+  }
+
+  function openPassportCardPreviewModal(cardResult, onShareLinkFallback) {
+    const modal = document.getElementById("passportCardModal");
+    const img = document.getElementById("passportCardPreviewImg");
+    const dl = document.getElementById("btnDownloadPassportPng");
+    const shareLinkBtn = document.getElementById("btnSharePassportLinkFallback");
+    if (img && cardResult?.dataUrl) {
+      img.src = cardResult.dataUrl;
+    }
+    if (dl && cardResult?.dataUrl) {
+      dl.href = cardResult.dataUrl;
+      dl.setAttribute?.("download", cardResult.filename || "proofpass-passport.png");
+    }
+    if (shareLinkBtn && typeof onShareLinkFallback === "function") {
+      shareLinkBtn.onclick = () => {
+        if (modal && modal.classList) modal.classList.add("hidden");
+        onShareLinkFallback();
+      };
+    }
+    if (modal && modal.classList) modal.classList.remove("hidden");
+  }
+
   function formatLocalDateTime(value) {
     const date = new Date(value || "");
     if (!Number.isFinite(date.getTime())) return "—";
@@ -2804,12 +3243,15 @@
     if (closeAttTop) closeAttTop.addEventListener("click", () => closeModalById("attestationModal"));
     const closeAttBottom = document.getElementById("btnCloseAttestationBottom");
     if (closeAttBottom) closeAttBottom.addEventListener("click", () => closeModalById("attestationModal"));
+    const closeCardBtn = document.getElementById("btnClosePassportCardModal");
+    if (closeCardBtn) closeCardBtn.addEventListener("click", () => closeModalById("passportCardModal"));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeLangDropdown();
         closeModalById("legalModal");
         closeModalById("shareSheetModal");
         closeModalById("attestationModal");
+        closeModalById("passportCardModal");
       }
     });
 
@@ -2884,6 +3326,34 @@
       openModalById("shareSheetModal");
     }
 
+    async function sharePassportLinkOnly() {
+      if (!state.authenticated || !state.passport.username) {
+        showToast(t("toastSignInFirst"), 3200);
+        return;
+      }
+      const shareUrl = getVerifyUrl(state.passport.username);
+      const shareText = `${t("sharePassportText")} (@${state.passport.username})`;
+      if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
+        try {
+          window.Pi.openShareDialog(t("brandName"), `${shareText}\n${shareUrl}`);
+          return;
+        } catch (_) {}
+      }
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({
+            title: t("brandName"),
+            text: shareText,
+            url: shareUrl,
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+      openQuickShareSheet(shareText, shareUrl);
+    }
+
     const shareBtn = document.getElementById("btnSharePassport");
     if (shareBtn) {
       shareBtn.addEventListener("click", async () => {
@@ -2891,27 +3361,45 @@
           showToast(t("toastSignInFirst"), 3200);
           return;
         }
-        const shareUrl = getVerifyUrl(state.passport.username);
-        const shareText = `${t("sharePassportText")} (@${state.passport.username})`;
-        if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
-          try {
-            window.Pi.openShareDialog(t("brandName"), `${shareText}\n${shareUrl}`);
-            return;
-          } catch (_) {}
-        }
-        if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-          try {
-            await navigator.share({
-              title: t("brandName"),
-              text: shareText,
-              url: shareUrl,
-            });
-            return;
-          } catch (err) {
-            if (err && err.name === "AbortError") return;
+        const origHtml = shareBtn.innerHTML;
+        setButtonBusy(shareBtn, true, t("btnGeneratingCard"));
+        try {
+          const card = await generatePassportCardPng(state.passport);
+          const shareText = `${t("sharePassportText")} (@${state.passport.username})\n${card.shareUrl}`;
+          const canSharePngFile = Boolean(
+            card.file &&
+            typeof navigator !== "undefined" &&
+            typeof navigator.canShare === "function" &&
+            typeof navigator.share === "function" &&
+            navigator.canShare({ files: [card.file] })
+          );
+          if (canSharePngFile) {
+            try {
+              await navigator.share({
+                files: [card.file],
+                title: t("brandName"),
+                text: shareText,
+              });
+              return;
+            } catch (err) {
+              if (err && err.name === "AbortError") return;
+            }
+          }
+          openPassportCardPreviewModal(card, () => { void sharePassportLinkOnly(); });
+        } catch (_) {
+          await sharePassportLinkOnly();
+        } finally {
+          shareBtn.disabled = false;
+          shareBtn.removeAttribute?.("aria-busy");
+          shareBtn.classList?.remove("is-busy");
+          if (typeof document.createElement === "function" && origHtml) {
+            shareBtn.innerHTML = origHtml;
+            const lbl = shareBtn.querySelector?.("[data-i18n='btnSharePassport']");
+            if (lbl) lbl.textContent = t("btnSharePassport");
+          } else {
+            shareBtn.textContent = t("btnSharePassport");
           }
         }
-        openQuickShareSheet(shareText, shareUrl);
       });
     }
 

@@ -204,5 +204,5 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" role="img" aria-label="ProofPass QR"><rect width="${total}" height="${total}" rx="2" fill="#FFFFFF"/><path d="${paths}" fill="#090D1F"/></svg>`;
   }
 
-  global.ProofPassQR = { renderSvg: renderQrSvg };
+  global.ProofPassQR = { renderSvg: renderQrSvg, encode: encodeQr };
 })(window);

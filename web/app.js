@@ -954,6 +954,16 @@
     ctx.restore();
   }
 
+  const OFFICIAL_FP_SVG_PATHS = [
+    { d: "M9.2 6.8A10.2 10.2 0 0 1 22.8 6.8", w: 1.35, a: 0.72 },
+    { d: "M6.4 13.5C6.4 8.2 10.5 4.8 16 4.8C21.5 4.8 25.6 8.2 25.6 13.5C25.6 17.6 25.1 21.4 23.4 24.8", w: 1.4, a: 0.88 },
+    { d: "M7.2 19.6C6.9 17.8 6.7 16.1 6.7 14.4", w: 1.35, a: 0.82 },
+    { d: "M9.6 25.4C8.9 22.8 8.7 19.8 8.9 15.2C9.1 10.7 12.1 7.9 16 7.9C19.9 7.9 22.9 10.7 22.9 15.1C22.9 18.8 22.3 22.2 20.6 25.8", w: 1.45, a: 1 },
+    { d: "M12.3 26.8C11.6 23.9 11.4 20.4 11.6 15.5C11.7 12.4 13.5 10.7 16 10.7C18.5 10.7 20.2 12.5 20.2 15.4C20.2 18.8 19.6 22.3 17.9 26.4", w: 1.5, a: 1 },
+    { d: "M14.7 27.1C14.1 24.2 14.1 20.7 14.2 15.9C14.2 14.3 15 13.4 16 13.4C17 13.4 17.6 14.2 17.6 15.7C17.6 19.2 17 22.7 15.5 26.6", w: 1.5, a: 1 },
+    { d: "M16 16.2V21.5", w: 1.5, a: 1 },
+  ];
+
   function drawCanvasFingerprintBadge(ctx, x, y, size) {
     ctx.save();
     ctx.shadowColor = "rgba(34, 211, 238, 0.42)";
@@ -980,34 +990,34 @@
     ctx.fill();
     ctx.restore();
 
-    // Luminous cyan-teal concentric fingerprint ridges
+    // Exact official #ppFingerprintChip SVG paths rendered via Path2D (viewBox 0 0 32 32)
     ctx.save();
-    const cx = x + size / 2;
-    const cy = y + size / 2 + 2;
-    const ridgeGrad = ctx.createLinearGradient(x + 12, y + 10, x + size - 12, y + size - 10);
+    const iconDrawSize = size * (24 / 38);
+    const iconOffset = (size - iconDrawSize) / 2;
+    const scale = iconDrawSize / 32;
+    if (typeof ctx.translate === "function") ctx.translate(x + iconOffset, y + iconOffset);
+    if (typeof ctx.scale === "function") ctx.scale(scale, scale);
+    const ridgeGrad = ctx.createLinearGradient(4, 3, 28, 29);
     ridgeGrad.addColorStop(0, "#a5f3fc");
     ridgeGrad.addColorStop(0.5, "#22d3ee");
     ridgeGrad.addColorStop(1, "#34d399");
     ctx.strokeStyle = ridgeGrad;
     ctx.lineCap = "round";
-    ctx.lineWidth = 2.6;
-    const arcs = [
-      { r: 24, a1: Math.PI * 1.12, a2: Math.PI * 1.88 },
-      { r: 24, a1: Math.PI * 0.08, a2: Math.PI * 0.46 },
-      { r: 18.5, a1: Math.PI * 0.95, a2: Math.PI * 2.15 },
-      { r: 13, a1: Math.PI * 0.88, a2: Math.PI * 2.22 },
-      { r: 7.5, a1: Math.PI * 0.98, a2: Math.PI * 2.18 },
-    ];
-    for (const a of arcs) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, a.r, a.a1, a.a2);
-      ctx.stroke();
+    ctx.lineJoin = "round";
+    ctx.shadowColor = "rgba(34, 211, 238, 0.55)";
+    ctx.shadowBlur = 6;
+    if (typeof Path2D === "function") {
+      for (const seg of OFFICIAL_FP_SVG_PATHS) {
+        ctx.globalAlpha = seg.a;
+        ctx.lineWidth = seg.w;
+        ctx.stroke(new Path2D(seg.d));
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 2);
-    ctx.lineTo(cx, cy + 12);
-    ctx.stroke();
+    ctx.restore();
+
     // Subtle cyan scan line shimmer
+    ctx.save();
     const scanGrad = ctx.createLinearGradient(x + 10, 0, x + size - 10, 0);
     scanGrad.addColorStop(0, "rgba(103, 232, 249, 0)");
     scanGrad.addColorStop(0.5, "rgba(103, 232, 249, 0.85)");
@@ -1436,9 +1446,9 @@
     ctx.shadowBlur = 14;
     drawCanvasRoundedRect(ctx, fillX, trackY, fillW, trackH, 8);
     const barGrad = ctx.createLinearGradient(fillX, trackY, fillX + fillW, trackY);
-    barGrad.addColorStop(0, isRtl ? "#34d399" : "#38bdf8");
+    barGrad.addColorStop(0, "#38bdf8");
     barGrad.addColorStop(0.5, "#22d3ee");
-    barGrad.addColorStop(1, isRtl ? "#38bdf8" : "#34d399");
+    barGrad.addColorStop(1, "#10b981");
     ctx.fillStyle = barGrad;
     ctx.fill();
     ctx.restore();
@@ -1470,9 +1480,22 @@
     ctx.fillText(`\u2066${passportId}\u2069`, box1TextX, box2Y + 84, idTextMaxW);
 
     if (p.verified) {
+      const attLabel = String(t("verifiedAttestationSub") || "✓ Verified Attestation").replace(/^✓\s*/, "").trim();
       ctx.fillStyle = "#34d399";
       ctx.font = `700 20px ${sans}`;
-      ctx.fillText(String(t("verifiedAttestationSub") || "✓ Verified Attestation"), box1TextX, box2Y + 118, idTextMaxW);
+      const checkWidth = ctx.measureText("✓").width;
+      const checkGap = 8;
+      if (isRtl) {
+        // Draw ✓ explicitly to the RIGHT of بصمة إثبات (reading right-to-left)
+        ctx.textAlign = "right";
+        ctx.fillText("✓", box1TextX, box2Y + 118);
+        ctx.fillText(attLabel, box1TextX - checkWidth - checkGap, box2Y + 118, idTextMaxW - checkWidth - checkGap);
+      } else {
+        // Draw ✓ explicitly to the LEFT of Attested (reading left-to-right)
+        ctx.textAlign = "left";
+        ctx.fillText("✓", box1TextX, box2Y + 118);
+        ctx.fillText(attLabel, box1TextX + checkWidth + checkGap, box2Y + 118, idTextMaxW - checkWidth - checkGap);
+      }
     }
 
     // 6. Clean Footer Bar: Public PiNet host (never workers.dev) + unified date YYYY-MM-DD

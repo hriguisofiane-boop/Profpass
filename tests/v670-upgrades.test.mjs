@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.14-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.15-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1483,8 +1483,11 @@ try {
   assert.equal(typeof cardSb.sb.window.ProofPassQR.encode, "function", "web/qr.js must expose encode() for Canvas QR drawing");
 
   const drawnTexts = [];
+  const drawnEntries = [];
+  const strokedPaths = [];
   let qrRectCount = 0;
   const fakeGrad = () => ({ addColorStop() {} });
+  cardSb.sb.Path2D = function MockPath2D(d) { this.d = d; };
   const fakeCtx = {
     createLinearGradient: fakeGrad,
     createRadialGradient: fakeGrad,
@@ -1497,13 +1500,15 @@ try {
     arc() {},
     closePath() {},
     fill() {},
-    stroke() {},
+    stroke(p2d) { if (p2d && p2d.d) strokedPaths.push(p2d.d); },
     clip() {},
     save() {},
     restore() {},
+    translate() {},
+    scale() {},
     setLineDash() {},
     measureText: (txt) => ({ width: String(txt || "").length * 10 }),
-    fillText(txt) { drawnTexts.push(String(txt || "")); },
+    fillText(txt, x, y) { drawnTexts.push(String(txt || "")); drawnEntries.push({ txt: String(txt || ""), x, y }); },
   };
   cardSb.sb.document.createElement = (tag) => {
     if (tag !== "canvas") return {};
@@ -1547,15 +1552,23 @@ try {
   assert.ok(drawnTexts.includes("proofpass5829.pinet.com"));
   assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")), "Canvas Passport Card must NEVER leak workers.dev");
 
-  // Also verify Arabic (RTL) Passport Card generation mirrors cleanly
+  // Also verify Arabic (RTL) Passport Card generation mirrors cleanly, renders exact official SVG fingerprint paths & places ✓ right of بصمة إثبات
+  assert.equal(strokedPaths.length, 7, "Canvas fingerprint chip must render all 7 exact official SVG paths via Path2D");
+  assert.ok(strokedPaths.includes("M9.2 6.8A10.2 10.2 0 0 1 22.8 6.8"));
+  assert.ok(strokedPaths.includes("M16 16.2V21.5"));
+
   drawnTexts.length = 0;
+  drawnEntries.length = 0;
   cardSb.hooks.setLanguage("ar");
   const pngCardAr = await cardSb.hooks.generatePassportCardPng(cardSb.hooks.state.passport);
   assert.equal(pngCardAr.width, 1080);
   assert.equal(pngCardAr.height, 760);
   assert.equal(pngCardAr.isRtl, true);
   assert.ok(drawnTexts.includes("جواز الثقة الرقمي"));
-  assert.ok(drawnTexts.includes("✓ بصمة إثبات"));
+  const arCheckEntry = drawnEntries.find((e) => e.txt === "✓");
+  const arAttEntry = drawnEntries.find((e) => e.txt === "بصمة إثبات");
+  assert.ok(arCheckEntry && arAttEntry, "Arabic card must draw ✓ and بصمة إثبات explicitly");
+  assert.ok(arCheckEntry.x > arAttEntry.x, "In RTL Arabic, ✓ must be placed strictly to the RIGHT of بصمة إثبات");
   assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")));
 
   // Preview Modal fallback opens with PNG src & download link

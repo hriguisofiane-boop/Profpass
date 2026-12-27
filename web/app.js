@@ -30,6 +30,7 @@
     myApps: null,
     myAppsError: false,
     myAppsRequest: 0,
+    expandedMyAppIds: new Set(),
     confirmingRemoveAppId: null,
     passportCardSelectedAppDomain: null,
     passportCardModalContext: null,
@@ -720,6 +721,7 @@
     updateVerifyPlaceholder();
     renderPassport();
     renderMyApps();
+    syncGuideBadgeExample();
     if (state.publicCredential) renderPublicCredential();
     else if (state.verifyResult) renderVerifyResult();
     const stats = state.ecosystemStats;
@@ -3372,9 +3374,32 @@
     if (msgBox) msgBox.textContent = state.ownershipStatusKey ? t(state.ownershipStatusKey) : "";
   }
 
+  function getBadgeApiOrigin() {
+    const host = String((typeof window !== "undefined" && window.location && window.location.hostname) || "").toLowerCase();
+    const isMainnet = Boolean(
+      (window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) ||
+      host.includes("proofpass-mainnet") ||
+      host === "proofpass5829.pinet.com"
+    );
+    return isMainnet
+      ? "https://proofpass-mainnet.hriguisofiane.workers.dev"
+      : "https://proofpass-testnet.hriguisofiane.workers.dev";
+  }
+
+  function syncGuideBadgeExample() {
+    const el = document.getElementById("guideBadgeCodeHtml");
+    if (!el) return;
+    const publicOrigin = getPublicShareOrigin();
+    const apiOrigin = getBadgeApiOrigin();
+    el.textContent = `<a href="${publicOrigin}/?app=your-app.com" target="_blank" rel="noopener noreferrer"><img src="${apiOrigin}/api/v1/badge/your-app.com.svg" alt="Verified Domain" height="36" /></a>`;
+  }
+
   function badgeMarkup(app) {
     const badge = `${app.badgeUrl}?lang=${state.lang}`;
-    return `<a href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(badge)}" alt="${escapeHtml(t("guideBadgeTitle"))}" height="36" /></a>`;
+    const publicVerifyHref = app?.domain
+      ? `${getPublicShareOrigin()}/?app=${encodeURIComponent(app.domain)}`
+      : app.verifyPageUrl;
+    return `<a href="${escapeHtml(publicVerifyHref)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(badge)}" alt="${escapeHtml(t("guideBadgeTitle"))}" height="36" /></a>`;
   }
 
   function renderConnectedAppSuccess(app) {
@@ -3440,6 +3465,7 @@
     state.myAppsRequest += 1;
     state.myApps = null;
     state.myAppsError = false;
+    state.expandedMyAppIds.clear();
     state.confirmingRemoveAppId = null;
     state.passportCardSelectedAppDomain = null;
     state.passportCardModalContext = null;
@@ -3471,6 +3497,9 @@
       const domainCert = findUserDomainCertificate(app.domain);
       const canRemovePending = Boolean(!app.verified && app.status === "pending_ownership" && !domainCert && app.id);
       const isConfirmingRemove = Boolean(canRemovePending && state.confirmingRemoveAppId === app.id);
+      const appKey = String(app.id || app.domain || index);
+      const isExpanded = Boolean(state.expandedMyAppIds.has(appKey) || isConfirmingRemove);
+      const primaryHost = resolveVerifiedAppDisplayHost(app) || app.domain || "";
       const actionsHtml = app.verified
         ? `<div class="my-app-actions-grid">
             <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending ? "btnRestartAppProof" : "btnRenewApp"))}</button>
@@ -3493,29 +3522,58 @@
           </div>`
         : "";
       return `
-      <div class="eco-card">
-        <div class="eco-head">
-          <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
-          <span class="pill ${app.verified ? "pill-net" : "pill-warn"}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+      <div class="eco-card my-app-card${isExpanded ? " is-expanded" : ""}" data-my-app-key="${escapeHtml(appKey)}">
+        <div class="my-app-summary" data-app-index="${index}" data-app-action="toggle-expand" role="button" tabindex="0" aria-expanded="${isExpanded ? "true" : "false"}">
+          <div class="my-app-summary-top">
+            <strong class="my-app-title">${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
+            <span class="pill ${app.verified ? "pill-net" : "pill-warn"}">${escapeHtml(formatAppStatusLabel(app.status))}</span>
+          </div>
+          <div class="my-app-summary-bottom">
+            <span class="mono my-app-host" dir="ltr">${escapeHtml(primaryHost)}</span>
+            <button type="button" class="btn btn-glass my-app-toggle-btn" data-app-index="${index}" data-app-action="toggle-expand" aria-expanded="${isExpanded ? "true" : "false"}">
+              <span>${escapeHtml(t(isExpanded ? "btnHideApp" : "btnManageApp"))}</span>
+              <span class="my-app-chevron" aria-hidden="true">${isExpanded ? "▴" : "▾"}</span>
+            </button>
+          </div>
         </div>
-        <div class="mono" dir="ltr">${escapeHtml(app.domain)}</div>
-        ${app.pinetDomain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblPinetLink"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.pinetDomain)}</span></div>` : ""}
-        ${app.expiresAt ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(app.expiresAt))}</span></div>` : ""}
-        ${app.challengePending ? `<p class="muted-note">${escapeHtml(t("appRenewalPending"))}</p>` : ""}
-        ${actionsHtml}
-        ${removeConfirmHtml}
-        ${app.verified ? (domainCert ? `<div class="cert-action-row">
-          <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(domainCert.id))}" data-open-credential="${escapeHtml(domainCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
-          <button type="button" class="btn btn-refresh-free btn-sm" data-refresh-cert-domain="${escapeHtml(app.domain)}" data-refresh-cert-id="${escapeHtml(domainCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
-        </div>` : `<div class="cert-action-row">
-          <button type="button" class="btn btn-primary btn-sm" data-stamp-domain="${escapeHtml(app.domain)}" data-stamp-score="${escapeHtml(String(app.trustScore || 100))}">${escapeHtml(t("btnStampAppCert"))}</button>
-        </div>`) : ""}
-        ${app.verified ? `<div class="pinet-link-row hidden" data-pinet-editor="${index}">
-          <input type="url" class="input-field pinet-link-input" dir="ltr" data-pinet-input="${index}" value="${escapeHtml(app.pinetDomain ? `https://${app.pinetDomain}` : "")}" placeholder="https://yourapp1234.pinet.com" />
-          <button type="button" class="btn btn-primary btn-sm" data-app-index="${index}" data-app-action="pinet-save">${escapeHtml(t("btnSavePinet"))}</button>
-        </div>` : ""}
+        <div class="my-app-details${isExpanded ? "" : " hidden"}" data-app-details="${index}">
+          ${app.pinetDomain && app.domain && app.pinetDomain !== app.domain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.domain)}</span></div>` : ""}
+          ${app.pinetDomain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblPinetLink"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.pinetDomain)}</span></div>` : ""}
+          ${app.expiresAt ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(app.expiresAt))}</span></div>` : ""}
+          ${app.challengePending ? `<p class="muted-note">${escapeHtml(t("appRenewalPending"))}</p>` : ""}
+          ${actionsHtml}
+          ${removeConfirmHtml}
+          ${app.verified ? (domainCert ? `<div class="cert-action-row">
+            <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(domainCert.id))}" data-open-credential="${escapeHtml(domainCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
+            <button type="button" class="btn btn-refresh-free btn-sm" data-refresh-cert-domain="${escapeHtml(app.domain)}" data-refresh-cert-id="${escapeHtml(domainCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
+          </div>` : `<div class="cert-action-row">
+            <button type="button" class="btn btn-primary btn-sm" data-stamp-domain="${escapeHtml(app.domain)}" data-stamp-score="${escapeHtml(String(app.trustScore || 100))}">${escapeHtml(t("btnStampAppCert"))}</button>
+          </div>`) : ""}
+          ${app.verified ? `<div class="pinet-link-row hidden" data-pinet-editor="${index}">
+            <input type="url" class="input-field pinet-link-input" dir="ltr" data-pinet-input="${index}" value="${escapeHtml(app.pinetDomain ? `https://${app.pinetDomain}` : "")}" placeholder="https://yourapp1234.pinet.com" />
+            <button type="button" class="btn btn-primary btn-sm" data-app-index="${index}" data-app-action="pinet-save">${escapeHtml(t("btnSavePinet"))}</button>
+          </div>` : ""}
+        </div>
       </div>`;
     }).join("");
+  }
+
+  function toggleMyAppCard(indexOrKey) {
+    const idx = typeof indexOrKey === "number" ? indexOrKey : -1;
+    const app = idx >= 0 ? state.myApps?.[idx] : (state.myApps || []).find((a) => String(a.id || a.domain) === String(indexOrKey));
+    const appKey = app ? String(app.id || app.domain || idx) : String(indexOrKey || "");
+    if (!appKey) return false;
+    let expanded;
+    if (state.expandedMyAppIds.has(appKey)) {
+      state.expandedMyAppIds.delete(appKey);
+      if (app && state.confirmingRemoveAppId === app.id) state.confirmingRemoveAppId = null;
+      expanded = false;
+    } else {
+      state.expandedMyAppIds.add(appKey);
+      expanded = true;
+    }
+    renderMyApps();
+    return expanded;
   }
 
   async function removePendingApp(index, button) {
@@ -3854,19 +3912,30 @@
     });
     document.getElementById("btnScoreNode")?.addEventListener("click", openNodeLookup);
     document.getElementById("btnMyAppsSignIn")?.addEventListener("click", authenticatePi);
+    document.getElementById("btnCloseConnectOwnership")?.addEventListener("click", () => {
+      document.getElementById("connectStepOwnership")?.classList.add("hidden");
+      state.connectChallenge = null;
+      state.ownershipStatusKey = null;
+      renderOwnershipStatus();
+    });
     document.getElementById("myAppsList")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-app-action]");
       if (!button) return;
       if (button.dataset.appAction === "retry") { void loadMyApps(); return; }
-      const app = state.myApps?.[Number(button.dataset.appIndex)];
+      const idx = Number(button.dataset.appIndex);
+      const app = state.myApps?.[idx];
       if (!app) return;
+      if (button.dataset.appAction === "toggle-expand") {
+        toggleMyAppCard(idx);
+        return;
+      }
       if (button.dataset.appAction === "renew") void startDomainOwnershipChallenge(app.appUrl, true, button);
       if (button.dataset.appAction === "copy") void copyText(badgeMarkup(app));
       if (button.dataset.appAction === "pinet-toggle") {
         const ed = document.querySelector(`[data-pinet-editor="${button.dataset.appIndex}"]`);
         if (ed) ed.classList.toggle("hidden");
       }
-      if (button.dataset.appAction === "pinet-save") void saveAppPinetLink(Number(button.dataset.appIndex), button);
+      if (button.dataset.appAction === "pinet-save") void saveAppPinetLink(idx, button);
       if (button.dataset.appAction === "remove-prompt") {
         state.confirmingRemoveAppId = app.id || null;
         renderMyApps();
@@ -3876,8 +3945,15 @@
         renderMyApps();
       }
       if (button.dataset.appAction === "remove-confirm") {
-        void removePendingApp(Number(button.dataset.appIndex), button);
+        void removePendingApp(idx, button);
       }
+    });
+    document.getElementById("myAppsList")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const summary = event.target.closest?.(".my-app-summary[data-app-action='toggle-expand']");
+      if (!summary || event.target.tagName === "BUTTON") return;
+      event.preventDefault();
+      toggleMyAppCard(Number(summary.dataset.appIndex));
     });
     document.getElementById("btnLang").addEventListener("click", (event) => {
       event.stopPropagation();

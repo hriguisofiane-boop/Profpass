@@ -208,6 +208,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     connectedAppsDynamicList: makeEl("connectedAppsDynamicList"),
     myAppsList: makeEl("myAppsList"),
     btnMyAppsSignIn: makeEl("btnMyAppsSignIn"),
+    guideBadgeCodeHtml: makeEl("guideBadgeCodeHtml"),
     langDropdown: makeEl("langDropdown"),
     btnLang: makeEl("btnLang"),
     legalModal: makeEl("legalModal"),
@@ -277,7 +278,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, removePendingApp, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -551,7 +552,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.21-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.22-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -712,6 +713,7 @@ try {
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
     "verifyOwnerToStampNote", "btnVerifyOwnershipGo",
     "btnRemovePendingApp", "confirmRemovePendingApp", "btnConfirmRemove", "btnCancelRemove", "toastPendingAppRemoved", "toastRemoveAppRejected",
+    "btnManageApp", "btnHideApp",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "autoSwitchApp", "autoSwitchPioneer",
   ];
@@ -2385,7 +2387,71 @@ try {
 
   console.log("PASS V6821-19: Owner-only DELETE /api/v1/ecosystem/apps/:id (pending uncertified only, 403/409 guards) + My Apps Remove UX & balanced 2x2 verified card grid verified");
 
-  console.log("\nALL V6.8.21 UPGRADE, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 20. ECOSYSTEM LAYOUT REFACTOR: LINK ABOVE MY APPS, COLLAPSIBLE CARDS, PINET BADGE LINK & COLLAPSED API
+  // =========================================================================
+  // 20a. Structural HTML checks
+  const connectCardPos = indexHtml.indexOf('id="connectAppCard"');
+  const myAppsCardPos = indexHtml.indexOf('id="myAppsCard"');
+  assert.ok(connectCardPos > 0 && myAppsCardPos > 0 && connectCardPos < myAppsCardPos, "Link Your App (#connectAppCard) must appear ABOVE My Apps (#myAppsCard)");
+  assert.ok(indexHtml.includes('id="btnCloseConnectOwnership"'), "Standalone Domain Verification panel must have an × close button");
+  assert.ok(indexHtml.includes('<details class="guide-details"'), "Illustrated Quick Guide must stay collapsed by default (no open attribute)");
+  assert.ok(indexHtml.includes('<details id="openApiDetails" class="api-details">'), "Open Verification API JSON preview must be collapsed by default");
+
+  // 20b. Collapsible compact My Apps cards: collapsed by default, prefer *.pinet.com host, toggle Manage <-> Hide
+  const ecoUi = makeSandbox({ navLang: "ar-SA" });
+  ecoUi.hooks.state.authenticated = true;
+  ecoUi.hooks.state.passport = { username: "PioneerAlpha", credentials: [] };
+  ecoUi.hooks.state.myApps = [
+    {
+      id: "eco-m1",
+      domain: "live-now.hriguisofiane.workers.dev",
+      pinetDomain: "livenow6490.pinet.com",
+      appName: "LIVE NOW",
+      appUrl: "https://live-now.hriguisofiane.workers.dev",
+      verifyPageUrl: "https://proofpass5029.pinet.com/?app=live-now.hriguisofiane.workers.dev",
+      badgeUrl: "https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg",
+      status: "verified",
+      verified: true,
+    },
+  ];
+  ecoUi.hooks.renderMyApps();
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes('class="my-app-details hidden"'), "My Apps card must default to collapsed");
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes('<span class="mono my-app-host" dir="ltr">livenow6490.pinet.com</span>'), "Collapsed summary must prefer *.pinet.com over workers.dev");
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes("إدارة"), "Collapsed toggle button must show إدارة in AR");
+
+  // Expand card -> .my-app-details loses .hidden, toggle label becomes إخفاء
+  assert.equal(ecoUi.hooks.toggleMyAppCard(0), true);
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes('class="my-app-details"'), "Expanded card must remove hidden class");
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes("إخفاء"), "Expanded toggle button must show إخفاء in AR");
+
+  // Switch to EN -> Hide / Manage labels work cleanly
+  ecoUi.hooks.setLanguage("en");
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes("Hide"));
+  assert.equal(ecoUi.hooks.toggleMyAppCard(0), false);
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes("Manage"));
+  assert.ok(ecoUi.nodes.myAppsList.innerHTML.includes('class="my-app-details hidden"'));
+
+  // 20c. Guide badge snippet & badgeMarkup use getPublicShareOrigin() for <a href> while keeping /api/v1/badge/ for <img src>
+  ecoUi.sb.window.PROOFPASS_NET = { isMainnet: true, network: "pi-mainnet" };
+  ecoUi.sb.window.location = { hostname: "proofpass5829.pinet.com", origin: "https://proofpass5829.pinet.com", search: "" };
+  ecoUi.hooks.syncGuideBadgeExample();
+  assert.ok(ecoUi.nodes.guideBadgeCodeHtml.textContent.includes('href="https://proofpass5829.pinet.com/?app=your-app.com"'), "Mainnet guide badge href must use proofpass5829.pinet.com");
+  assert.ok(ecoUi.nodes.guideBadgeCodeHtml.textContent.includes('src="https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/badge/your-app.com.svg"'), "Mainnet guide badge img src must keep /api/v1/badge/ API URL");
+
+  const bmMainnet = ecoUi.hooks.badgeMarkup(ecoUi.hooks.state.myApps[0]);
+  assert.ok(bmMainnet.includes('href="https://proofpass5829.pinet.com/?app=live-now.hriguisofiane.workers.dev"'));
+  assert.ok(bmMainnet.includes('src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/live-now.hriguisofiane.workers.dev.svg?lang=en"'));
+
+  ecoUi.sb.window.PROOFPASS_NET = { isMainnet: false, network: "pi-testnet" };
+  ecoUi.sb.window.location = { hostname: "proofpass5029.pinet.com", origin: "https://proofpass5029.pinet.com", search: "" };
+  ecoUi.hooks.syncGuideBadgeExample();
+  assert.ok(ecoUi.nodes.guideBadgeCodeHtml.textContent.includes('href="https://proofpass5029.pinet.com/?app=your-app.com"'), "Testnet guide badge href must use proofpass5029.pinet.com");
+  assert.ok(ecoUi.nodes.guideBadgeCodeHtml.textContent.includes('src="https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/your-app.com.svg"'));
+
+  console.log("PASS V6822-20: Ecosystem tab refactor (Link above My Apps, collapsible compact cards, × close button, PiNet badge href, collapsed Open API) verified");
+
+  console.log("\nALL V6.8.22 UPGRADE, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

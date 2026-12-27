@@ -787,15 +787,55 @@
     if (tab === "passport") void refreshMyPassport();
   }
 
+  function getPublicShareOrigin() {
+    const host = String((typeof window !== "undefined" && window.location && window.location.hostname) || "").toLowerCase();
+    const net = String((typeof window !== "undefined" && window.PROOFPASS_NET && window.PROOFPASS_NET.network) || "").toLowerCase();
+    const isMainnetFlag = Boolean(typeof window !== "undefined" && window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet);
+
+    if (host.includes("proofpass-mainnet") || host === "proofpass5829.pinet.com" || host.endsWith(".proofpass5829.pinet.com")) {
+      return "https://proofpass5829.pinet.com";
+    }
+    if (host.includes("proofpass-testnet") || host === "proofpass5029.pinet.com" || host.endsWith(".proofpass5029.pinet.com")) {
+      return "https://proofpass5029.pinet.com";
+    }
+    if (isMainnetFlag || net === "pi-mainnet" || net === "mainnet") {
+      return "https://proofpass5829.pinet.com";
+    }
+    if (net === "pi-testnet" || net === "testnet") {
+      return "https://proofpass5029.pinet.com";
+    }
+    const rawOrigin = (typeof window !== "undefined" && window.location && window.location.origin) || "";
+    if (rawOrigin && rawOrigin !== "null") return rawOrigin;
+    return "https://proofpass5029.pinet.com";
+  }
+
+  function defangDomain(host) {
+    const clean = String(host || "")
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/.*$/, "");
+    if (!clean) return "";
+    return clean.replace(/\./g, "[.]");
+  }
+
+  function buildPhishingSharePayload(domain) {
+    const safeDomain = defangDomain(domain);
+    const warningText = String(t("sharePhishingWarningText")).replace("{domain}", safeDomain);
+    const origin = getPublicShareOrigin();
+    return {
+      domain: safeDomain,
+      warningText,
+      origin,
+      fullText: `${warningText}\n${origin}`,
+    };
+  }
+
   function getVerifyUrl(username) {
-    const origin = window.location.origin && window.location.origin !== "null"
-      ? window.location.origin
-      : "https://celadon-smakager-b1da15.netlify.app";
-    return `${origin}/?verify=${encodeURIComponent(username)}`;
+    return `${getPublicShareOrigin()}/?verify=${encodeURIComponent(username)}`;
   }
 
   function credentialLink(id) {
-    return `${window.location.origin}/?credential=${encodeURIComponent(id)}`;
+    return `${getPublicShareOrigin()}/?credential=${encodeURIComponent(id)}`;
   }
 
   function formatLocalDateTime(value) {
@@ -2619,23 +2659,20 @@
       const sharePhishBtn = event.target.closest?.("[data-share-phishing-domain]");
       if (sharePhishBtn) {
         const domain = sharePhishBtn.getAttribute("data-share-phishing-domain") || "";
-        const warningText = String(t("sharePhishingWarningText")).replace("{domain}", domain);
-        const origin = window.location.origin && window.location.origin !== "null"
-          ? window.location.origin
-          : "https://proofpass5029.pinet.com";
+        const payload = buildPhishingSharePayload(domain);
         if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
           try {
-            window.Pi.openShareDialog(t("brandName"), `${warningText}\n${origin}`);
+            window.Pi.openShareDialog(t("brandName"), payload.fullText);
             return;
           } catch (_) {}
         }
         if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-          void navigator.share({ title: t("brandName"), text: warningText, url: origin }).catch((err) => {
-            if (!err || err.name !== "AbortError") void copyText(`${warningText}\n${origin}`);
+          void navigator.share({ title: t("brandName"), text: payload.warningText, url: payload.origin }).catch((err) => {
+            if (!err || err.name !== "AbortError") void copyText(payload.fullText);
           });
           return;
         }
-        void copyText(`${warningText}\n${origin}`);
+        void copyText(payload.fullText);
         return;
       }
       const copyAttHashBtn = event.target.closest?.("[data-copy-attestation-hash]");

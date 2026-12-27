@@ -1090,6 +1090,34 @@
     return out;
   }
 
+  function userHasVerifiedOwnershipOfApp(domainOrAliases) {
+    if (!state.authenticated) return false;
+    const aliases = collectAppDomainAliases(domainOrAliases);
+    if (!aliases.length) return false;
+    const aliasSet = new Set(aliases);
+    const verifiedApps = getUserVerifiedAppsForCard(state.passport);
+    return verifiedApps.some((item) => (
+      (item.domain && aliasSet.has(item.domain)) ||
+      (item.displayHost && aliasSet.has(item.displayHost)) ||
+      (item.app?.pinetDomain && aliasSet.has(normalizeDomainClient(item.app.pinetDomain))) ||
+      (item.app?.pinet_domain && aliasSet.has(normalizeDomainClient(item.app.pinet_domain))) ||
+      (item.app?.pinet_url && aliasSet.has(normalizeDomainClient(item.app.pinet_url))) ||
+      (item.app?.pinetUrl && aliasSet.has(normalizeDomainClient(item.app.pinetUrl)))
+    ));
+  }
+
+  function openEcosystemVerifyOwnership(rawUrl) {
+    switchTab("ecosystem");
+    const input = document.getElementById("connectAppUrlInput");
+    if (input) {
+      input.value = String(rawUrl || "").trim();
+      try {
+        if (typeof input.scrollIntoView === "function") input.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (typeof input.focus === "function") input.focus();
+      } catch (_) {}
+    }
+  }
+
   function truncateCanvasText(ctx, text, maxWidth) {
     const raw = String(text || "");
     if (!raw || maxWidth <= 0) return "";
@@ -2796,6 +2824,9 @@
       restoreVerifyBtn(request);
     }
     renderVerifyResult();
+    if (mode === "app" && state.authenticated && state.sessionToken && state.myApps === null) {
+      void loadMyApps();
+    }
   }
 
   function renderHashVerifyResult(data, area) {
@@ -3078,15 +3109,22 @@
     const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals
       ? `<div class="external-site-note">ℹ ${escapeHtml(t("externalSiteNotPiAppNote"))}</div>`
       : "";
-    const certActionHtml = state.authenticated && targetDomain && !isPinetLimited && hasPiAppSignals
-      ? (existingCert
+    const isVerifiedOwner = Boolean(state.authenticated && aliasCandidates.length && userHasVerifiedOwnershipOfApp(aliasCandidates));
+    const prefillVerifyUrl = String(a.scannedUrl || a.url || data.url || (targetDomain ? `https://${targetDomain}` : "")).trim();
+    const certActionHtml = targetDomain && !isPinetLimited && hasPiAppSignals
+      ? (state.authenticated && existingCert
         ? `<div class="cert-action-row">
             <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(existingCert.id))}" data-open-credential="${escapeHtml(existingCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
             <button class="btn btn-refresh-free btn-sm" type="button" data-refresh-cert-domain="${escapeHtml(targetDomain)}" data-refresh-cert-id="${escapeHtml(existingCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
           </div>`
-        : `<div class="cert-action-row">
-            <button class="btn btn-primary btn-sm" type="button" data-stamp-domain="${escapeHtml(targetDomain)}" data-stamp-score="${escapeHtml(String(score))}">${escapeHtml(t("btnStampAppCert"))}</button>
-          </div>`)
+        : (isVerifiedOwner
+          ? `<div class="cert-action-row">
+              <button class="btn btn-primary btn-sm" type="button" data-stamp-domain="${escapeHtml(targetDomain)}" data-stamp-score="${escapeHtml(String(score))}">${escapeHtml(t("btnStampAppCert"))}</button>
+            </div>`
+          : `<div class="owner-stamp-gate-note">
+              <p class="owner-stamp-gate-text">${escapeHtml(t("verifyOwnerToStampNote"))}</p>
+              <button class="btn btn-glass btn-sm owner-stamp-gate-btn" type="button" data-verify-ownership-url="${escapeHtml(prefillVerifyUrl)}">${escapeHtml(t("btnVerifyOwnershipGo"))}</button>
+            </div>`))
       : "";
     area.innerHTML = `
       <div class="glass-card">
@@ -3408,6 +3446,9 @@
     document.getElementById("connectStepOwnership")?.classList.add("hidden");
     document.getElementById("connectStepDone")?.classList.add("hidden");
     renderMyApps();
+    if (state.verifyResult && state.verifyResult.mode === "app" && state.activeTab === "verify") {
+      renderVerifyResult();
+    }
   }
 
   function renderMyApps() {
@@ -3503,6 +3544,9 @@
       state.myAppsError = true;
     }
     renderMyApps();
+    if (state.verifyResult && state.verifyResult.mode === "app" && state.activeTab === "verify") {
+      renderVerifyResult();
+    }
   }
 
   function renderPublicCredential() {
@@ -3679,6 +3723,11 @@
       }
       if (!event.target.closest?.(".lang-picker")) {
         closeLangDropdown();
+      }
+      const verifyOwnerBtn = event.target.closest?.("[data-verify-ownership-url]");
+      if (verifyOwnerBtn) {
+        openEcosystemVerifyOwnership(verifyOwnerBtn.getAttribute("data-verify-ownership-url") || "");
+        return;
       }
       const stampBtn = event.target.closest?.("[data-stamp-domain]");
       if (stampBtn) {

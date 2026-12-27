@@ -279,7 +279,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -553,7 +553,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.23-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.24-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -715,6 +715,7 @@ try {
     "verifyOwnerToStampNote", "btnVerifyOwnershipGo",
     "btnRemovePendingApp", "confirmRemovePendingApp", "btnConfirmRemove", "btnCancelRemove", "toastPendingAppRemoved", "toastRemoveAppRejected",
     "btnManageApp", "btnHideApp",
+    "officialPiInsecureBadge", "officialPiInsecureHttpNote", "btnScanSecureHttps",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "autoSwitchApp", "autoSwitchPioneer",
   ];
@@ -2501,7 +2502,93 @@ try {
 
   console.log("PASS V6823-21: Public visitor directory cards & verification modal prefer linked *.pinet.com host with LTR isolation");
 
-  console.log("\nALL V6.8.23 UPGRADE, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 22. OFFICIAL PI DOMAINS OVER INSECURE HTTP:// (CLEAR AMBER WARNING + ONE-TAP HTTPS RESCAN)
+  // =========================================================================
+  for (const [host, expectedName] of [
+    ["wallet.pinet.com", "Pi Wallet"],
+    ["kyc.pinet.com", "Pi KYC"],
+    ["minepi.com", "minepi.com"],
+    ["pi.app", "pi.app"],
+  ]) {
+    if (!appFixtures.has(host)) {
+      appFixtures.set(host, { title: "Pi Network", hasValidationKey: false, hasPiSdk: false });
+    }
+    const httpRes = await req("/api/v1/audit-app", { body: { url: `http://${host}` } });
+    assert.equal(httpRes.status, 200);
+    assert.equal(httpRes.data.https, false, `http://${host} must keep https: false`);
+    assert.equal(httpRes.data.httpsOk, false);
+    assert.equal(httpRes.data.official_pi_domain, false, `http://${host} MUST NOT grant official_pi_domain: true`);
+    assert.equal(httpRes.data.official_pi_insecure_http, true, `http://${host} must set official_pi_insecure_http: true`);
+    assert.equal(httpRes.data.officialPiInsecureHttp, true);
+    assert.equal(httpRes.data.secure_url, `https://${host}`);
+    assert.equal(httpRes.data.secureUrl, `https://${host}`);
+    assert.ok(httpRes.data.trustScore < 100, `http://${host} MUST NOT grant 100/100`);
+
+    const httpsRes = await req("/api/v1/audit-app", { body: { url: `https://${host}` } });
+    assert.equal(httpsRes.status, 200);
+    assert.equal(httpsRes.data.https, true);
+    assert.equal(httpsRes.data.official_pi_domain, true);
+    assert.equal(httpsRes.data.official_pi_insecure_http, false);
+    assert.equal(httpsRes.data.trustScore, 100);
+    if (host.endsWith(".pinet.com")) assert.equal(httpsRes.data.appName, expectedName);
+  }
+
+  // Verify UI: http://wallet.pinet.com renders amber warning (NO external-site-note, NO validation/SDK X rows, NO Stamp CTA)
+  const walletHttpAudit = await req("/api/v1/audit-app", { body: { url: "http://wallet.pinet.com" } });
+  const insecureAr = makeSandbox({ navLang: "ar-SA" });
+  insecureAr.hooks.state.authenticated = true;
+  insecureAr.hooks.renderAppAuditResult(walletHttpAudit.data, insecureAr.nodes.verifyResultArea);
+  const arHtml = insecureAr.nodes.verifyResultArea.innerHTML;
+  assert.ok(arHtml.includes("official-pi-insecure-card"));
+  assert.ok(arHtml.includes("official-pi-insecure-note"));
+  assert.ok(arHtml.includes("نطاق رسمي لشبكة باي، لكن الرابط يستخدم http:// غير المشفّر — استخدم النسخة الآمنة https://"));
+  assert.ok(arHtml.includes('data-rescan-secure-url="https://wallet.pinet.com"'));
+  assert.ok(arHtml.includes("audit-mark-fail"), "HTTPS row must remain red X");
+  assert.ok(!arHtml.includes("external-site-note"), "Must NOT show misleading External Website banner");
+  assert.ok(!arHtml.includes("موقع ويب خارجي"), "Must NOT show misleading Arabic external website text");
+  assert.ok(!arHtml.includes("data-stamp-domain="), "Must NEVER show paid Stamp CTA");
+  assert.ok(!arHtml.includes("owner-stamp-gate-note"), "Must NOT show developer Verify Ownership prompt");
+  assert.ok(!arHtml.includes("ملف التحقق (validation-key)"), "Must hide irrelevant validation-key row");
+  assert.ok(!arHtml.includes("تكامل Pi SDK الرسمي"), "Must hide irrelevant Pi SDK row");
+
+  // English UI + one-tap rescan replaces http:// with https:// and triggers audit
+  const rescanCalls = [];
+  const insecureEn = makeSandbox({
+    navLang: "en-US",
+    fetchImpl: async (path, opts = {}) => {
+      rescanCalls.push({ path: String(path), body: opts.body || null });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          url: "https://wallet.pinet.com",
+          domain: "wallet.pinet.com",
+          appName: "Pi Wallet",
+          https: true,
+          httpsOk: true,
+          official_pi_domain: true,
+          official_pi_insecure_http: false,
+          trustScore: 100,
+        }),
+      };
+    },
+  });
+  insecureEn.hooks.renderAppAuditResult(walletHttpAudit.data, insecureEn.nodes.verifyResultArea);
+  assert.ok(insecureEn.nodes.verifyResultArea.innerHTML.includes("Official Pi Network domain, but the link uses insecure http:// — open the secure https:// version instead."));
+  assert.ok(insecureEn.nodes.verifyResultArea.innerHTML.includes("Scan secure https://"));
+  assert.ok(!insecureEn.nodes.verifyResultArea.innerHTML.includes("external-site-note"));
+  insecureEn.hooks.rescanSecureHttpsUrl("https://wallet.pinet.com");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(insecureEn.nodes.verifyInput.value, "https://wallet.pinet.com");
+  assert.equal(rescanCalls[0]?.path, "/api/v1/audit-app");
+  assert.ok(String(rescanCalls[0]?.body || "").includes("https://wallet.pinet.com"));
+  assert.ok(insecureEn.nodes.verifyResultArea.innerHTML.includes("official-pi-card"), "Rescanning secure https:// must render green 100/100 official Pi card");
+
+  console.log("PASS V6824-22: Official Pi domains over insecure http:// keep https:false & <100, return official_pi_insecure_http:true, show localized amber warning + one-tap https:// rescan");
+
+  console.log("\nALL V6.8.24 UPGRADE, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

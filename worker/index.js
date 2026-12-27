@@ -2206,7 +2206,12 @@ async function runAppAudit(rawUrlInput, env) {
     piSdkOk,
   });
 
-  const officialPiCoreDomain = Boolean(httpsOk && isOfficialPiCoreDomain(host));
+  const officialPiCoreMatch = isOfficialPiCoreDomain(host);
+  const officialPiCoreDomain = Boolean(httpsOk && officialPiCoreMatch);
+  const officialPiInsecureHttp = Boolean(!httpsOk && officialPiCoreMatch);
+  const secureUrl = officialPiInsecureHttp
+    ? `https://${host}${parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : ""}${parsed.search || ""}`
+    : null;
 
   let status = "Caution";
   if (officialPiCoreDomain) {
@@ -2286,6 +2291,10 @@ async function runAppAudit(rawUrlInput, env) {
     isOfficialPiDomain: phishing.isOfficialPiDomain,
     official_pi_domain: officialPiCoreDomain,
     officialPiDomain: officialPiCoreDomain,
+    official_pi_insecure_http: officialPiInsecureHttp,
+    officialPiInsecureHttp,
+    secure_url: secureUrl,
+    secureUrl,
     status,
     checkedAt: now,
   };

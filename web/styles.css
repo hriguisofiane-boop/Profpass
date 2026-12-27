@@ -1943,6 +1943,134 @@ html, body {
   color: #ffe4e6;
 }
 
+/* Collapsible Compact Cards in My Apps (v6.8.22) */
+.my-app-card {
+  gap: 0;
+  padding: 11px 12px;
+}
+
+.my-app-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.my-app-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.my-app-title {
+  flex: 1 1 min(10.5rem, 100%);
+  min-inline-size: 0;
+  font-size: 0.92rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.my-app-summary-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.my-app-host {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: 0.76rem;
+  color: #93c5fd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-app-toggle-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  min-height: 30px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  border-radius: 999px;
+}
+
+.my-app-chevron {
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
+.my-app-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.my-app-details.hidden {
+  display: none;
+}
+
+.connect-step-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Collapsible Open Verification API Accordion */
+.api-card {
+  padding: 12px 14px;
+}
+
+.api-details {
+  width: 100%;
+}
+
+.api-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 800;
+  font-size: 0.94rem;
+  color: #e2e8f0;
+  user-select: none;
+}
+
+.api-summary::-webkit-details-marker {
+  display: none;
+}
+
+.api-summary-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.api-summary-chevron {
+  flex-shrink: 0;
+  color: #7dd3fc;
+  transition: transform 0.2s ease;
+}
+
+.api-details[open] .api-summary-chevron {
+  transform: rotate(180deg);
+}
+
+.api-details-body {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
 /* Clean Single-Line Domain Wrapping & Zero-Bidi Single-Line Local Timestamp Row at 360px */
 .pp-timestamp {
   direction: ltr;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.8.21-mainnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.8.22-mainnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -282,13 +282,7 @@
         <div id="publicAppVerifyBody"></div>
       </div>
 
-      <div id="myAppsCard" class="glass-card">
-        <h2 class="section-title" data-i18n="myAppsTitle">تطبيقاتي</h2>
-        <button id="btnMyAppsSignIn" class="btn btn-glass btn-sm" type="button" data-i18n="myAppsSignIn">سجّل الدخول لعرض تطبيقاتك</button>
-        <div id="myAppsList" aria-live="polite"></div>
-      </div>
-
-      <!-- CONNECT YOUR APP WIZARD -->
+      <!-- CONNECT YOUR APP WIZARD (Placed directly below KPI tiles for quick access) -->
       <div class="glass-card" id="connectAppCard">
         <h2 class="section-title" data-i18n="connectAppTitle">اربط تطبيقك بـ ProofPass</h2>
         <p class="muted-note" data-i18n="connectAppSubtitle">افحص تطبيقك، أثبت ملكية النطاق، واحصل على شارة تحقق جاهزة لصفحتك في خطوات بسيطة.</p>
@@ -302,11 +296,14 @@
           <div id="connectScanResult" class="connect-result-box hidden"></div>
         </div>
 
-        <!-- Step 2: Ownership Verification -->
+        <!-- Step 2: Ownership Verification (Shown only when explicitly opened) -->
         <div id="connectStepOwnership" class="connect-step-box hidden">
           <div class="eco-head" style="margin-bottom:6px;">
             <strong data-i18n="ownershipTitle">إثبات ملكية النطاق</strong>
-            <span class="pill pill-warn" data-i18n="statusPendingOwnership">بانتظار إثبات الملكية</span>
+            <div class="connect-step-head-actions">
+              <span class="pill pill-warn" data-i18n="statusPendingOwnership">بانتظار إثبات الملكية</span>
+              <button id="btnCloseConnectOwnership" class="modal-x-btn" type="button" aria-label="Close" data-i18n-aria="btnCloseAria">✕</button>
+            </div>
           </div>
           <p class="muted-note" data-i18n="ownershipDesc">أثبت الملكية بإحدى الطريقتين أدناه، ثم اضغط «تحقّق الآن»:</p>
           <div class="connect-option-label" data-i18n="ownershipOpt1">الطريقة 1 — ملف /.well-known (موصى به)</div>
@@ -338,7 +335,7 @@
           </div>
         </div>
 
-        <!-- Short Illustrated Guide -->
+        <!-- Short Illustrated Guide (Collapsed by default) -->
         <details class="guide-details" style="margin-top:12px;">
           <summary class="guide-summary" data-i18n="guideToggleTitle">دليل مصوّر سريع: أين تضع الرمز والشارة؟</summary>
           <div class="guide-grid">
@@ -351,7 +348,7 @@
             </div>
             <div class="guide-step-card">
               <div class="guide-code-label" data-i18n="guideBadgeCodeLabel">مثال سطر HTML للشارة</div>
-              <code class="guide-code guide-code-html" dir="ltr">&lt;a href="https://proofpass-mainnet.hriguisofiane.workers.dev/?app=your-app.com" target="_blank" rel="noopener noreferrer"&gt;&lt;img src="https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/badge/your-app.com.svg" alt="Verified Domain" height="36" /&gt;&lt;/a&gt;</code>
+              <code id="guideBadgeCodeHtml" class="guide-code guide-code-html" dir="ltr">&lt;a href="https://proofpass5829.pinet.com/?app=your-app.com" target="_blank" rel="noopener noreferrer"&gt;&lt;img src="https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/badge/your-app.com.svg" alt="Verified Domain" height="36" /&gt;&lt;/a&gt;</code>
               <div class="guide-badge-preview">
                 <span class="guide-badge-pill"><span class="dot-live" aria-hidden="true"></span><span data-i18n="guideBadgeTitle">نطاق موثّق</span></span>
               </div>
@@ -361,21 +358,30 @@
         </details>
       </div>
 
+      <div id="myAppsCard" class="glass-card">
+        <h2 class="section-title" data-i18n="myAppsTitle">تطبيقاتي</h2>
+        <button id="btnMyAppsSignIn" class="btn btn-glass btn-sm" type="button" data-i18n="myAppsSignIn">سجّل الدخول لعرض تطبيقاتك</button>
+        <div id="myAppsList" aria-live="polite"></div>
+      </div>
+
       <div class="glass-card">
         <h2 class="section-title" data-i18n="ecoAppsTitle">التطبيقات المرتبطة بـ ProofPass</h2>
         <div id="connectedAppsDynamicList"></div>
       </div>
 
-      <div class="glass-card">
-        <h2 class="section-title">
-          <span data-i18n="apiTitle">واجهة التحقق المفتوحة (Open REST API)</span>
-        </h2>
-        <div class="mono" id="apiEndpointPreview" style="margin-bottom:8px;">GET /api/v1/verify/Pepe08087</div>
-        <div style="display:flex;gap:8px;">
-          <button id="btnTryApi" class="btn btn-primary btn-sm" type="button" data-i18n="btnTryApi">تجربة حية</button>
-          <button id="btnCopyApi" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyApi">نسخ الرابط</button>
-        </div>
-        <pre id="apiJsonPreview" class="code-box">{
+      <div class="glass-card api-card">
+        <details id="openApiDetails" class="api-details">
+          <summary class="api-summary">
+            <span class="api-summary-title" data-i18n="apiTitle">واجهة التحقق المفتوحة (Open REST API)</span>
+            <svg class="api-summary-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="api-details-body">
+            <div class="mono" id="apiEndpointPreview" style="margin-bottom:8px;">GET /api/v1/verify/Pepe08087</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btnTryApi" class="btn btn-primary btn-sm" type="button" data-i18n="btnTryApi">تجربة حية</button>
+              <button id="btnCopyApi" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyApi">نسخ الرابط</button>
+            </div>
+            <pre id="apiJsonPreview" class="code-box">{
   "ok": true,
   "username": "Pepe08087",
   "verified": true,
@@ -384,6 +390,8 @@
   "network": "pi-mainnet",
   "phase2SorobanReady": false
 }</pre>
+          </div>
+        </details>
       </div>
 
       <div class="phase2-banner">
@@ -560,8 +568,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.8.21-mainnet"></script>
+  <script src="/i18n.js?v=6.8.22-mainnet"></script>
   <script src="/qr.js?v=3.0.3"></script>
-  <script src="/app.js?v=6.8.21-mainnet"></script>
+  <script src="/app.js?v=6.8.22-mainnet"></script>
 </body>
 </html>

@@ -30,6 +30,8 @@
     myApps: null,
     myAppsError: false,
     myAppsRequest: 0,
+    passportCardSelectedAppDomain: null,
+    passportCardModalContext: null,
     passportRefreshTimer: null,
     scoreUnlockAnim: null,
     publicCredential: null,
@@ -1031,7 +1033,75 @@
     ctx.restore();
   }
 
-  async function generatePassportCardPng(passportData) {
+  function formatVerifiedAppShortName(app) {
+    const raw = String(app?.appName || app?.app_name || app?.name || "").trim();
+    const fallback = normalizeDomainClient(app?.domain || app?.appUrl || app?.app_url || "");
+    const source = raw || fallback || "Pi App";
+    const base = source.split(/\s*(?:[—–|]|\s+-\s+|-\s+|\s+-)\s*/)[0].trim() || source;
+    if (base.length <= 20) return base;
+    return `${base.slice(0, 19).trimEnd()}…`;
+  }
+
+  function resolveVerifiedAppDisplayHost(app) {
+    const pinetRaw = app?.pinet_url || app?.pinetUrl || app?.pinetDomain || app?.pinet_domain || "";
+    const pinetHost = normalizeDomainClient(pinetRaw);
+    if (pinetHost) return pinetHost;
+    return normalizeDomainClient(
+      app?.canonical_domain || app?.canonicalDomain || app?.domain || app?.appUrl || app?.app_url || ""
+    );
+  }
+
+  function getUserVerifiedAppsForCard(passportData) {
+    const p = passportData || state.passport || {};
+    const ownerUser = String(p.username || "").replace(/^@+/, "").trim().toLowerCase();
+    const rawList = Array.isArray(p.verifiedApps)
+      ? p.verifiedApps
+      : (Array.isArray(state.myApps) ? state.myApps : []);
+    const out = [];
+    const seen = new Set();
+    const nowMs = Date.now();
+
+    for (const app of rawList) {
+      if (!app || typeof app !== "object") continue;
+      const status = String(app.status || "").trim().toLowerCase();
+      if (app.verified === false) continue;
+      if (status && status !== "verified") continue;
+      if (!status && app.verified !== true) continue;
+      const expMs = app.expiresAt ? Date.parse(app.expiresAt) : NaN;
+      if (Number.isFinite(expMs) && expMs <= nowMs) continue;
+      const appOwner = String(app.ownerUsername || app.owner_username || "").replace(/^@+/, "").trim().toLowerCase();
+      if (appOwner && ownerUser && appOwner !== ownerUser) continue;
+
+      const canonicalDomain = normalizeDomainClient(
+        app.canonical_domain || app.canonicalDomain || app.domain || app.appUrl || app.app_url || ""
+      );
+      const displayHost = resolveVerifiedAppDisplayHost(app);
+      const key = canonicalDomain || displayHost;
+      if (!key || !displayHost || seen.has(key)) continue;
+      seen.add(key);
+
+      out.push({
+        domain: key,
+        shortName: formatVerifiedAppShortName(app),
+        displayHost,
+        app,
+      });
+    }
+    return out;
+  }
+
+  function truncateCanvasText(ctx, text, maxWidth) {
+    const raw = String(text || "");
+    if (!raw || maxWidth <= 0) return "";
+    if (ctx.measureText(raw).width <= maxWidth) return raw;
+    let out = raw;
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+      out = out.slice(0, -1);
+    }
+    return `${out.trimEnd()}…`;
+  }
+
+  async function generatePassportCardPng(passportData, options = {}) {
     const p = passportData || state.passport || {};
     const username = String(p.username || "").replace(/^@+/, "").trim() || "Pioneer";
     const passportId = String(p.passportId || "PP-XXXX-PI");
@@ -1044,9 +1114,26 @@
       publicHost = new URL(shareOrigin).hostname;
     } catch (_) {}
     const shareUrl = `${shareOrigin}/?verify=${encodeURIComponent(username)}`;
-    const dateStamp = formatLocalDateOnly();
+    const dateStamp = formatLocalDateTime(new Date());
     const safeFileUser = username.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "pioneer";
     const filename = `proofpass-${safeFileUser}.png`;
+
+    const verifiedApps = getUserVerifiedAppsForCard(p);
+    let featuredApp = null;
+    if (verifiedApps.length > 0) {
+      const requestedDomain = normalizeDomainClient(
+        options?.selectedAppDomain ?? state.passportCardSelectedAppDomain ?? ""
+      );
+      if (requestedDomain) {
+        featuredApp = verifiedApps.find(
+          (item) => item.domain === requestedDomain || item.displayHost === requestedDomain
+        ) || null;
+      }
+      if (!featuredApp && Number.isInteger(options?.selectedAppIndex) && verifiedApps[options.selectedAppIndex]) {
+        featuredApp = verifiedApps[options.selectedAppIndex];
+      }
+      if (!featuredApp) featuredApp = verifiedApps[0];
+    }
 
     const W = 1080;
     const H = 760;
@@ -1499,24 +1586,98 @@
       }
     }
 
-    // 6. Clean Footer Bar: Public PiNet host (never workers.dev) + unified date YYYY-MM-DD
+    // 5c. Verified-App Showcase Pill Strip (ONLY when user owns 1+ ownership-verified app; no +N count badge)
+    if (featuredApp) {
+      const stripX = idColX;
+      const stripY = 590;
+      const stripW = idColW;
+      const stripH = 44;
+      const stripCenterY = stripY + stripH / 2;
+
+      ctx.save();
+      drawCanvasRoundedRect(ctx, stripX, stripY, stripW, stripH, 22);
+      const stripBg = ctx.createLinearGradient(stripX, stripY, stripX + stripW, stripY + stripH);
+      stripBg.addColorStop(0, "rgba(6, 14, 30, 0.84)");
+      stripBg.addColorStop(1, "rgba(8, 28, 38, 0.82)");
+      ctx.fillStyle = stripBg;
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.45)";
+      ctx.stroke();
+
+      const dotR = 4.5;
+      const dotGap = 11;
+      const innerMaxW = stripW - 44;
+      const nameFont = `800 18.5px ${sans}`;
+      const sepFont = `700 18px ${sans}`;
+      const hostFont = `700 17.5px ${mono}`;
+      const sepText = " • ";
+
+      ctx.font = sepFont;
+      const sepW = ctx.measureText(sepText).width;
+      ctx.font = nameFont;
+      const maxNameW = Math.min(innerMaxW * 0.44, innerMaxW - dotR * 2 - dotGap - sepW - 90);
+      const renderedName = truncateCanvasText(ctx, featuredApp.shortName, Math.max(60, maxNameW));
+      const nameW = ctx.measureText(renderedName).width;
+
+      ctx.font = hostFont;
+      const maxHostW = Math.max(70, innerMaxW - (dotR * 2 + dotGap + nameW + sepW));
+      const renderedHost = truncateCanvasText(ctx, featuredApp.displayHost, maxHostW);
+      const hostW = ctx.measureText(renderedHost).width;
+
+      const totalGroupW = dotR * 2 + dotGap + nameW + sepW + hostW;
+      let cursorX = stripX + (stripW - totalGroupW) / 2;
+
+      // Glowing emerald dot
+      ctx.save();
+      ctx.shadowColor = "rgba(52, 211, 153, 0.9)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(cursorX + dotR, stripCenterY, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = "#34d399";
+      ctx.fill();
+      ctx.restore();
+      cursorX += dotR * 2 + dotGap;
+
+      // Single centered line: bold white app name + " • " + cyan display host
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.font = nameFont;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(`\u2066${renderedName}\u2069`, cursorX, stripCenterY + 0.5);
+      cursorX += nameW;
+
+      ctx.font = sepFont;
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(sepText, cursorX, stripCenterY + 0.5);
+      cursorX += sepW;
+
+      ctx.font = hostFont;
+      ctx.fillStyle = "#67e8f9";
+      ctx.fillText(`\u2066${renderedHost}\u2069`, cursorX, stripCenterY + 0.5);
+      ctx.restore();
+    }
+
+    // 6. Clean Footer Bar: Public PiNet host (never workers.dev) + unified local timestamp YYYY-MM-DD • HH:MM
+    const footerLineY = featuredApp ? 652 : 622;
+    const footerTextY = featuredApp ? 690 : 668;
     ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(padX, 622);
-    ctx.lineTo(W - padX, 622);
+    ctx.moveTo(padX, footerLineY);
+    ctx.lineTo(W - padX, footerLineY);
     ctx.stroke();
 
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
     ctx.fillStyle = "#7dd3fc";
     ctx.font = `700 21px ${mono}`;
-    ctx.fillText(publicHost, padX, 668);
+    ctx.fillText(publicHost, padX, footerTextY);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#94a3b8";
     ctx.font = `700 21px ${mono}`;
-    ctx.fillText(dateStamp, W - padX, 668);
+    ctx.fillText(dateStamp, W - padX, footerTextY);
 
     const dataUrl = canvas.toDataURL("image/png");
     const blob = dataUrlToBlob(dataUrl);
@@ -1527,7 +1688,20 @@
       } catch (_) {}
     }
 
-    return { dataUrl, blob, file, filename, width: W, height: H, shareUrl, publicHost, dateStamp, isRtl };
+    return {
+      dataUrl,
+      blob,
+      file,
+      filename,
+      width: W,
+      height: H,
+      shareUrl,
+      publicHost,
+      dateStamp,
+      isRtl,
+      verifiedApps,
+      featuredApp,
+    };
   }
 
   function triggerAnchorDownload(href, filename) {
@@ -1582,11 +1756,9 @@
     }
   }
 
-  function openPassportCardPreviewModal(cardResult, onShareLinkFallback) {
-    const modal = document.getElementById("passportCardModal");
+  function applyPassportCardPreview(cardResult) {
     const img = document.getElementById("passportCardPreviewImg");
     const dl = document.getElementById("btnDownloadPassportPng");
-    const shareLinkBtn = document.getElementById("btnSharePassportLinkFallback");
     if (img && cardResult?.dataUrl) {
       img.src = cardResult.dataUrl;
     }
@@ -1598,6 +1770,72 @@
         void downloadPassportCardViaHttps(cardResult, dl);
       };
     }
+  }
+
+  function renderPassportCardAppSelector(verifiedApps, activeDomain) {
+    const selector = document.getElementById("passportCardAppSelector");
+    if (!selector) return;
+    const list = Array.isArray(verifiedApps) ? verifiedApps : [];
+    if (list.length < 2) {
+      selector.classList?.add("hidden");
+      selector.innerHTML = "";
+      selector.onclick = null;
+      return;
+    }
+    const activeKey = normalizeDomainClient(activeDomain || list[0].domain);
+    selector.classList?.remove("hidden");
+    selector.innerHTML = list.map((item, idx) => {
+      const isActive = item.domain === activeKey || (idx === 0 && !list.some((x) => x.domain === activeKey));
+      return `<button type="button" class="passport-card-app-pill${isActive ? " active" : ""}" role="tab" aria-selected="${isActive ? "true" : "false"}" data-card-app-domain="${escapeHtml(item.domain)}" data-card-app-index="${idx}"><span class="passport-card-app-pill-dot" aria-hidden="true"></span><span>${escapeHtml(item.shortName)}</span></button>`;
+    }).join("");
+    selector.onclick = (ev) => {
+      const target = ev && ev.target;
+      const btn = target && typeof target.closest === "function"
+        ? target.closest("[data-card-app-domain]")
+        : null;
+      const domain = btn && typeof btn.getAttribute === "function"
+        ? btn.getAttribute("data-card-app-domain")
+        : null;
+      if (domain) void selectPassportCardApp(domain);
+    };
+  }
+
+  async function selectPassportCardApp(domainOrIndex) {
+    const ctx = state.passportCardModalContext;
+    const passportData = ctx?.passportData || state.passport;
+    const verifiedApps = getUserVerifiedAppsForCard(passportData);
+    if (!verifiedApps.length) return null;
+    let chosen = null;
+    if (typeof domainOrIndex === "number" && verifiedApps[domainOrIndex]) {
+      chosen = verifiedApps[domainOrIndex];
+    } else {
+      const key = normalizeDomainClient(domainOrIndex);
+      chosen = verifiedApps.find((item) => item.domain === key || item.displayHost === key) || verifiedApps[0];
+    }
+    state.passportCardSelectedAppDomain = chosen.domain;
+    const nextCard = await generatePassportCardPng(passportData, { selectedAppDomain: chosen.domain });
+    if (ctx) ctx.activeCard = nextCard;
+    applyPassportCardPreview(nextCard);
+    renderPassportCardAppSelector(nextCard.verifiedApps, chosen.domain);
+    return nextCard;
+  }
+
+  function openPassportCardPreviewModal(cardResult, onShareLinkFallback, passportData) {
+    const modal = document.getElementById("passportCardModal");
+    const shareLinkBtn = document.getElementById("btnSharePassportLinkFallback");
+    const targetPassport = passportData || state.passport;
+    const verifiedApps = Array.isArray(cardResult?.verifiedApps)
+      ? cardResult.verifiedApps
+      : getUserVerifiedAppsForCard(targetPassport);
+    const activeDomain = cardResult?.featuredApp?.domain || verifiedApps[0]?.domain || null;
+    state.passportCardSelectedAppDomain = activeDomain;
+    state.passportCardModalContext = {
+      passportData: targetPassport,
+      activeCard: cardResult,
+      onShareLinkFallback: typeof onShareLinkFallback === "function" ? onShareLinkFallback : null,
+    };
+    applyPassportCardPreview(cardResult);
+    renderPassportCardAppSelector(verifiedApps, activeDomain);
     if (shareLinkBtn && typeof onShareLinkFallback === "function") {
       shareLinkBtn.onclick = () => {
         if (modal && modal.classList) modal.classList.add("hidden");
@@ -3163,6 +3401,8 @@
     state.myAppsRequest += 1;
     state.myApps = null;
     state.myAppsError = false;
+    state.passportCardSelectedAppDomain = null;
+    state.passportCardModalContext = null;
     state.connectChallenge = null;
     state.connectVerifiedApp = null;
     document.getElementById("connectStepOwnership")?.classList.add("hidden");
@@ -3729,9 +3969,14 @@
         const origHtml = shareBtn.innerHTML;
         setButtonBusy(shareBtn, true, t("btnGeneratingCard"));
         try {
+          if (state.myApps === null && state.authenticated && state.sessionToken) {
+            try { await loadMyApps(); } catch (_) {}
+          }
           const card = await generatePassportCardPng(state.passport);
           const shareText = `${t("sharePassportText")} (@${state.passport.username})\n${card.shareUrl}`;
+          const shouldOpenSelectorModal = Array.isArray(card.verifiedApps) && card.verifiedApps.length >= 2;
           const canSharePngFile = Boolean(
+            !shouldOpenSelectorModal &&
             card.file &&
             typeof navigator !== "undefined" &&
             typeof navigator.canShare === "function" &&
@@ -3750,7 +3995,7 @@
               if (err && err.name === "AbortError") return;
             }
           }
-          openPassportCardPreviewModal(card, () => { void sharePassportLinkOnly(); });
+          openPassportCardPreviewModal(card, () => { void sharePassportLinkOnly(); }, state.passport);
         } catch (_) {
           await sharePassportLinkOnly();
         } finally {

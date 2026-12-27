@@ -261,7 +261,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -535,7 +535,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.9-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.10-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1406,7 +1406,67 @@ try {
   assert.equal(d1AliasAudit.data.userCertificate?.id, compDom1.data.credential.id);
   console.log("PASS V689-11: Canonical domain <-> PiNet alias duplicate-stamp resolution (backend + D1 + Verify UI)");
 
-  console.log("\nALL V6.8.9 UPGRADE, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 12. PUBLIC PINET SHARE ORIGIN & DEFANGED PHISHING WARNINGS
+  // =========================================================================
+  const shareSb = makeSandbox({ navLang: "en-US" });
+  // (a) Testnet workers.dev -> proofpass5029.pinet.com (never workers.dev)
+  shareSb.sb.window.location = {
+    hostname: "proofpass-testnet.hriguisofiane.workers.dev",
+    origin: "https://proofpass-testnet.hriguisofiane.workers.dev",
+    search: "",
+  };
+  shareSb.sb.window.PROOFPASS_NET = { isMainnet: false, network: "pi-testnet" };
+  assert.equal(shareSb.hooks.getPublicShareOrigin(), "https://proofpass5029.pinet.com");
+  assert.equal(shareSb.hooks.getVerifyUrl("Pepe08087"), "https://proofpass5029.pinet.com/?verify=Pepe08087");
+  assert.equal(shareSb.hooks.credentialLink("cred_123"), "https://proofpass5029.pinet.com/?credential=cred_123");
+  assert.ok(!shareSb.hooks.getVerifyUrl("Pepe08087").includes("workers.dev"));
+  assert.ok(!shareSb.hooks.credentialLink("cred_123").includes("workers.dev"));
+
+  // Mainnet workers.dev -> proofpass5829.pinet.com (never workers.dev)
+  shareSb.sb.window.location = {
+    hostname: "proofpass-mainnet.hriguisofiane.workers.dev",
+    origin: "https://proofpass-mainnet.hriguisofiane.workers.dev",
+    search: "",
+  };
+  shareSb.sb.window.PROOFPASS_NET = { isMainnet: true, network: "pi-mainnet" };
+  assert.equal(shareSb.hooks.getPublicShareOrigin(), "https://proofpass5829.pinet.com");
+  assert.equal(shareSb.hooks.getVerifyUrl("Pepe08087"), "https://proofpass5829.pinet.com/?verify=Pepe08087");
+  assert.equal(shareSb.hooks.credentialLink("cred_123"), "https://proofpass5829.pinet.com/?credential=cred_123");
+
+  // Unknown host with no PROOFPASS_NET falls back to window.location.origin
+  shareSb.sb.window.location = {
+    hostname: "custom.example.org",
+    origin: "https://custom.example.org",
+    search: "",
+  };
+  shareSb.sb.window.PROOFPASS_NET = null;
+  assert.equal(shareSb.hooks.getPublicShareOrigin(), "https://custom.example.org");
+
+  // (b) Defanged phishing warning contains blockexplorer[.]minepirr[.]com and NO raw clickable domain or workers.dev
+  shareSb.sb.window.location = {
+    hostname: "proofpass-mainnet.hriguisofiane.workers.dev",
+    origin: "https://proofpass-mainnet.hriguisofiane.workers.dev",
+    search: "",
+  };
+  shareSb.sb.window.PROOFPASS_NET = { isMainnet: true, network: "pi-mainnet" };
+  assert.equal(shareSb.hooks.defangDomain("blockexplorer.minepirr.com"), "blockexplorer[.]minepirr[.]com");
+  assert.equal(shareSb.hooks.defangDomain("https://blockexplorer.minepirr.com/unlock"), "blockexplorer[.]minepirr[.]com");
+
+  const phishPayloadEn = shareSb.hooks.buildPhishingSharePayload("blockexplorer.minepirr.com");
+  assert.ok(phishPayloadEn.fullText.includes("blockexplorer[.]minepirr[.]com"), "Shared warning must defang phishing domain");
+  assert.ok(!phishPayloadEn.fullText.includes("blockexplorer.minepirr.com"), "Shared warning must NOT contain clickable raw phishing domain");
+  assert.ok(!phishPayloadEn.fullText.includes("workers.dev"), "Shared warning must NOT expose workers.dev");
+  assert.ok(phishPayloadEn.fullText.includes("https://proofpass5829.pinet.com"), "Mainnet shared warning must link to proofpass5829.pinet.com");
+
+  shareSb.hooks.setLanguage("ar");
+  const phishPayloadAr = shareSb.hooks.buildPhishingSharePayload("blockexplorer.minepirr.com");
+  assert.ok(phishPayloadAr.fullText.includes("blockexplorer[.]minepirr[.]com"));
+  assert.ok(!phishPayloadAr.fullText.includes("blockexplorer.minepirr.com"));
+  assert.ok(!phishPayloadAr.fullText.includes("workers.dev"));
+  console.log("PASS V6810-12: Public PiNet share origin (Mainnet/Testnet, never workers.dev) & defanged phishing share warnings");
+
+  console.log("\nALL V6.8.10 UPGRADE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

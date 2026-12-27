@@ -244,6 +244,16 @@ function isBlockedSsrfHost(hostname) {
   return false;
 }
 
+function isIpLiteralHost(hostname) {
+  const raw = String(hostname || "").trim().toLowerCase();
+  if (!raw) return true;
+  const h = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
+  if (h.includes(":")) return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(h)) return true;
+  return false;
+}
+
 function hasValidDb(env) {
   return Boolean(env && env.DB && typeof env.DB.prepare === "function");
 }
@@ -1816,42 +1826,76 @@ async function handleVerifyAttestation(request, env, rlHeaders) {
   }, 200, rlHeaders);
 }
 
-function hasPiSdkSignature(text) {
+const OFFICIAL_PI_SDK_URL_RE = /(?:^|[^\w.-])(?:https?:\/\/|\/\/)?sdk\.minepi\.com\/pi-sdk\.js(?=$|[?"'`\s)#&;,])/i;
+const PRIORITY_PI_SCRIPT_NAME_RE = /pi[-_.]?(sdk|boot|init|auth|bridge)|bootstrap|boot/i;
+const SCRIPT_FALLBACK_MAX_CANDIDATES = 4;
+const SCRIPT_FALLBACK_TIMEOUT_MS = 2500;
+const SCRIPT_FALLBACK_MAX_BYTES = 120 * 1024;
+
+function hasOfficialPiSdkUrl(text) {
   if (!text) return false;
-  return /sdk\.minepi\.com\/pi-sdk\.js/i.test(text) || /\bPi\.(init|authenticate)\s*\(/i.test(text);
+  return OFFICIAL_PI_SDK_URL_RE.test(text);
 }
 
-function extractSameOriginScriptUrls(html, baseUrl, origin, limit = 3) {
+function hasPiSdkSignature(text) {
+  if (!text) return false;
+  return hasOfficialPiSdkUrl(text) || /\bPi\.(init|authenticate)\s*\(/i.test(text);
+}
+
+function extractSameOriginScriptUrls(html, baseUrl, origin, limit = SCRIPT_FALLBACK_MAX_CANDIDATES) {
   if (!html || !baseUrl || !origin) return [];
-  const urls = [];
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch (_) {
+    return [];
+  }
+  if (
+    originUrl.protocol !== "https:" ||
+    isBlockedSsrfHost(originUrl.hostname) ||
+    isIpLiteralHost(originUrl.hostname)
+  ) {
+    return [];
+  }
+
+  const priorityUrls = [];
+  const otherUrls = [];
   const seen = new Set();
-  const scriptTagRe = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+  const scriptTagRe = /<script\b[^>]*?\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
   let match;
-  while ((match = scriptTagRe.exec(html)) !== null && urls.length < limit) {
+  while ((match = scriptTagRe.exec(html)) !== null) {
     const rawSrc = (match[1] || match[2] || match[3] || "").trim();
-    if (!rawSrc || rawSrc.startsWith("data:") || rawSrc.startsWith("javascript:")) continue;
+    if (!rawSrc || /^(?:data|javascript|blob|mailto|about):/i.test(rawSrc)) continue;
     try {
       const resolved = new URL(rawSrc, baseUrl);
-      if (resolved.protocol !== "https:" || resolved.origin !== origin) continue;
+      if (resolved.protocol !== "https:") continue;
+      if (resolved.origin !== originUrl.origin) continue;
+      if (isBlockedSsrfHost(resolved.hostname) || isIpLiteralHost(resolved.hostname)) continue;
+      if (!normalizePublicHttpsUrl(resolved.href).ok) continue;
       const href = resolved.toString();
-      if (!seen.has(href)) {
-        seen.add(href);
-        urls.push(href);
+      if (seen.has(href)) continue;
+      seen.add(href);
+      const filename = resolved.pathname.split("/").pop() || "";
+      if (PRIORITY_PI_SCRIPT_NAME_RE.test(filename)) {
+        priorityUrls.push(href);
+      } else {
+        otherUrls.push(href);
       }
     } catch (_) {}
   }
-  return urls;
+  return [...priorityUrls, ...otherUrls].slice(0, limit);
 }
 
-async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limit = 3) {
+async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limit = SCRIPT_FALLBACK_MAX_CANDIDATES) {
   const scriptUrls = extractSameOriginScriptUrls(html, baseUrl, origin, limit);
   for (const scriptUrl of scriptUrls) {
     const res = await safePublicHttpsFetch(scriptUrl, {
       env,
       expectedOrigin: origin,
-      maxBodyBytes: 300_000,
+      maxBodyBytes: SCRIPT_FALLBACK_MAX_BYTES,
+      truncateBody: true,
       headers: { Accept: "application/javascript,text/javascript,*/*" },
-    }, 2500);
+    }, SCRIPT_FALLBACK_TIMEOUT_MS);
     if (res.ok && res.text && hasPiSdkSignature(res.text)) {
       return true;
     }
@@ -2049,6 +2093,7 @@ async function runAppAudit(rawUrlInput, env) {
   let appName = registryHit ? registryHit.appName : (officialPinetName || parsed.hostname);
   let securityHeadersOk = false;
   let fetchedHtmlText = "";
+  let fetchedHtmlFinalUrl = "";
 
   const targetUrl = (parsed.pathname && parsed.pathname !== "/") || parsed.search ? parsed.href : origin;
   const scannerHeaders = {
@@ -2076,6 +2121,7 @@ async function runAppAudit(rawUrlInput, env) {
     reachable = htmlRes.ok || (htmlRes.status >= 200 && htmlRes.status < 400);
     if (htmlRes.text) {
       fetchedHtmlText = htmlRes.text;
+      fetchedHtmlFinalUrl = htmlRes.finalUrl || targetUrl;
       piSdkOk = hasPiSdkSignature(htmlRes.text);
       const titleMatch = htmlRes.text.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
@@ -2084,9 +2130,6 @@ async function runAppAudit(rawUrlInput, env) {
         if (cleanedTitle && !(officialPinetName && isGeneric)) appName = cleanedTitle;
       }
       securityHeadersOk = reachable;
-      if (!piSdkOk && httpsOk && reachable) {
-        piSdkOk = await inspectSameOriginScriptsForPiSdk(htmlRes.text, htmlRes.finalUrl || targetUrl, origin, env, 3);
-      }
     }
   } catch (_) {}
 
@@ -2098,6 +2141,29 @@ async function runAppAudit(rawUrlInput, env) {
       validationKeyOk = true;
     }
   } catch (_) {}
+
+  // Same-Origin Script Fallback Scan: ONLY when not flagged as phishing/danger and Pi SDK was not already detected in HTML
+  if (!piSdkOk && httpsOk && reachable && fetchedHtmlText) {
+    const prelimPhishing = evaluatePiPhishingRisk({
+      host,
+      pathname: parsed.pathname || "",
+      httpsOk,
+      htmlText: fetchedHtmlText,
+      validationKeyOk,
+      piSdkOk,
+    });
+    if (prelimPhishing.phishingRisk === "none") {
+      try {
+        piSdkOk = await inspectSameOriginScriptsForPiSdk(
+          fetchedHtmlText,
+          fetchedHtmlFinalUrl || targetUrl,
+          origin,
+          env,
+          SCRIPT_FALLBACK_MAX_CANDIDATES
+        );
+      } catch (_) {}
+    }
+  }
 
   let linkedVerifiedApp = null;
   if (!registryHit && /(^|\.)pinet\.com$/i.test(host) && hasValidDb(env)) {
@@ -2207,6 +2273,7 @@ async function runAppAudit(rawUrlInput, env) {
     httpsOk,
     reachable,
     piSdkOk,
+    pi_sdk_detected: piSdkOk,
     validationKeyOk,
     securityHeadersOk,
     registryVerified: Boolean(registryHit || linkedVerifiedApp),
@@ -2452,7 +2519,7 @@ function resolveSameAccountFetcher(urlObj, env) {
 }
 
 async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxRedirects = 4) {
-  const { expectedOrigin = null, env = null, maxBodyBytes = null, ...fetchOpts } = options || {};
+  const { expectedOrigin = null, env = null, maxBodyBytes = null, truncateBody = false, ...fetchOpts } = options || {};
   let currentUrl = String(urlStr);
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const check = normalizePublicHttpsUrl(currentUrl);
@@ -2550,7 +2617,7 @@ async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxR
     }
 
     try {
-      const text = maxBodyBytes ? await readLimitedText(res, maxBodyBytes) : await res.text();
+      const text = maxBodyBytes ? await readLimitedText(res, maxBodyBytes, truncateBody) : await res.text();
       return { ok: res.ok, status: res.status, text, headers: res.headers, finalUrl: finalRespUrl };
     } catch (_) {
       return { ok: false, status: 502, error: "Unable to read target HTTPS response.", text: "", finalUrl: finalRespUrl };
@@ -2561,8 +2628,18 @@ async function safePublicHttpsFetch(urlStr, options = {}, timeoutMs = 6000, maxR
   return { ok: false, status: 508, error: "Too many redirects.", text: "", finalUrl: currentUrl };
 }
 
-async function readLimitedText(response, maxBytes) {
-  if (!response.body) return "";
+async function readLimitedText(response, maxBytes, truncate = false) {
+  if (!response.body) {
+    if (typeof response.text === "function") {
+      const full = await response.text();
+      if (full.length > maxBytes) {
+        if (truncate) return full.slice(0, maxBytes);
+        throw new Error("Ownership response exceeds size limit");
+      }
+      return full;
+    }
+    return "";
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
@@ -2571,11 +2648,21 @@ async function readLimitedText(response, maxBytes) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
+      if (bytes + value.byteLength > maxBytes) {
+        if (truncate) {
+          const remaining = Math.max(0, maxBytes - bytes);
+          if (remaining > 0) {
+            text += decoder.decode(value.subarray(0, remaining), { stream: false });
+          } else {
+            text += decoder.decode();
+          }
+          void reader.cancel().catch(() => {});
+          return text;
+        }
         void reader.cancel().catch(() => {});
         throw new Error("Ownership response exceeds size limit");
       }
+      bytes += value.byteLength;
       text += decoder.decode(value, { stream: true });
     }
   } finally {
@@ -2672,8 +2759,6 @@ async function performTechnicalAppScan(rawUrl, env) {
     }
     if (hasPiSdkSignature(pageRes.text)) {
       piSdkOk = true;
-    } else {
-      piSdkOk = await inspectSameOriginScriptsForPiSdk(pageRes.text, pageRes.finalUrl || targetUrl, origin, env, 3);
     }
   }
 
@@ -2683,6 +2768,26 @@ async function performTechnicalAppScan(rawUrl, env) {
   }
   if (keyRes.ok && keyRes.text && /^[a-fA-F0-9]{32,256}$/.test(keyRes.text.trim())) {
     validationKeyOk = true;
+  }
+
+  if (!piSdkOk && pageRes.ok && pageRes.text) {
+    const prelimPhishing = evaluatePiPhishingRisk({
+      host: domain,
+      pathname: parsed.pathname || "",
+      httpsOk,
+      htmlText: pageRes.text,
+      validationKeyOk,
+      piSdkOk,
+    });
+    if (prelimPhishing.phishingRisk === "none") {
+      piSdkOk = await inspectSameOriginScriptsForPiSdk(
+        pageRes.text,
+        pageRes.finalUrl || targetUrl,
+        origin,
+        env,
+        SCRIPT_FALLBACK_MAX_CANDIDATES
+      );
+    }
   }
 
   const officialPiCoreDomain = isOfficialPiCoreDomain(domain);
@@ -2701,6 +2806,7 @@ async function performTechnicalAppScan(rawUrl, env) {
     httpsOk,
     validationKeyOk,
     piSdkOk,
+    pi_sdk_detected: piSdkOk,
     checksPassed,
     checksTotal: 3,
     allChecksPassed,

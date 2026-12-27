@@ -1109,6 +1109,15 @@
     ));
   }
 
+  function rescanSecureHttpsUrl(secureUrl) {
+    const clean = String(secureUrl || "").trim();
+    if (!clean) return;
+    const input = document.getElementById("verifyInput");
+    if (input) input.value = clean;
+    if (state.verifyMode !== "app") setVerifyMode("app");
+    void runVerifyLookup();
+  }
+
   function openEcosystemVerifyOwnership(rawUrl) {
     switchTab("ecosystem");
     const input = document.getElementById("connectAppUrlInput");
@@ -3074,6 +3083,29 @@
       return;
     }
 
+    const isOfficialPiInsecureHttp = Boolean(
+      a.official_pi_insecure_http || data.official_pi_insecure_http || a.officialPiInsecureHttp
+    );
+    if (isOfficialPiInsecureHttp) {
+      const secureHttpsUrl = String(
+        a.secure_url || data.secure_url || a.secureUrl || (domainLabel ? `https://${domainLabel}` : "")
+      ).trim();
+      area.innerHTML = `
+        <div class="glass-card official-pi-insecure-card">
+          <div class="eco-head" style="margin-bottom:8px;flex-wrap:wrap;">
+            <span class="pill pill-warn official-pi-insecure-badge">⚠ ${escapeHtml(t("officialPiInsecureBadge"))}</span>
+            <span class="pill pill-warn ltr-num">${numberText(score)} / ${numberText(100)}</span>
+          </div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("auditAppName"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
+          <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(domainLabel)}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(false)}</span></div>
+          <div class="official-pi-insecure-note">⚠ ${escapeHtml(t("officialPiInsecureHttpNote"))}</div>
+          ${secureHttpsUrl ? `<button class="btn btn-primary btn-sm official-pi-rescan-btn" type="button" data-rescan-secure-url="${escapeHtml(secureHttpsUrl)}">${escapeHtml(t("btnScanSecureHttps"))}</button>` : ""}
+        </div>
+      `;
+      return;
+    }
+
     const isPinetLimited = Boolean(
       a.pinetWrapperLimited || (a.pinetHint && !a.linkedDomain && score < 85)
     );
@@ -3839,6 +3871,11 @@
       }
       if (!event.target.closest?.(".lang-picker")) {
         closeLangDropdown();
+      }
+      const rescanSecureBtn = event.target.closest?.("[data-rescan-secure-url]");
+      if (rescanSecureBtn) {
+        rescanSecureHttpsUrl(rescanSecureBtn.getAttribute("data-rescan-secure-url") || "");
+        return;
       }
       const verifyOwnerBtn = event.target.closest?.("[data-verify-ownership-url]");
       if (verifyOwnerBtn) {

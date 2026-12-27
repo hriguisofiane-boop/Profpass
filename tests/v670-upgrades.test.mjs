@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.13-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.14-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1501,6 +1501,7 @@ try {
     clip() {},
     save() {},
     restore() {},
+    setLineDash() {},
     measureText: (txt) => ({ width: String(txt || "").length * 10 }),
     fillText(txt) { drawnTexts.push(String(txt || "")); },
   };
@@ -1532,18 +1533,30 @@ try {
 
   const pngCard = await cardSb.hooks.generatePassportCardPng(cardSb.hooks.state.passport);
   assert.equal(pngCard.width, 1080);
-  assert.equal(pngCard.height, 660);
+  assert.equal(pngCard.height, 760);
+  assert.equal(pngCard.isRtl, false);
   assert.equal(pngCard.filename, "proofpass-Pepe08087.png");
   assert.ok(pngCard.dataUrl.startsWith("data:image/png;base64,"));
   assert.equal(pngCard.publicHost, "proofpass5829.pinet.com");
   assert.equal(pngCard.shareUrl, "https://proofpass5829.pinet.com/?verify=Pepe08087");
   assert.match(pngCard.dateStamp, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(qrRectCount > 100, `Expected scannable QR modules drawn on canvas, got ${qrRectCount}`);
-  assert.ok(drawnTexts.includes("@Pepe08087"));
-  assert.ok(drawnTexts.includes("PP-8087-PI"));
-  assert.ok(drawnTexts.includes("95 / 100"));
+  assert.ok(drawnTexts.some((s) => s.includes("@Pepe08087")));
+  assert.ok(drawnTexts.some((s) => s.includes("PP-8087-PI")));
+  assert.ok(drawnTexts.some((s) => s.includes("95 / 100")));
   assert.ok(drawnTexts.includes("proofpass5829.pinet.com"));
   assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")), "Canvas Passport Card must NEVER leak workers.dev");
+
+  // Also verify Arabic (RTL) Passport Card generation mirrors cleanly
+  drawnTexts.length = 0;
+  cardSb.hooks.setLanguage("ar");
+  const pngCardAr = await cardSb.hooks.generatePassportCardPng(cardSb.hooks.state.passport);
+  assert.equal(pngCardAr.width, 1080);
+  assert.equal(pngCardAr.height, 760);
+  assert.equal(pngCardAr.isRtl, true);
+  assert.ok(drawnTexts.includes("جواز الثقة الرقمي"));
+  assert.ok(drawnTexts.includes("✓ بصمة إثبات"));
+  assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")));
 
   // Preview Modal fallback opens with PNG src & download link
   cardSb.nodes.passportCardModal.classList.add("hidden");

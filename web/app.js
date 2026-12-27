@@ -30,6 +30,7 @@
     myApps: null,
     myAppsError: false,
     myAppsRequest: 0,
+    confirmingRemoveAppId: null,
     passportCardSelectedAppDomain: null,
     passportCardModalContext: null,
     passportRefreshTimer: null,
@@ -3439,6 +3440,7 @@
     state.myAppsRequest += 1;
     state.myApps = null;
     state.myAppsError = false;
+    state.confirmingRemoveAppId = null;
     state.passportCardSelectedAppDomain = null;
     state.passportCardModalContext = null;
     state.connectChallenge = null;
@@ -3467,6 +3469,29 @@
     }
     list.innerHTML = state.myApps.map((app, index) => {
       const domainCert = findUserDomainCertificate(app.domain);
+      const canRemovePending = Boolean(!app.verified && app.status === "pending_ownership" && !domainCert && app.id);
+      const isConfirmingRemove = Boolean(canRemovePending && state.confirmingRemoveAppId === app.id);
+      const actionsHtml = app.verified
+        ? `<div class="my-app-actions-grid">
+            <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending ? "btnRestartAppProof" : "btnRenewApp"))}</button>
+            <a class="btn btn-glass btn-sm" href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenVerifyPage"))}</a>
+            <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="copy">${escapeHtml(t("btnCopyBadge"))}</button>
+            <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="pinet-toggle">${escapeHtml(t(app.pinetDomain ? "btnEditPinet" : "btnLinkPinet"))}</button>
+          </div>`
+        : `<div class="compact-actions">
+            <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending || app.status === "pending_ownership" ? "btnRestartAppProof" : "btnRenewApp"))}</button>
+            <a class="btn btn-glass btn-sm" href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenVerifyPage"))}</a>
+            ${canRemovePending ? `<button type="button" class="btn btn-glass btn-sm btn-remove-pending" data-app-index="${index}" data-app-action="remove-prompt">${escapeHtml(t("btnRemovePendingApp"))}</button>` : ""}
+          </div>`;
+      const removeConfirmHtml = isConfirmingRemove
+        ? `<div class="remove-confirm-bar" data-remove-confirm="${index}">
+            <span class="remove-confirm-text">${escapeHtml(t("confirmRemovePendingApp"))}</span>
+            <div class="remove-confirm-actions">
+              <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="remove-cancel">${escapeHtml(t("btnCancelRemove"))}</button>
+              <button type="button" class="btn btn-danger-subtle btn-sm" data-app-index="${index}" data-app-action="remove-confirm">${escapeHtml(t("btnConfirmRemove"))}</button>
+            </div>
+          </div>`
+        : "";
       return `
       <div class="eco-card">
         <div class="eco-head">
@@ -3477,12 +3502,8 @@
         ${app.pinetDomain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("lblPinetLink"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(app.pinetDomain)}</span></div>` : ""}
         ${app.expiresAt ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(app.expiresAt))}</span></div>` : ""}
         ${app.challengePending ? `<p class="muted-note">${escapeHtml(t("appRenewalPending"))}</p>` : ""}
-        <div class="compact-actions">
-          <button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="renew">${escapeHtml(t(app.challengePending || app.status === "pending_ownership" ? "btnRestartAppProof" : "btnRenewApp"))}</button>
-          ${app.verified ? `<button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="copy">${escapeHtml(t("btnCopyBadge"))}</button>` : ""}
-          ${app.verified ? `<button type="button" class="btn btn-glass btn-sm" data-app-index="${index}" data-app-action="pinet-toggle">${escapeHtml(t(app.pinetDomain ? "btnEditPinet" : "btnLinkPinet"))}</button>` : ""}
-          <a class="btn btn-glass btn-sm" href="${escapeHtml(app.verifyPageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("btnOpenVerifyPage"))}</a>
-        </div>
+        ${actionsHtml}
+        ${removeConfirmHtml}
         ${app.verified ? (domainCert ? `<div class="cert-action-row">
           <a class="btn btn-verified-pill btn-sm" href="${escapeHtml(credentialLink(domainCert.id))}" data-open-credential="${escapeHtml(domainCert.id)}">${escapeHtml(t("appAlreadyCertifiedBtn"))}</a>
           <button type="button" class="btn btn-refresh-free btn-sm" data-refresh-cert-domain="${escapeHtml(app.domain)}" data-refresh-cert-id="${escapeHtml(domainCert.id)}">${escapeHtml(t("btnFreeScoreRefresh"))}</button>
@@ -3495,6 +3516,39 @@
         </div>` : ""}
       </div>`;
     }).join("");
+  }
+
+  async function removePendingApp(index, button) {
+    const app = state.myApps?.[index];
+    if (!app || !app.id || !state.authenticated || !state.sessionToken) return { ok: false };
+    if (button) setButtonBusy(button, true, t("loading"));
+    try {
+      const res = await fetch(`/api/v1/ecosystem/apps/${encodeURIComponent(app.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${state.sessionToken}` },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        if (res.status === 403 || res.status === 409) {
+          showToast(t("toastRemoveAppRejected"), 3400);
+          state.confirmingRemoveAppId = null;
+          void loadMyApps();
+        } else {
+          showToast(t("toastError"), 3200);
+        }
+        return { ok: false, status: res.status, data };
+      }
+      state.myApps = (state.myApps || []).filter((item) => item.id !== app.id);
+      state.confirmingRemoveAppId = null;
+      renderMyApps();
+      showToast(t("toastPendingAppRemoved"), 2800);
+      return { ok: true, id: app.id };
+    } catch (_) {
+      showToast(t("apiConnectionError"), 3000);
+      return { ok: false };
+    } finally {
+      if (button) setButtonBusy(button, false, t("btnConfirmRemove"));
+    }
   }
 
 
@@ -3813,6 +3867,17 @@
         if (ed) ed.classList.toggle("hidden");
       }
       if (button.dataset.appAction === "pinet-save") void saveAppPinetLink(Number(button.dataset.appIndex), button);
+      if (button.dataset.appAction === "remove-prompt") {
+        state.confirmingRemoveAppId = app.id || null;
+        renderMyApps();
+      }
+      if (button.dataset.appAction === "remove-cancel") {
+        state.confirmingRemoveAppId = null;
+        renderMyApps();
+      }
+      if (button.dataset.appAction === "remove-confirm") {
+        void removePendingApp(Number(button.dataset.appIndex), button);
+      }
     });
     document.getElementById("btnLang").addEventListener("click", (event) => {
       event.stopPropagation();

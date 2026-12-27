@@ -2071,6 +2071,69 @@ html, body {
   border-top: 1px solid rgba(148, 163, 184, 0.16);
 }
 
+/* Public Visitor Cards & Modal Primary Domain Isolation + Responsive Header Polish (v6.8.23) */
+.public-app-domain {
+  direction: ltr;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.topbar {
+  gap: 6px;
+}
+
+.brand {
+  gap: 7px;
+  overflow: visible;
+}
+
+.brand > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.brand-title {
+  font-size: clamp(0.9rem, 4.1vw, 1.15rem);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+@media (max-width: 400px) {
+  .topbar {
+    padding: 8px 9px;
+    gap: 5px;
+  }
+
+  .brand {
+    gap: 6px;
+  }
+
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+  }
+
+  .brand-logo svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .topbar-actions {
+    gap: 4px;
+  }
+
+  .topbar-actions .pill,
+  .topbar-actions .btn-lang {
+    padding: 4px 7px;
+    font-size: clamp(0.62rem, 2.55vw, 0.72rem);
+    gap: 4px;
+  }
+}
+
 /* Clean Single-Line Domain Wrapping & Zero-Bidi Single-Line Local Timestamp Row at 360px */
 .pp-timestamp {
   direction: ltr;

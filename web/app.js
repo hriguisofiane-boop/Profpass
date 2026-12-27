@@ -2427,8 +2427,14 @@
     if (overrideQuery !== undefined) input.value = q;
 
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
-    const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(q);
-    const looksLikeWallet = /^G[A-Z2-7]{55}$/.test(q);
+    const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q);
+    const looksLikeWallet = /^G[A-Z2-7]{55}$/i.test(q);
+    const looksLikePioneerUsername =
+      !isHex64 &&
+      !looksLikeUrl &&
+      !looksLikeWallet &&
+      !/^localhost(?::\d+)?(?:\/|$)/i.test(q) &&
+      /^@?[a-zA-Z0-9_-]{3,32}$/.test(q);
     const verifyRunBtn = document.getElementById("btnRunVerify");
     const restoreVerifyBtn = (reqId) => {
       if (reqId === state.verifyRequest) {
@@ -2478,14 +2484,18 @@
       return;
     }
 
-    if (state.verifyMode !== "node") {
-      if (looksLikeUrl && state.verifyMode !== "app") {
-        setVerifyMode("app");
-        showToast(t("autoSwitchApp"), 2600);
-      } else if (looksLikeWallet && state.verifyMode !== "chain") {
-        setVerifyMode("chain");
-        showToast(t("autoSwitchChain"), 2600);
-      }
+    if (looksLikeUrl && state.verifyMode !== "app") {
+      setVerifyMode("app");
+      input.value = q;
+      showToast(t("autoSwitchApp"), 2600);
+    } else if (looksLikeWallet && state.verifyMode !== "chain" && state.verifyMode !== "node") {
+      setVerifyMode("chain");
+      input.value = q;
+      showToast(t("autoSwitchChain"), 2600);
+    } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer") {
+      setVerifyMode("pioneer");
+      input.value = q;
+      showToast(t("autoSwitchPioneer"), 2600);
     }
     const request = ++state.verifyRequest;
     const mode = state.verifyMode;

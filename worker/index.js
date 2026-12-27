@@ -3399,6 +3399,165 @@ async function handleAppBadgeSvg(rawDomain, urlObj, env) {
   });
 }
 
+const PASSPORT_CARD_MAX_BYTES = 1_572_864; // 1.5 MB
+const PASSPORT_CARD_TTL_SEC = 120;
+const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const PASSPORT_CARD_MEM_CACHE = new Map();
+
+function sanitizePassportCardFilename(raw) {
+  const s = String(raw || "").trim();
+  return /^proofpass-[A-Za-z0-9_-]{1,40}\.png$/.test(s) ? s : "proofpass-card.png";
+}
+
+function decodeAndValidatePngBase64(input) {
+  const raw = String(input || "").trim();
+  if (!raw) {
+    return { ok: false, status: 400, errorCode: "invalid_png", error: "PNG payload is required." };
+  }
+  const b64 = raw.replace(/^data:image\/png;base64,/i, "").replace(/\s+/g, "");
+  if (!b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) {
+    return { ok: false, status: 400, errorCode: "invalid_png", error: "Invalid base64 PNG data." };
+  }
+  const estimatedBytes = Math.floor((b64.length * 3) / 4);
+  if (estimatedBytes > PASSPORT_CARD_MAX_BYTES) {
+    return { ok: false, status: 413, errorCode: "payload_too_large", error: "PNG exceeds 1.5 MB limit." };
+  }
+  let bin;
+  try {
+    bin = atob(b64);
+  } catch (_) {
+    return { ok: false, status: 400, errorCode: "invalid_png", error: "Malformed base64 PNG data." };
+  }
+  if (bin.length < 8) {
+    return { ok: false, status: 400, errorCode: "invalid_png", error: "PNG payload is too small." };
+  }
+  if (bin.length > PASSPORT_CARD_MAX_BYTES) {
+    return { ok: false, status: 413, errorCode: "payload_too_large", error: "PNG exceeds 1.5 MB limit." };
+  }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  for (let i = 0; i < PNG_MAGIC_BYTES.length; i++) {
+    if (bytes[i] !== PNG_MAGIC_BYTES[i]) {
+      return { ok: false, status: 400, errorCode: "invalid_png", error: "Payload does not have valid PNG magic bytes." };
+    }
+  }
+  return { ok: true, bytes };
+}
+
+function prunePassportCardMemCache() {
+  const now = Date.now();
+  for (const [k, entry] of PASSPORT_CARD_MEM_CACHE.entries()) {
+    if (!entry || entry.expiresAt <= now) PASSPORT_CARD_MEM_CACHE.delete(k);
+  }
+  while (PASSPORT_CARD_MEM_CACHE.size > 64) {
+    const oldestKey = PASSPORT_CARD_MEM_CACHE.keys().next().value;
+    if (!oldestKey) break;
+    PASSPORT_CARD_MEM_CACHE.delete(oldestKey);
+  }
+}
+
+function getPassportCardCacheRequest(origin, token) {
+  return new Request(`${origin}/__ephemeral/passport-card/${token}.png`, { method: "GET" });
+}
+
+async function handlePassportCardPrepare(request, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const contentLen = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(contentLen) && contentLen > 2_400_000) {
+    return jsonResponse({ ok: false, errorCode: "payload_too_large", error: "PNG payload exceeds 1.5 MB limit." }, 413, headers);
+  }
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse({ ok: false, errorCode: "invalid_json", error: "Invalid JSON body." }, 400, headers);
+  }
+  const decoded = decodeAndValidatePngBase64(body.png_base64);
+  if (!decoded.ok) {
+    return jsonResponse({ ok: false, errorCode: decoded.errorCode, error: decoded.error }, decoded.status, headers);
+  }
+  const safeFilename = sanitizePassportCardFilename(body.filename);
+  const token = crypto.randomUUID();
+  const origin = new URL(request.url).origin;
+
+  prunePassportCardMemCache();
+  PASSPORT_CARD_MEM_CACHE.set(token, {
+    bytes: decoded.bytes,
+    filename: safeFilename,
+    expiresAt: Date.now() + PASSPORT_CARD_TTL_SEC * 1000,
+  });
+
+  try {
+    if (typeof caches !== "undefined" && caches && caches.default) {
+      const cacheReq = getPassportCardCacheRequest(origin, token);
+      const cacheRes = new Response(decoded.bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/png",
+          "Cache-Control": `public, max-age=${PASSPORT_CARD_TTL_SEC}`,
+        },
+      });
+      await caches.default.put(cacheReq, cacheRes);
+    }
+  } catch (_) {}
+
+  return jsonResponse({
+    ok: true,
+    download_path: `/api/v1/passport/card-download/${token}/${safeFilename}`,
+    filename: safeFilename,
+    expires_in: PASSPORT_CARD_TTL_SEC,
+  }, 200, headers);
+}
+
+async function handlePassportCardDownload(request, token, rawFilename, rlHeaders) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(token || "")) {
+    return jsonResponse({ ok: false, errorCode: "not_found", error: "Invalid download token." }, 404, rlHeaders);
+  }
+  let decodedName = rawFilename;
+  try { decodedName = decodeURIComponent(rawFilename || ""); } catch (_) {}
+  const safeFilename = sanitizePassportCardFilename(decodedName);
+  const origin = new URL(request.url).origin;
+
+  let pngBytes = null;
+  try {
+    if (typeof caches !== "undefined" && caches && caches.default) {
+      const hit = await caches.default.match(getPassportCardCacheRequest(origin, token));
+      if (hit && hit.ok) {
+        pngBytes = new Uint8Array(await hit.arrayBuffer());
+      }
+    }
+  } catch (_) {}
+
+  if (!pngBytes) {
+    prunePassportCardMemCache();
+    const mem = PASSPORT_CARD_MEM_CACHE.get(token);
+    if (mem && mem.expiresAt > Date.now() && mem.bytes) {
+      pngBytes = mem.bytes;
+    }
+  }
+
+  if (!pngBytes) {
+    return jsonResponse({ ok: false, errorCode: "not_found", error: "Passport card download link expired or not found." }, 404, {
+      ...rlHeaders,
+      "Cache-Control": "no-store",
+    });
+  }
+
+  return new Response(pngBytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/png",
+      "Content-Disposition": `attachment; filename="${safeFilename}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": `private, max-age=${PASSPORT_CARD_TTL_SEC}`,
+      ...CORS_HEADERS,
+      ...rlHeaders,
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -3457,6 +3616,19 @@ export default {
       }
       if (pathname === "/api/v1/me/passport" && request.method === "GET") {
         return handleMyPassport(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/passport/card-prepare" && request.method === "POST") {
+        return handlePassportCardPrepare(request, env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/passport/card-download/") && request.method === "GET") {
+        const rest = pathname.slice("/api/v1/passport/card-download/".length);
+        const slashIdx = rest.indexOf("/");
+        if (slashIdx > 0) {
+          const token = rest.slice(0, slashIdx);
+          const filename = rest.slice(slashIdx + 1);
+          return handlePassportCardDownload(request, token, filename, rlHeaders);
+        }
+        return jsonResponse({ ok: false, errorCode: "not_found", error: "Invalid download path." }, 404, rlHeaders);
       }
       if (pathname === "/api/v1/credentials/refresh-score" && request.method === "POST") {
         return handleRefreshCredentialScore(request, env, rlHeaders);

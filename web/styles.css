@@ -2141,6 +2141,46 @@ html, body {
   line-height: 1.5;
 }
 
+/* Shareable Passport PNG Card Preview Modal */
+.passport-card-modal-body {
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.passport-card-preview-frame {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  background: rgba(6, 11, 25, 0.85);
+  box-shadow: 0 12px 30px rgba(2, 6, 18, 0.65);
+}
+
+.passport-card-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 13px;
+  -webkit-touch-callout: default;
+}
+
+.passport-card-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.passport-card-modal-actions .btn {
+  width: 100%;
+  text-decoration: none;
+}
+
+.passport-card-modal-actions a.is-busy {
+  pointer-events: none;
+  opacity: 0.72;
+}
+
 /* === ProofPass v6.8.2 Instant 0ms Spinners, Padlock Shimmer & 280ms Smooth Passport Unlock === */
 .btn-spinner {
   width: 14px;

@@ -1812,6 +1812,30 @@
     }
   }
 
+  function selectPassportAttestationCredential(passport) {
+    const creds = Array.isArray(passport?.credentials) ? passport.credentials : [];
+    const withHash = creds.filter((c) => c && (c.proof_hash || c.proofHash));
+    if (!withHash.length) return null;
+    const passportCred = withHash.find((c) => {
+      const hasDomain = Boolean(String(c.domain || c.app_domain || "").trim());
+      return c.type === "identity_verify" || (!hasDomain && c.type !== "credential_stamp");
+    });
+    if (passportCred) return passportCred;
+    const domainless = withHash.find((c) => !String(c.domain || c.app_domain || "").trim());
+    if (domainless) return domainless;
+    return withHash[0];
+  }
+
+  function getPassportAttestationInfo(passport) {
+    const p = passport || {};
+    const cred = selectPassportAttestationCredential(p);
+    return {
+      credential: cred,
+      proofHash: (cred && (cred.proof_hash || cred.proofHash)) || p.proofHash || p.pqHashSha512 || "",
+      verifiedAt: p.verifiedAt || (cred && (cred.issued_at || cred.issuedAt)) || "",
+    };
+  }
+
   function renderAttestationModal() {
     const bodyEl = document.getElementById("attestationModalBody");
     const titleEl = document.getElementById("attestationModalTitle");
@@ -1820,7 +1844,8 @@
     const p = state.passport || {};
     const isAuth = Boolean(state.authenticated && p.username);
     const isVerified = Boolean(isAuth && p.verified);
-    const fullHash = p.proofHash || p.pqHashSha512 || "";
+    const attInfo = getPassportAttestationInfo(p);
+    const fullHash = attInfo.proofHash;
     const passportId = isAuth ? (p.passportId || "PP-0000-PI") : "PP-XXXX-PI";
 
     if (!isVerified || !fullHash) {
@@ -1835,7 +1860,7 @@
     bodyEl.innerHTML = `
       <div class="attestation-status-wrap"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
-      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(p.verifiedAt))}</span></div>
+      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(attInfo.verifiedAt))}</span></div>
       <div class="metric-label" style="margin-top:12px;">${escapeHtml(t("attestationModalHashLabel"))}</div>
       <div id="attestationFullHash" class="attestation-hash-box" dir="ltr">${escapeHtml(fullHash)}</div>
       <p class="muted-note attestation-share-hint">${escapeHtml(t("attestationShareHint"))}</p>
@@ -3456,7 +3481,7 @@
       }
       const copyAttHashBtn = event.target.closest?.("[data-copy-attestation-hash]");
       if (copyAttHashBtn) {
-        const fullHash = state.passport?.proofHash || state.passport?.pqHashSha512 || "";
+        const fullHash = getPassportAttestationInfo(state.passport).proofHash;
         if (fullHash) void copyText(fullHash);
         return;
       }

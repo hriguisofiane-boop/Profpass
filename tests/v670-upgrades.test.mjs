@@ -268,7 +268,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.17-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.18-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1729,7 +1729,105 @@ try {
 
   console.log("PASS V6817-14: Unified smart auto-routing across all 4 Verify tiles (URL in Node, Username in App/Chain/Node, strict G-key Wallet/Node separation)");
 
-  console.log("\nALL V6.8.17 UPGRADE, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 15. #ppFingerprintChip PREFERS PIONEER PASSPORT HASH + LIVE SCORE PARITY
+  // =========================================================================
+  const fpUi = makeSandbox({ navLang: "en-US" });
+  const pioneerCredHash = "1".repeat(64);
+  const newerAppCertHash = "9".repeat(64);
+  fpUi.hooks.state.authenticated = true;
+  fpUi.hooks.state.passport = {
+    username: "Pepe08087",
+    passportId: "PP-8087-PI",
+    verified: true,
+    trustScore: 90,
+    proofHash: newerAppCertHash, // Simulates passports.proof_hash overwritten by newer app stamp
+    verifiedAt: "2026-12-27T10:00:00.000Z",
+    credentials: [
+      {
+        id: "cred-app-newer",
+        type: "credential_stamp",
+        domain: "zonedash-testnet.pages.dev",
+        trust_score: 100,
+        proof_hash: newerAppCertHash,
+        issued_at: "2026-12-27T10:00:00.000Z",
+      },
+      {
+        id: "cred-passport-orig",
+        type: "identity_verify",
+        domain: null,
+        trust_score: null,
+        proof_hash: pioneerCredHash,
+        issued_at: "2026-12-20T08:30:00.000Z",
+      },
+    ],
+  };
+  fpUi.hooks.openAttestationModal();
+  assert.ok(fpUi.nodes.attestationModalBody.innerHTML.includes(pioneerCredHash), "#ppFingerprintChip must display Pioneer Passport hash ahead of newer app cert hash");
+  assert.ok(!fpUi.nodes.attestationModalBody.innerHTML.includes(newerAppCertHash), "#ppFingerprintChip must NOT show Ecosystem App cert hash when Pioneer Passport credential exists");
+  assert.equal(fpUi.hooks.getPassportAttestationInfo(fpUi.hooks.state.passport).proofHash, pioneerCredHash);
+
+  // Fallback to credentials[0] only when NO Pioneer Passport credential exists
+  fpUi.hooks.state.passport.credentials = [
+    {
+      id: "cred-app-only",
+      type: "credential_stamp",
+      domain: "zonedash-testnet.pages.dev",
+      trust_score: 100,
+      proof_hash: newerAppCertHash,
+      issued_at: "2026-12-27T10:00:00.000Z",
+    },
+  ];
+  fpUi.hooks.openAttestationModal();
+  assert.ok(fpUi.nodes.attestationModalBody.innerHTML.includes(newerAppCertHash), "Fallback to credentials[0] must work when no Pioneer Passport credential exists");
+
+  // Backend consistency: Pioneer Passport hash lookup returns live Passport score (90/100 with linked app), while Ecosystem App cert hash returns its own app score (100/100)
+  const scoreUser = "ScoreParityUser";
+  const scoreUid = "uid-score-parity";
+  const scorePassportId = "PP-7777-PI";
+  const spNowIso = new Date().toISOString();
+  const spFutureIso = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  const livePassHash = "c".repeat(64);
+  const liveAppHash = "d".repeat(64);
+  sqlite.prepare(`
+    INSERT INTO passports (username, pi_uid, passport_id, verified, trust_score, proof_hash, created_at, updated_at)
+    VALUES (?, ?, ?, 1, 85, ?, ?, ?)
+  `).run(scoreUser, scoreUid, scorePassportId, liveAppHash, spNowIso, spNowIso);
+  sqlite.prepare(`
+    INSERT INTO credentials (id, username, type, title, domain, trust_score, proof_hash, txid, amount_pi, payment_id, payment_network, issued_at)
+    VALUES (?, ?, 'identity_verify', 'Verified Pioneer Passport', NULL, NULL, ?, ?, 0.01, 'pay-sp-1', 'pi-testnet', '2026-12-20T08:00:00.000Z')
+  `).run("cred-sp-pass", scoreUser, livePassHash, "e".repeat(64));
+  sqlite.prepare(`
+    INSERT INTO credentials (id, username, type, title, domain, trust_score, proof_hash, txid, amount_pi, payment_id, payment_network, issued_at)
+    VALUES (?, ?, 'credential_stamp', 'Ecosystem Certificate', 'zonedash-testnet.pages.dev', 100, ?, ?, 0.01, 'pay-sp-2', 'pi-testnet', '2026-12-27T09:00:00.000Z')
+  `).run("cred-sp-app", scoreUser, liveAppHash, "f".repeat(64));
+  sqlite.prepare(`
+    INSERT INTO connected_apps (domain, app_url, app_name, owner_username, owner_pi_uid, network, status, verification_token, token_expires_at, verified_at, expires_at, created_at, updated_at)
+    VALUES ('zonedash-testnet.pages.dev', 'https://zonedash-testnet.pages.dev', 'ZoneDash', ?, ?, 'pi-testnet', 'verified', 'tok-zd', ?, ?, ?, ?, ?)
+  `).run(scoreUser, scoreUid, spFutureIso, spNowIso, spFutureIso, spNowIso, spNowIso);
+
+  const livePassHashRes = await req(`/api/v1/verify/hash/${livePassHash}`);
+  assert.equal(livePassHashRes.status, 200);
+  assert.equal(livePassHashRes.data.authentic, true);
+  assert.equal(livePassHashRes.data.type, "identity_verify");
+  assert.equal(livePassHashRes.data.trustScore, 90, "Pioneer Passport hash lookup must return live 90/100 score when user has verified app");
+  assert.equal(livePassHashRes.data.passportTrustScore, 90);
+
+  const liveAppHashRes = await req(`/api/v1/verify/hash/${liveAppHash}`);
+  assert.equal(liveAppHashRes.status, 200);
+  assert.equal(liveAppHashRes.data.authentic, true);
+  assert.equal(liveAppHashRes.data.type, "credential_stamp");
+  assert.equal(liveAppHashRes.data.trustScore, 100, "Ecosystem App cert hash lookup must preserve its own 100/100 app trust score");
+  assert.equal(liveAppHashRes.data.passportTrustScore, 90);
+
+  // formatPassportRow (/api/v1/verify/:username) also returns Pioneer Passport proofHash (not overwritten app cert hash)
+  const pubVerifySp = await req(`/api/v1/verify/${scoreUser}`);
+  assert.equal(pubVerifySp.status, 200);
+  assert.equal(pubVerifySp.data.proofHash, livePassHash, "formatPassportRow must prefer Pioneer Passport proof_hash over newer app cert hash");
+
+  console.log("PASS V6818-15: #ppFingerprintChip selects Pioneer Passport hash ahead of newer app certs & hash lookup returns live Passport score");
+
+  console.log("\nALL V6.8.18 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

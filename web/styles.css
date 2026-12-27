@@ -1885,6 +1885,64 @@ html, body {
   text-decoration: none;
 }
 
+/* Balanced 2x2 Action Button Grid on Verified My Apps Cards */
+.my-app-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.my-app-actions-grid .btn,
+.my-app-actions-grid a {
+  width: 100%;
+  min-height: 40px;
+  margin: 0;
+  padding: 8px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.btn-remove-pending {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.32);
+}
+
+.remove-confirm-bar {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(127, 29, 29, 0.24);
+  border: 1px solid rgba(244, 63, 94, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remove-confirm-text {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #fecdd3;
+}
+
+.remove-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-danger-subtle {
+  background: rgba(225, 29, 72, 0.24);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #ffe4e6;
+}
+
 /* Clean Single-Line Domain Wrapping & Zero-Bidi Single-Line Local Timestamp Row at 360px */
 .pp-timestamp {
   direction: ltr;

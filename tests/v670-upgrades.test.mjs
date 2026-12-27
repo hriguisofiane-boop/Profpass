@@ -277,7 +277,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, removePendingApp, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -551,7 +551,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.20-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.21-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -711,6 +711,7 @@ try {
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
     "verifyOwnerToStampNote", "btnVerifyOwnershipGo",
+    "btnRemovePendingApp", "confirmRemovePendingApp", "btnConfirmRemove", "btnCancelRemove", "toastPendingAppRemoved", "toastRemoveAppRejected",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "autoSwitchApp", "autoSwitchPioneer",
   ];
@@ -2262,7 +2263,129 @@ try {
 
   console.log("PASS V6820-18: Ownership-only Stamp CTA gate in Verify tab (guest/non-owner prompt + Ecosystem pre-fill, owner canonical/PiNet stamp CTA, already-stamped View/Refresh preserved)");
 
-  console.log("\nALL V6.8.20 UPGRADE, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 19. MY APPS: REMOVE PENDING UNVERIFIED CLAIMS + BALANCED 2x2 VERIFIED CARD GRID
+  // =========================================================================
+  const delNowIso = new Date().toISOString();
+  const delTokExp = new Date(Date.now() + 1800_000).toISOString();
+
+  // Seed pending unverified, uncertified claim for PioneerAlpha (uid-u1)
+  sqlite.prepare(`INSERT INTO connected_apps (
+    id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verification_token, token_expires_at,
+    https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+  ) VALUES (?, ?, 'pi-testnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'pending_ownership', 'proofpass-verify=pending1', ?, 1, 1, 1, 3, 100, ?, ?)`)
+    .run("app-pend-u1", "pending-clean.example.app", "Pending Clean", "https://pending-clean.example.app", delTokExp, delNowIso, delNowIso);
+
+  // Seed another user's pending claim (NodeBuilder, uid-u2) + unrelated app_audits row
+  sqlite.prepare(`INSERT INTO connected_apps (
+    id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verification_token, token_expires_at,
+    https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+  ) VALUES (?, ?, 'pi-testnet', ?, ?, 'NodeBuilder', 'uid-u2', 'pending_ownership', 'proofpass-verify=pending2', ?, 1, 1, 1, 3, 100, ?, ?)`)
+    .run("app-pend-u2", "other-pending.example.app", "Other Pending", "https://other-pending.example.app", delTokExp, delNowIso, delNowIso);
+  sqlite.prepare(`INSERT OR REPLACE INTO app_audits (url, app_name, https_ok, validation_key_ok, pi_sdk_ok, trust_score, status, checked_at)
+    VALUES ('https://pending-clean.example.app', 'Pending Clean', 1, 1, 1, 100, 'Verified Pi App', ?)`).run(delNowIso);
+
+  // Seed a pending claim for certified-pending.example.app that ALREADY has an active Ecosystem certificate for PioneerAlpha!
+  sqlite.prepare(`INSERT INTO credentials (
+    id, username, type, title, domain, trust_score, proof_hash, txid, amount_pi, payment_id, payment_network, issued_at
+  ) VALUES (?, 'PioneerAlpha', 'credential_stamp', 'Ecosystem Certificate', 'certified-pending.example.app', 100, ?, ?, 0.1, 'pay-cert-pend-1', 'pi-testnet', ?)`)
+    .run("cred-pend-cert-1", "a".repeat(64), "b".repeat(64), delNowIso);
+  sqlite.prepare(`INSERT INTO connected_apps (
+    id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verification_token, token_expires_at,
+    https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+  ) VALUES (?, ?, 'pi-testnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'pending_ownership', 'proofpass-verify=pendcert', ?, 1, 1, 1, 3, 100, ?, ?)`)
+    .run("app-pend-cert", "certified-pending.example.app", "Certified Pending App", "https://certified-pending.example.app", delTokExp, delNowIso, delNowIso);
+
+  // 19a. Unauthenticated DELETE -> 401
+  const delUnauth = await req("/api/v1/ecosystem/apps/app-pend-u1", { method: "DELETE" });
+  assert.equal(delUnauth.status, 401);
+
+  // 19b. Non-owner DELETE (NodeBuilder trying to delete PioneerAlpha's pending app) -> 403
+  const delNonOwner = await req("/api/v1/ecosystem/apps/app-pend-u1", { token: token2, method: "DELETE" });
+  assert.equal(delNonOwner.status, 403);
+  assert.equal(delNonOwner.data.errorCode, "forbidden_owner");
+  assert.ok(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-pend-u1'").get(), "Non-owner delete must leave row intact");
+
+  // 19c. Already-verified app DELETE (NodeBuilder trying to delete verified app-b1) -> 409
+  const delVerified = await req("/api/v1/ecosystem/apps/app-b1", { token: token2, method: "DELETE" });
+  assert.equal(delVerified.status, 409);
+  assert.equal(delVerified.data.errorCode, "already_verified");
+  assert.ok(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-b1'").get(), "Verified app must NOT be deletable");
+
+  // 19d. Certified app DELETE (PioneerAlpha's pending row for already-certified alpha.piapp.test) -> 409
+  const delCertified = await req("/api/v1/ecosystem/apps/app-pend-cert", { token: token1, method: "DELETE" });
+  assert.equal(delCertified.status, 409);
+  assert.equal(delCertified.data.errorCode, "already_certified");
+  assert.ok(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-pend-cert'").get(), "Certified app must NOT be deletable");
+
+  // 19e. Owner DELETE of their own pending unverified, uncertified claim -> 200 OK & surgical cleanup only
+  const delOwnerOk = await req("/api/v1/ecosystem/apps/app-pend-u1", { token: token1, method: "DELETE" });
+  assert.equal(delOwnerOk.status, 200);
+  assert.equal(delOwnerOk.data.ok, true);
+  assert.equal(delOwnerOk.data.deleted, true);
+  assert.equal(delOwnerOk.data.id, "app-pend-u1");
+  assert.equal(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-pend-u1'").get(), undefined, "Deleted pending row must be removed");
+  assert.ok(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-pend-u2'").get(), "Other user's pending claim must remain untouched");
+  assert.ok(sqlite.prepare("SELECT url FROM app_audits WHERE url = 'https://pending-clean.example.app'").get(), "Unrelated scan logs in app_audits must remain untouched");
+
+  // 19f. Frontend: My Apps verified 2x2 grid + pending Remove button, confirmation bar & in-place deletion
+  sqlite.prepare(`INSERT INTO connected_apps (
+    id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verification_token, token_expires_at,
+    https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+  ) VALUES (?, ?, 'pi-testnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'pending_ownership', 'proofpass-verify=pendingui', ?, 1, 1, 1, 3, 100, ?, ?)`)
+    .run("app-pend-ui", "pending-ui.example.app", "Pending UI App", "https://pending-ui.example.app", delTokExp, delNowIso, delNowIso);
+
+  const myAppsUi = makeSandbox({ navLang: "ar-SA" });
+  myAppsUi.hooks.state.authenticated = true;
+  myAppsUi.hooks.state.sessionToken = token1;
+  myAppsUi.hooks.state.passport = { username: "PioneerAlpha", credentials: [] };
+  myAppsUi.hooks.state.myApps = [
+    {
+      id: "app-ver-grid",
+      domain: "zonedash-testnet.pages.dev",
+      pinetDomain: "zonedash1234.pinet.com",
+      appName: "ZoneDash",
+      appUrl: "https://zonedash-testnet.pages.dev",
+      verifyPageUrl: "https://proofpass5029.pinet.com/?app=zonedash-testnet.pages.dev",
+      status: "verified",
+      verified: true,
+      trustScore: 100,
+    },
+    {
+      id: "app-pend-ui",
+      domain: "pending-ui.example.app",
+      appName: "Pending UI App",
+      appUrl: "https://pending-ui.example.app",
+      verifyPageUrl: "https://proofpass5029.pinet.com/?app=pending-ui.example.app",
+      status: "pending_ownership",
+      verified: false,
+      challengePending: true,
+    },
+  ];
+  myAppsUi.hooks.renderMyApps();
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes('class="my-app-actions-grid"'), "Verified My Apps card must render symmetric 2x2 .my-app-actions-grid");
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes('data-app-action="remove-prompt"'), "Pending unverified card must render Remove button");
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes("إزالة"), "Arabic pending card must display إزالة");
+  assert.ok(!myAppsUi.nodes.myAppsList.innerHTML.includes('data-app-index="0" data-app-action="remove-prompt"'), "Verified card must NOT render Remove button");
+
+  // Activate inline confirmation bar
+  myAppsUi.hooks.state.confirmingRemoveAppId = "app-pend-ui";
+  myAppsUi.hooks.renderMyApps();
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes("remove-confirm-bar"), "Tapping Remove must render inline confirmation step");
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes('data-app-action="remove-confirm"'));
+  assert.ok(myAppsUi.nodes.myAppsList.innerHTML.includes('data-app-action="remove-cancel"'));
+
+  // Confirm deletion -> calls DELETE endpoint & immediately removes card in place
+  const uiDelRes = await myAppsUi.hooks.removePendingApp(1);
+  assert.equal(uiDelRes.ok, true);
+  assert.equal(myAppsUi.hooks.state.myApps.length, 1);
+  assert.equal(myAppsUi.hooks.state.myApps[0].id, "app-ver-grid");
+  assert.ok(!myAppsUi.nodes.myAppsList.innerHTML.includes("pending-ui.example.app"), "Removed card must disappear immediately from My Apps");
+  assert.equal(sqlite.prepare("SELECT id FROM connected_apps WHERE id = 'app-pend-ui'").get(), undefined, "Backend DELETE must persist removal in D1");
+
+  console.log("PASS V6821-19: Owner-only DELETE /api/v1/ecosystem/apps/:id (pending uncertified only, 403/409 guards) + My Apps Remove UX & balanced 2x2 verified card grid verified");
+
+  console.log("\nALL V6.8.21 UPGRADE, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

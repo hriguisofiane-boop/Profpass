@@ -6,7 +6,7 @@ import { parse } from "parse5";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -3226,6 +3226,98 @@ async function handleListMyApps(request, env, rlHeaders) {
   return jsonResponse({ ok: true, network, apps }, 200, headers);
 }
 
+async function handleDeletePendingApp(appIdParam, request, env, rlHeaders) {
+  const headers = { ...rlHeaders, "Cache-Control": "no-store" };
+  const auth = await verifySessionToken(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, errorCode: "auth_required", error: auth.error }, auth.status, headers);
+  }
+  if (!hasValidDb(env)) {
+    return jsonResponse({ ok: false, errorCode: "db_unavailable", error: "Database unavailable." }, 503, headers);
+  }
+  await ensureSchema(env);
+
+  const id = String(appIdParam || "").trim();
+  if (!id || id.length > 128) {
+    return jsonResponse({ ok: false, errorCode: "invalid_app_id", error: "Valid app ID is required." }, 400, headers);
+  }
+
+  const cfg = getNetworkConfig(env);
+  const existing = await env.DB.prepare(
+    "SELECT * FROM connected_apps WHERE id = ? AND network = ?"
+  ).bind(id, cfg.network).first();
+  if (!existing) {
+    return jsonResponse({ ok: false, errorCode: "app_not_found", error: "Pending app claim not found." }, 404, headers);
+  }
+
+  if (String(existing.owner_pi_uid || "").trim() !== String(auth.session.uid || "").trim()) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "forbidden_owner",
+      error: "Only the app owner can remove this pending claim.",
+    }, 403, headers);
+  }
+
+  const effectiveStatus = computeEffectiveAppStatus(existing);
+  if (
+    existing.status !== "pending_ownership" ||
+    effectiveStatus !== "pending_ownership" ||
+    Boolean(existing.verified_at)
+  ) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "already_verified",
+      error: "Verified apps cannot be removed.",
+    }, 409, headers);
+  }
+
+  const extraAliases = [existing.domain, existing.pinet_domain].filter(Boolean);
+  const userCert = await findActiveDomainCredential(
+    env,
+    auth.session.username,
+    existing.domain,
+    cfg.network,
+    extraAliases
+  );
+  if (userCert) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "already_certified",
+      error: "Apps with an active Ecosystem certificate cannot be removed.",
+    }, 409, headers);
+  }
+
+  const anyDomainCert = await env.DB.prepare(
+    "SELECT id FROM credentials WHERE type = 'credential_stamp' AND LOWER(domain) = LOWER(?) AND (payment_network IS NULL OR payment_network = '' OR payment_network = ?) LIMIT 1"
+  ).bind(existing.domain, cfg.network).first();
+  if (anyDomainCert) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "already_certified",
+      error: "Apps with an active Ecosystem certificate cannot be removed.",
+    }, 409, headers);
+  }
+
+  const delRes = await env.DB.prepare(
+    "DELETE FROM connected_apps WHERE id = ? AND owner_pi_uid = ? AND network = ? AND status = 'pending_ownership' AND (verified_at IS NULL OR verified_at = '')"
+  ).bind(existing.id, auth.session.uid, cfg.network).run();
+  if (!delRes?.meta || Number(delRes.meta.changes || 0) !== 1) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "delete_conflict",
+      error: "Pending app claim could not be removed.",
+    }, 409, headers);
+  }
+
+  return jsonResponse({
+    ok: true,
+    deleted: true,
+    id: existing.id,
+    domain: existing.domain,
+    network: cfg.network,
+  }, 200, headers);
+}
+
 async function handleListConnectedApps(env, rlHeaders) {
   const cfg = getNetworkConfig(env);
   let apps = [];
@@ -3801,6 +3893,14 @@ export default {
       }
       if (pathname === "/api/v1/apps" && request.method === "GET") {
         return handleListConnectedApps(env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/ecosystem/apps/") && request.method === "DELETE") {
+        const appIdParam = decodeURIComponent(pathname.slice("/api/v1/ecosystem/apps/".length));
+        return handleDeletePendingApp(appIdParam, request, env, rlHeaders);
+      }
+      if (pathname.startsWith("/api/v1/apps/") && request.method === "DELETE") {
+        const appIdParam = decodeURIComponent(pathname.slice("/api/v1/apps/".length));
+        return handleDeletePendingApp(appIdParam, request, env, rlHeaders);
       }
       if (pathname.startsWith("/api/v1/apps/") && request.method === "GET") {
         const domainParam = decodeURIComponent(pathname.slice("/api/v1/apps/".length));

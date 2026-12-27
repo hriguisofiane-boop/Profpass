@@ -1106,6 +1106,7 @@
     };
     const pal = palettes[tierInfo.tier] || palettes.unverified;
     const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
+    const passportIdSans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
     const mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
     // 1. Deep navy-to-indigo background + glowing ambient aura
@@ -1331,7 +1332,7 @@
     }
 
     ctx.fillStyle = "#0f172a";
-    ctx.font = `800 22px ${mono}`;
+    ctx.font = `800 22px ${passportIdSans}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(passportId, qrColX + qrColW / 2, qrCardY + 336);
@@ -1476,7 +1477,7 @@
     ctx.fillText(String(t("passportIdLabel") || "Passport ID"), box1TextX, box2Y + 38, idTextMaxW);
 
     ctx.fillStyle = "#e0f2fe";
-    ctx.font = `800 34px ${mono}`;
+    ctx.font = `800 34px ${passportIdSans}`;
     ctx.fillText(`\u2066${passportId}\u2069`, box1TextX, box2Y + 84, idTextMaxW);
 
     if (p.verified) {

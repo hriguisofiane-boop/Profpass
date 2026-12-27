@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.15-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.16-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -1508,7 +1508,7 @@ try {
     scale() {},
     setLineDash() {},
     measureText: (txt) => ({ width: String(txt || "").length * 10 }),
-    fillText(txt, x, y) { drawnTexts.push(String(txt || "")); drawnEntries.push({ txt: String(txt || ""), x, y }); },
+    fillText(txt, x, y) { drawnTexts.push(String(txt || "")); drawnEntries.push({ txt: String(txt || ""), x, y, font: String(this.font || "") }); },
   };
   cardSb.sb.document.createElement = (tag) => {
     if (tag !== "canvas") return {};
@@ -1548,6 +1548,12 @@ try {
   assert.ok(qrRectCount > 100, `Expected scannable QR modules drawn on canvas, got ${qrRectCount}`);
   assert.ok(drawnTexts.some((s) => s.includes("@Pepe08087")));
   assert.ok(drawnTexts.some((s) => s.includes("PP-8087-PI")));
+  const idDraws = drawnEntries.filter((e) => e.txt.includes("PP-8087-PI"));
+  assert.equal(idDraws.length, 2, "Passport ID must be drawn under QR and inside Passport ID glass box");
+  for (const idDraw of idDraws) {
+    assert.ok(idDraw.font.includes("800") && idDraw.font.includes("system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"), `Passport ID must use bold sans-serif, got: ${idDraw.font}`);
+    assert.ok(!idDraw.font.includes("monospace"), `Passport ID must not use monospace, got: ${idDraw.font}`);
+  }
   assert.ok(drawnTexts.some((s) => s.includes("95 / 100")));
   assert.ok(drawnTexts.includes("proofpass5829.pinet.com"));
   assert.ok(!drawnTexts.some((s) => s.includes("workers.dev")), "Canvas Passport Card must NEVER leak workers.dev");

@@ -277,7 +277,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -551,7 +551,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.19-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.20-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -710,6 +710,7 @@ try {
     "attestationShareHint", "hashAuthenticTitle", "hashUnrecognizedTitle",
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
+    "verifyOwnerToStampNote", "btnVerifyOwnershipGo",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "autoSwitchApp", "autoSwitchPioneer",
   ];
@@ -1249,9 +1250,20 @@ try {
   assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes("<script>alert(1)</script>"), "Decoded HTML entities must remain safely escaped on render (zero XSS)");
   assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 
-  // Genuine Pi app (with Pi SDK / validation-key.txt) STILL shows Stamp CTA for authenticated user
+  // Genuine Pi app: non-owner sees Verify Ownership prompt (paid Stamp CTA hidden), while verified owner sees Stamp CTA
+  scanUi.hooks.state.myApps = [];
   scanUi.hooks.renderAppAuditResult(legitRes.data, scanUi.nodes.verifyResultArea);
-  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash.example.app"'), "Genuine Pi app must keep Stamp CTA");
+  assert.ok(!scanUi.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash.example.app"'), "Non-owner must NOT see paid Stamp CTA");
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes("owner-stamp-gate-note"), "Non-owner must see Verify Ownership prompt");
+  scanUi.hooks.state.myApps = [{
+    domain: "zonedash.example.app",
+    appName: "ZoneDash",
+    status: "verified",
+    verified: true,
+    expiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(),
+  }];
+  scanUi.hooks.renderAppAuditResult(legitRes.data, scanUi.nodes.verifyResultArea);
+  assert.ok(scanUi.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash.example.app"'), "Verified app owner must see Stamp CTA");
 
   // 10c. Exact 8 official Pi Core Team *.pinet.com apps (HTTPS only) vs non-HTTPS & third-party *.pinet.com apps
   const officialPinetExpected = [
@@ -2157,7 +2169,100 @@ try {
 
   console.log("PASS V6819-17: Passport PNG Card unified YYYY-MM-DD • HH:MM footer, verified-app showcase strip (no +N badge) & multi-app selector pills verified");
 
-  console.log("\nALL V6.8.19 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 18. OWNERSHIP-ONLY STAMP CTA GATE IN VERIFY TAB (APP / URL)
+  // =========================================================================
+  const gateFutureExp = new Date(Date.now() + 86_400_000 * 60).toISOString();
+  const gatePastExp = new Date(Date.now() - 86_400_000).toISOString();
+  const valid100PiApp = {
+    ok: true,
+    url: "https://zonedash-demo.example.app",
+    scannedUrl: "https://zonedash-demo.example.app",
+    domain: "zonedash-demo.example.app",
+    canonical_domain: "zonedash-demo.example.app",
+    pinet_domain: "zonedash1234.pinet.com",
+    appName: "ZoneDash",
+    httpsOk: true,
+    reachable: true,
+    validationKeyOk: true,
+    piSdkOk: true,
+    pi_sdk_detected: true,
+    trustScore: 100,
+    phishingRisk: "none",
+    phishingReasons: [],
+    official_pi_domain: false,
+  };
+
+  // 18a. Guest scanning a valid 100/100 Pi app -> hides paid Stamp CTA, shows Arabic & English Verify Ownership prompt
+  const gateAr = makeSandbox({ navLang: "ar-SA" });
+  gateAr.hooks.state.authenticated = false;
+  gateAr.hooks.renderAppAuditResult(valid100PiApp, gateAr.nodes.verifyResultArea);
+  assert.ok(!gateAr.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Guest must NOT see paid Stamp CTA");
+  assert.ok(gateAr.nodes.verifyResultArea.innerHTML.includes("هل أنت مطوّر هذا التطبيق؟ أثبت ملكيته من تبويب النظام البيئي لختم شهادته."));
+  assert.ok(gateAr.nodes.verifyResultArea.innerHTML.includes("أثبت الملكية"));
+  assert.ok(gateAr.nodes.verifyResultArea.innerHTML.includes('data-verify-ownership-url="https://zonedash-demo.example.app"'));
+
+  const gateEn = makeSandbox({ navLang: "en-US" });
+  gateEn.hooks.state.authenticated = false;
+  gateEn.hooks.renderAppAuditResult(valid100PiApp, gateEn.nodes.verifyResultArea);
+  assert.ok(!gateEn.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Guest (EN) must NOT see paid Stamp CTA");
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes("Are you the developer? Verify ownership in Ecosystem to stamp this app."));
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes("Verify Ownership"));
+
+  // 18b. Logged-in visitor who does NOT own this app (or only has pending/expired record) -> still hides Stamp CTA & shows Verify Ownership prompt
+  gateEn.hooks.state.authenticated = true;
+  gateEn.hooks.state.passport = { username: "VisitorPi", credentials: [] };
+  gateEn.hooks.state.myApps = [
+    { domain: "other-app.example.app", appName: "OtherApp", status: "verified", verified: true, expiresAt: gateFutureExp },
+    { domain: "zonedash-demo.example.app", appName: "ZoneDash", status: "pending_ownership", verified: false },
+    { domain: "expired-copy.example.app", appName: "ExpiredCopy", status: "verified", verified: true, expiresAt: gatePastExp },
+  ];
+  gateEn.hooks.renderAppAuditResult(valid100PiApp, gateEn.nodes.verifyResultArea);
+  assert.ok(!gateEn.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Logged-in non-owner must NOT see paid Stamp CTA");
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes("owner-stamp-gate-note"));
+
+  // Clicking Verify Ownership switches to Ecosystem tab & pre-fills #connectAppUrlInput
+  gateEn.hooks.openEcosystemVerifyOwnership("https://zonedash-demo.example.app");
+  assert.equal(gateEn.hooks.state.activeTab, "ecosystem", "Verify Ownership button must switch to Ecosystem tab");
+  assert.equal(gateEn.nodes.connectAppUrlInput.value, "https://zonedash-demo.example.app", "Verify Ownership button must pre-fill scanned URL in Connect Your App input");
+
+  // 18c. Logged-in VERIFIED OWNER (canonical domain match) -> shows paid Stamp CTA
+  gateEn.hooks.state.myApps = [
+    { domain: "zonedash-demo.example.app", appName: "ZoneDash", status: "verified", verified: true, expiresAt: gateFutureExp },
+  ];
+  gateEn.hooks.renderAppAuditResult(valid100PiApp, gateEn.nodes.verifyResultArea);
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash-demo.example.app"'), "Verified app owner (canonical domain) must see paid Stamp CTA");
+  assert.ok(!gateEn.nodes.verifyResultArea.innerHTML.includes("owner-stamp-gate-note"));
+
+  // 18d. Logged-in VERIFIED OWNER matched via linked pinet_url / pinetDomain alias -> shows paid Stamp CTA
+  gateEn.hooks.state.myApps = [
+    { domain: "other-origin.example.dev", pinetDomain: "zonedash1234.pinet.com", appName: "ZoneDash", status: "verified", verified: true, expiresAt: gateFutureExp },
+  ];
+  gateEn.hooks.renderAppAuditResult(valid100PiApp, gateEn.nodes.verifyResultArea);
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes('data-stamp-domain="zonedash-demo.example.app"'), "Verified app owner (linked pinetDomain alias) must see paid Stamp CTA");
+
+  // 18e. User who ALREADY has a matching certificate -> keeps green View Certificate + Free Score Refresh buttons
+  gateEn.hooks.state.myApps = [];
+  gateEn.hooks.state.passport = {
+    username: "OwnerPi",
+    credentials: [{
+      id: "cred-zd-owned-1",
+      type: "credential_stamp",
+      domain: "zonedash-demo.example.app",
+      trust_score: 100,
+      proof_hash: "a".repeat(64),
+      issued_at: new Date().toISOString(),
+    }],
+  };
+  gateEn.hooks.renderAppAuditResult(valid100PiApp, gateEn.nodes.verifyResultArea);
+  assert.ok(!gateEn.nodes.verifyResultArea.innerHTML.includes("data-stamp-domain="), "Already-stamped app must not show paid Stamp CTA");
+  assert.ok(!gateEn.nodes.verifyResultArea.innerHTML.includes("owner-stamp-gate-note"), "Already-stamped app must not show Verify Ownership gate note");
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes("data-open-credential=\"cred-zd-owned-1\""), "Already-stamped app must keep green View Certificate button");
+  assert.ok(gateEn.nodes.verifyResultArea.innerHTML.includes("data-refresh-cert-domain=\"zonedash-demo.example.app\""), "Already-stamped app must keep Free Score Refresh button");
+
+  console.log("PASS V6820-18: Ownership-only Stamp CTA gate in Verify tab (guest/non-owner prompt + Ecosystem pre-fill, owner canonical/PiNet stamp CTA, already-stamped View/Refresh preserved)");
+
+  console.log("\nALL V6.8.20 UPGRADE, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

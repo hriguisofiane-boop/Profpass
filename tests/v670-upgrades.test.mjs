@@ -208,6 +208,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     connectedAppsDynamicList: makeEl("connectedAppsDynamicList"),
     myAppsList: makeEl("myAppsList"),
     btnMyAppsSignIn: makeEl("btnMyAppsSignIn"),
+    publicAppVerifyBody: makeEl("publicAppVerifyBody"),
     guideBadgeCodeHtml: makeEl("guideBadgeCodeHtml"),
     langDropdown: makeEl("langDropdown"),
     btnLang: makeEl("btnLang"),
@@ -278,7 +279,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -552,7 +553,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.22-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.23-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -2451,7 +2452,56 @@ try {
 
   console.log("PASS V6822-20: Ecosystem tab refactor (Link above My Apps, collapsible compact cards, × close button, PiNet badge href, collapsed Open API) verified");
 
-  console.log("\nALL V6.8.22 UPGRADE, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 21. PUBLIC VISITOR CARDS & VERIFICATION MODAL: PREFER *.pinet.com PRIMARY HOST
+  // =========================================================================
+  const pubHostUi = makeSandbox({ navLang: "ar-SA" });
+  const liveAppObj = {
+    id: "pub-live-1",
+    domain: "live-now-mainnet.hriguisofiane.workers.dev",
+    pinetDomain: "livenow2769.pinet.com",
+    appName: "LIVE NOW",
+    badgeUrl: "https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/badge/live-now-mainnet.hriguisofiane.workers.dev.svg",
+    status: "verified",
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000 * 60).toISOString(),
+    checks: { httpsOk: true, validationKeyOk: true, piSdkOk: true },
+  };
+  const canonicalOnlyObj = {
+    id: "pub-zd-1",
+    domain: "zonedash-testnet.pages.dev",
+    appName: "ZoneDash",
+    badgeUrl: "https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/badge/zonedash-testnet.pages.dev.svg",
+    status: "verified",
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000 * 60).toISOString(),
+    checks: { httpsOk: true, validationKeyOk: true, piSdkOk: true },
+  };
+  pubHostUi.hooks.renderConnectedAppsList([liveAppObj, canonicalOnlyObj]);
+  assert.ok(
+    pubHostUi.nodes.connectedAppsDynamicList.innerHTML.includes('<span class="mono public-app-domain" dir="ltr">livenow2769.pinet.com</span>'),
+    "Public directory card must prefer linked *.pinet.com host with LTR isolation"
+  );
+  assert.ok(
+    pubHostUi.nodes.connectedAppsDynamicList.innerHTML.includes('<span class="mono public-app-domain" dir="ltr">zonedash-testnet.pages.dev</span>'),
+    "Public directory card must fall back to canonical domain when no pinet_url is linked"
+  );
+  pubHostUi.hooks.renderPublicAppVerification(liveAppObj);
+  assert.ok(
+    pubHostUi.nodes.publicAppVerifyBody.innerHTML.includes('<span class="kv-val mono public-app-domain" dir="ltr">livenow2769.pinet.com</span>'),
+    "Public verification modal must prefer linked *.pinet.com host"
+  );
+  pubHostUi.hooks.renderPublicAppVerification(canonicalOnlyObj);
+  assert.ok(
+    pubHostUi.nodes.publicAppVerifyBody.innerHTML.includes('<span class="kv-val mono public-app-domain" dir="ltr">zonedash-testnet.pages.dev</span>'),
+    "Public verification modal must fall back to canonical domain"
+  );
+
+  console.log("PASS V6823-21: Public visitor directory cards & verification modal prefer linked *.pinet.com host with LTR isolation");
+
+  console.log("\nALL V6.8.23 UPGRADE, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

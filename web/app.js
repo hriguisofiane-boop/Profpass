@@ -3724,7 +3724,9 @@
       container.innerHTML = `<p class="muted-note" style="margin:0;">${escapeHtml(t("connectedAppsEmpty"))}</p>`;
       return;
     }
-    container.innerHTML = activeApps.map((app) => `
+    container.innerHTML = activeApps.map((app) => {
+      const primaryHost = resolveVerifiedAppDisplayHost(app) || app.domain || "";
+      return `
         <div class="eco-card">
           <div class="eco-head">
             <div class="eco-name">${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</div>
@@ -3734,11 +3736,12 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:6px;">
-            <span class="mono" dir="ltr">${escapeHtml(app.domain)}</span>
+            <span class="mono public-app-domain" dir="ltr">${escapeHtml(primaryHost)}</span>
             <button class="btn btn-glass btn-sm btn-open-app-verify" data-domain="${escapeHtml(app.domain)}" type="button">${escapeHtml(t("btnOpenVerifyPage"))}</button>
           </div>
         </div>
-      `).join("");
+      `;
+    }).join("");
     container.querySelectorAll(".btn-open-app-verify").forEach((btn) => {
       btn.addEventListener("click", () => openPublicAppVerification(btn.getAttribute("data-domain")));
     });
@@ -3767,6 +3770,7 @@
     const pillClass = app.status === "verified" ? "pill-net" : "pill-warn";
     const verifiedDate = formatLocalDateTime(app.verifiedAt);
     const expiresDate = formatLocalDateTime(app.expiresAt);
+    const primaryHost = resolveVerifiedAppDisplayHost(app) || app.domain || "";
     body.innerHTML = `
       <div class="eco-head" style="margin-bottom:8px;">
         <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
@@ -3775,7 +3779,7 @@
       <div class="badge-preview-box" style="margin-bottom:10px;">
         <img src="${escapeHtml(app.badgeUrl)}?lang=${escapeHtml(state.lang)}" alt="${escapeHtml(formatAppStatusLabel(app.status))}" height="36" />
       </div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono">${escapeHtml(app.domain)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono public-app-domain" dir="ltr">${escapeHtml(primaryHost)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
       <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(verifiedDate)}</span></div>
       <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(expiresDate)}</span></div>

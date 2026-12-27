@@ -628,13 +628,17 @@ async function formatPassportRow(row, credentials = [], env = null) {
   const cfg = getNetworkConfig(env);
   const verified = Boolean(row.verified);
   const txid = row.txid || null;
-  const proofHash = row.proof_hash || null;
-  let pqHashSha512 = row.pq_hash_sha512 || null;
+  const formattedCreds = (credentials || []).map(formatCredentialRow);
+  const passportCred = formattedCreds.find((c) => {
+    const hasDomain = Boolean(String(c.domain || "").trim());
+    return c.proof_hash && (c.type === "identity_verify" || (!hasDomain && c.type !== "credential_stamp"));
+  }) || formattedCreds.find((c) => c.proof_hash && !String(c.domain || "").trim()) || null;
+  const proofHash = passportCred?.proof_hash || row.proof_hash || null;
+  let pqHashSha512 = passportCred?.pq_hash_sha512 || row.pq_hash_sha512 || null;
   if (!pqHashSha512 && proofHash) {
     pqHashSha512 = await sha512Hex(`${row.username}|${row.passport_id}|${proofHash}`);
   }
   const hasAttestationSecret = Boolean(getAttestationSecret(env));
-  const formattedCreds = (credentials || []).map(formatCredentialRow);
   const trustScoreDetails = await getTrustScoreDetails(row, env);
   const tierInfo = trustScoreDetails.reputationTier;
 
@@ -663,7 +667,7 @@ async function formatPassportRow(row, credentials = [], env = null) {
     explorerUrl: txid ? `${cfg.explorerBase}/transactions/${txid}` : null,
     credentialsCount: formattedCreds.length,
     credentials: formattedCreds,
-    verifiedAt: verified ? row.updated_at : null,
+    verifiedAt: verified ? (passportCred?.issued_at || row.updated_at) : null,
     network: cfg.network,
     phase2SorobanReady: false,
     phase2Roadmap: buildPhase2Roadmap(),
@@ -1616,7 +1620,7 @@ async function handleVerifyHash(rawHash, env, rlHeaders) {
       isGoldPartner: false,
       hasFreeScoreRefresh: false,
     };
-    const isAppCert = cred.type === "credential_stamp";
+    const isAppCert = cred.type === "credential_stamp" && Boolean(String(cred.domain || "").trim());
     const hasCertScore = cred.trust_score !== undefined && cred.trust_score !== null && cred.trust_score !== "";
     const passportScore = details ? details.total : (passportRow ? Number(passportRow.trust_score || 0) : 85);
     const trustScore = isAppCert && hasCertScore ? Number(cred.trust_score) : passportScore;
@@ -1698,7 +1702,7 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
 
     if (row) {
       const creds = await env.DB.prepare(
-        "SELECT id, type, title, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
+        "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
       ).bind(username).all();
       payload = {
         ok: true,

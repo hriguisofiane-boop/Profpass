@@ -1812,6 +1812,30 @@
     }
   }
 
+  function selectPassportAttestationCredential(passport) {
+    const creds = Array.isArray(passport?.credentials) ? passport.credentials : [];
+    const withHash = creds.filter((c) => c && (c.proof_hash || c.proofHash));
+    if (!withHash.length) return null;
+    const passportCred = withHash.find((c) => {
+      const hasDomain = Boolean(String(c.domain || c.app_domain || "").trim());
+      return c.type === "identity_verify" || (!hasDomain && c.type !== "credential_stamp");
+    });
+    if (passportCred) return passportCred;
+    const domainless = withHash.find((c) => !String(c.domain || c.app_domain || "").trim());
+    if (domainless) return domainless;
+    return withHash[0];
+  }
+
+  function getPassportAttestationInfo(passport) {
+    const p = passport || {};
+    const cred = selectPassportAttestationCredential(p);
+    return {
+      credential: cred,
+      proofHash: (cred && (cred.proof_hash || cred.proofHash)) || p.proofHash || p.pqHashSha512 || "",
+      verifiedAt: p.verifiedAt || (cred && (cred.issued_at || cred.issuedAt)) || "",
+    };
+  }
+
   function renderAttestationModal() {
     const bodyEl = document.getElementById("attestationModalBody");
     const titleEl = document.getElementById("attestationModalTitle");
@@ -1820,7 +1844,8 @@
     const p = state.passport || {};
     const isAuth = Boolean(state.authenticated && p.username);
     const isVerified = Boolean(isAuth && p.verified);
-    const fullHash = p.proofHash || p.pqHashSha512 || "";
+    const attInfo = getPassportAttestationInfo(p);
+    const fullHash = attInfo.proofHash;
     const passportId = isAuth ? (p.passportId || "PP-0000-PI") : "PP-XXXX-PI";
 
     if (!isVerified || !fullHash) {
@@ -1835,7 +1860,7 @@
     bodyEl.innerHTML = `
       <div class="attestation-status-wrap"><span class="status-chip verified">${escapeHtml(t("attestationModalStatusVerified"))}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(passportId)}</span></div>
-      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(p.verifiedAt))}</span></div>
+      <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("attestationModalVerifiedAt"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(attInfo.verifiedAt))}</span></div>
       <div class="metric-label" style="margin-top:12px;">${escapeHtml(t("attestationModalHashLabel"))}</div>
       <div id="attestationFullHash" class="attestation-hash-box" dir="ltr">${escapeHtml(fullHash)}</div>
       <p class="muted-note attestation-share-hint">${escapeHtml(t("attestationShareHint"))}</p>
@@ -2427,8 +2452,14 @@
     if (overrideQuery !== undefined) input.value = q;
 
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
-    const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(q);
-    const looksLikeWallet = /^G[A-Z2-7]{55}$/.test(q);
+    const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q);
+    const looksLikeWallet = /^G[A-Z2-7]{55}$/i.test(q);
+    const looksLikePioneerUsername =
+      !isHex64 &&
+      !looksLikeUrl &&
+      !looksLikeWallet &&
+      !/^localhost(?::\d+)?(?:\/|$)/i.test(q) &&
+      /^@?[a-zA-Z0-9_-]{3,32}$/.test(q);
     const verifyRunBtn = document.getElementById("btnRunVerify");
     const restoreVerifyBtn = (reqId) => {
       if (reqId === state.verifyRequest) {
@@ -2478,14 +2509,18 @@
       return;
     }
 
-    if (state.verifyMode !== "node") {
-      if (looksLikeUrl && state.verifyMode !== "app") {
-        setVerifyMode("app");
-        showToast(t("autoSwitchApp"), 2600);
-      } else if (looksLikeWallet && state.verifyMode !== "chain") {
-        setVerifyMode("chain");
-        showToast(t("autoSwitchChain"), 2600);
-      }
+    if (looksLikeUrl && state.verifyMode !== "app") {
+      setVerifyMode("app");
+      input.value = q;
+      showToast(t("autoSwitchApp"), 2600);
+    } else if (looksLikeWallet && state.verifyMode !== "chain" && state.verifyMode !== "node") {
+      setVerifyMode("chain");
+      input.value = q;
+      showToast(t("autoSwitchChain"), 2600);
+    } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer") {
+      setVerifyMode("pioneer");
+      input.value = q;
+      showToast(t("autoSwitchPioneer"), 2600);
     }
     const request = ++state.verifyRequest;
     const mode = state.verifyMode;
@@ -3446,7 +3481,7 @@
       }
       const copyAttHashBtn = event.target.closest?.("[data-copy-attestation-hash]");
       if (copyAttHashBtn) {
-        const fullHash = state.passport?.proofHash || state.passport?.pqHashSha512 || "";
+        const fullHash = getPassportAttestationInfo(state.passport).proofHash;
         if (fullHash) void copyText(fullHash);
         return;
       }

@@ -268,7 +268,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderMyApps, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -542,7 +542,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.16-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.18-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -702,6 +702,7 @@ try {
     "authConnecting", "authVerifyingIdentity", "btnScanningApp",
     "officialPiDomainBadge", "officialPiDomainNote", "officialPiConnectBlockedNote", "externalSiteNotPiAppNote",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
+    "autoSwitchApp", "autoSwitchPioneer",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
     let translatedCount = 0;
@@ -1637,7 +1638,196 @@ try {
 
   console.log("PASS V6811-13: Pure-Canvas 1080x660 Passport PNG Card generator, ephemeral HTTPS download endpoint & Pi Browser preview modal (0 workers.dev leaks)");
 
-  console.log("\nALL V6.8.12 UPGRADE, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // 14. UNIFIED SMART AUTO-ROUTING ACROSS ALL 4 VERIFY TILES
+  // =========================================================================
+  const routeCalls = [];
+  const routeSb = makeSandbox({
+    navLang: "en-US",
+    fetchImpl: async (path, opts = {}) => {
+      routeCalls.push({ path: String(path), method: opts.method || "GET", body: opts.body || null });
+      if (String(path).startsWith("/api/v1/audit-app")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, official_pi_domain: true, domain: "minepi.com", trustScore: 100, trust_score: 100, https: true, title: "Pi Network" }) };
+      }
+      if (String(path).startsWith("/api/v1/verify/Pepe08087")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, found: true, registered: true, username: "Pepe08087", passportId: "PP-8087-PI", verified: true, trustScore: 95 }) };
+      }
+      if (String(path).startsWith("/api/v1/nodes/lookup")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, status: "not_listed", publicKey: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", explorerUrl: "https://minepi.com" }) };
+      }
+      if (String(path).startsWith("/api/v1/blockchain/lookup")) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, type: "wallet", id: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", chain: "pi", active: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+
+  // (a) URL entered in Tile #4 (Node Check) -> auto-switches to Tile #3 (App / URL) + toast + runs scan
+  routeCalls.length = 0;
+  routeSb.hooks.setVerifyMode("node");
+  routeSb.nodes.verifyInput.value = "https://minepi.com";
+  await routeSb.hooks.runVerifyLookup();
+  assert.equal(routeSb.hooks.state.verifyMode, "app", "URL in Node Check must auto-switch to App/URL mode");
+  assert.equal(routeSb.nodes.verifyInput.value, "https://minepi.com");
+  assert.equal(routeSb.nodes.toast.textContent, "Automatically switched to App Verification mode");
+  assert.equal(routeCalls[0]?.path, "/api/v1/audit-app");
+
+  // Bare domain (with dot) entered in Tile #4 (Node Check) in AR -> auto-switches to App/URL with Arabic toast
+  routeCalls.length = 0;
+  routeSb.hooks.setLanguage("ar");
+  routeSb.hooks.setVerifyMode("node");
+  routeSb.nodes.verifyInput.value = "wallet.pinet.com";
+  await routeSb.hooks.runVerifyLookup();
+  assert.equal(routeSb.hooks.state.verifyMode, "app", "Bare domain in Node Check must auto-switch to App/URL mode");
+  assert.equal(routeSb.nodes.verifyInput.value, "wallet.pinet.com");
+  assert.equal(routeSb.nodes.toast.textContent, "تم التحويل تلقائياً إلى وضع فحص التطبيق");
+  assert.equal(routeCalls[0]?.path, "/api/v1/audit-app");
+
+  // (b) Pi username entered in Tile #3 (App/URL), Tile #2 (Tx/Wallet), and Tile #4 (Node Check) -> auto-switches to Pioneer
+  for (const [startMode, rawInput, lang, expectedToast] of [
+    ["app", "Pepe08087", "en", "Automatically switched to Pioneer mode"],
+    ["chain", "@Pepe08087", "ar", "تم التحويل تلقائياً إلى وضع فحص الرائد"],
+    ["node", "Pepe08087", "en", "Automatically switched to Pioneer mode"],
+  ]) {
+    routeCalls.length = 0;
+    routeSb.hooks.setLanguage(lang);
+    routeSb.hooks.setVerifyMode(startMode);
+    routeSb.nodes.verifyInput.value = rawInput;
+    await routeSb.hooks.runVerifyLookup();
+    assert.equal(routeSb.hooks.state.verifyMode, "pioneer", `Username "${rawInput}" in ${startMode} must auto-switch to Pioneer`);
+    assert.equal(routeSb.nodes.verifyInput.value, rawInput);
+    assert.equal(routeSb.nodes.toast.textContent, expectedToast);
+    assert.equal(routeCalls[0]?.path, "/api/v1/verify/Pepe08087");
+  }
+
+  // (c) Strict Wallet vs Node separation for 56-char G... public keys
+  const gPublicKey = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  routeCalls.length = 0;
+  routeSb.nodes.toast.textContent = "";
+  routeSb.hooks.setVerifyMode("node");
+  routeSb.nodes.verifyInput.value = gPublicKey;
+  await routeSb.hooks.runVerifyLookup();
+  assert.equal(routeSb.hooks.state.verifyMode, "node", "56-char G... key in Node Check MUST stay in Node Check");
+  assert.equal(routeSb.nodes.toast.textContent, "", "56-char G... key in Node Check must NOT fire an auto-switch toast");
+  assert.ok(routeCalls[0]?.path.startsWith(`/api/v1/nodes/lookup?key=${gPublicKey}`), "Node Check must call /api/v1/nodes/lookup");
+
+  routeCalls.length = 0;
+  routeSb.nodes.toast.textContent = "";
+  routeSb.hooks.setVerifyMode("chain");
+  routeSb.nodes.verifyInput.value = gPublicKey;
+  await routeSb.hooks.runVerifyLookup();
+  assert.equal(routeSb.hooks.state.verifyMode, "chain", "56-char G... key in Tx/Wallet MUST stay in Tx/Wallet");
+  assert.equal(routeSb.nodes.toast.textContent, "");
+  assert.ok(routeCalls[0]?.path.startsWith(`/api/v1/blockchain/lookup?q=${gPublicKey}`), "Tx/Wallet must call /api/v1/blockchain/lookup");
+
+  routeCalls.length = 0;
+  routeSb.hooks.setVerifyMode("pioneer");
+  routeSb.nodes.verifyInput.value = gPublicKey;
+  await routeSb.hooks.runVerifyLookup();
+  assert.equal(routeSb.hooks.state.verifyMode, "chain", "56-char G... key in Pioneer still auto-switches to Tx/Wallet");
+  assert.ok(routeCalls[0]?.path.startsWith(`/api/v1/blockchain/lookup?q=${gPublicKey}`));
+
+  console.log("PASS V6817-14: Unified smart auto-routing across all 4 Verify tiles (URL in Node, Username in App/Chain/Node, strict G-key Wallet/Node separation)");
+
+  // =========================================================================
+  // 15. #ppFingerprintChip PREFERS PIONEER PASSPORT HASH + LIVE SCORE PARITY
+  // =========================================================================
+  const fpUi = makeSandbox({ navLang: "en-US" });
+  const pioneerCredHash = "1".repeat(64);
+  const newerAppCertHash = "9".repeat(64);
+  fpUi.hooks.state.authenticated = true;
+  fpUi.hooks.state.passport = {
+    username: "Pepe08087",
+    passportId: "PP-8087-PI",
+    verified: true,
+    trustScore: 90,
+    proofHash: newerAppCertHash, // Simulates passports.proof_hash overwritten by newer app stamp
+    verifiedAt: "2026-12-27T10:00:00.000Z",
+    credentials: [
+      {
+        id: "cred-app-newer",
+        type: "credential_stamp",
+        domain: "zonedash-testnet.pages.dev",
+        trust_score: 100,
+        proof_hash: newerAppCertHash,
+        issued_at: "2026-12-27T10:00:00.000Z",
+      },
+      {
+        id: "cred-passport-orig",
+        type: "identity_verify",
+        domain: null,
+        trust_score: null,
+        proof_hash: pioneerCredHash,
+        issued_at: "2026-12-20T08:30:00.000Z",
+      },
+    ],
+  };
+  fpUi.hooks.openAttestationModal();
+  assert.ok(fpUi.nodes.attestationModalBody.innerHTML.includes(pioneerCredHash), "#ppFingerprintChip must display Pioneer Passport hash ahead of newer app cert hash");
+  assert.ok(!fpUi.nodes.attestationModalBody.innerHTML.includes(newerAppCertHash), "#ppFingerprintChip must NOT show Ecosystem App cert hash when Pioneer Passport credential exists");
+  assert.equal(fpUi.hooks.getPassportAttestationInfo(fpUi.hooks.state.passport).proofHash, pioneerCredHash);
+
+  // Fallback to credentials[0] only when NO Pioneer Passport credential exists
+  fpUi.hooks.state.passport.credentials = [
+    {
+      id: "cred-app-only",
+      type: "credential_stamp",
+      domain: "zonedash-testnet.pages.dev",
+      trust_score: 100,
+      proof_hash: newerAppCertHash,
+      issued_at: "2026-12-27T10:00:00.000Z",
+    },
+  ];
+  fpUi.hooks.openAttestationModal();
+  assert.ok(fpUi.nodes.attestationModalBody.innerHTML.includes(newerAppCertHash), "Fallback to credentials[0] must work when no Pioneer Passport credential exists");
+
+  // Backend consistency: Pioneer Passport hash lookup returns live Passport score (90/100 with linked app), while Ecosystem App cert hash returns its own app score (100/100)
+  const scoreUser = "ScoreParityUser";
+  const scoreUid = "uid-score-parity";
+  const scorePassportId = "PP-7777-PI";
+  const spNowIso = new Date().toISOString();
+  const spFutureIso = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  const livePassHash = "c".repeat(64);
+  const liveAppHash = "d".repeat(64);
+  sqlite.prepare(`
+    INSERT INTO passports (username, pi_uid, passport_id, verified, trust_score, proof_hash, created_at, updated_at)
+    VALUES (?, ?, ?, 1, 85, ?, ?, ?)
+  `).run(scoreUser, scoreUid, scorePassportId, liveAppHash, spNowIso, spNowIso);
+  sqlite.prepare(`
+    INSERT INTO credentials (id, username, type, title, domain, trust_score, proof_hash, txid, amount_pi, payment_id, payment_network, issued_at)
+    VALUES (?, ?, 'identity_verify', 'Verified Pioneer Passport', NULL, NULL, ?, ?, 0.01, 'pay-sp-1', 'pi-testnet', '2026-12-20T08:00:00.000Z')
+  `).run("cred-sp-pass", scoreUser, livePassHash, "e".repeat(64));
+  sqlite.prepare(`
+    INSERT INTO credentials (id, username, type, title, domain, trust_score, proof_hash, txid, amount_pi, payment_id, payment_network, issued_at)
+    VALUES (?, ?, 'credential_stamp', 'Ecosystem Certificate', 'zonedash-testnet.pages.dev', 100, ?, ?, 0.01, 'pay-sp-2', 'pi-testnet', '2026-12-27T09:00:00.000Z')
+  `).run("cred-sp-app", scoreUser, liveAppHash, "f".repeat(64));
+  sqlite.prepare(`
+    INSERT INTO connected_apps (domain, app_url, app_name, owner_username, owner_pi_uid, network, status, verification_token, token_expires_at, verified_at, expires_at, created_at, updated_at)
+    VALUES ('zonedash-testnet.pages.dev', 'https://zonedash-testnet.pages.dev', 'ZoneDash', ?, ?, 'pi-testnet', 'verified', 'tok-zd', ?, ?, ?, ?, ?)
+  `).run(scoreUser, scoreUid, spFutureIso, spNowIso, spFutureIso, spNowIso, spNowIso);
+
+  const livePassHashRes = await req(`/api/v1/verify/hash/${livePassHash}`);
+  assert.equal(livePassHashRes.status, 200);
+  assert.equal(livePassHashRes.data.authentic, true);
+  assert.equal(livePassHashRes.data.type, "identity_verify");
+  assert.equal(livePassHashRes.data.trustScore, 90, "Pioneer Passport hash lookup must return live 90/100 score when user has verified app");
+  assert.equal(livePassHashRes.data.passportTrustScore, 90);
+
+  const liveAppHashRes = await req(`/api/v1/verify/hash/${liveAppHash}`);
+  assert.equal(liveAppHashRes.status, 200);
+  assert.equal(liveAppHashRes.data.authentic, true);
+  assert.equal(liveAppHashRes.data.type, "credential_stamp");
+  assert.equal(liveAppHashRes.data.trustScore, 100, "Ecosystem App cert hash lookup must preserve its own 100/100 app trust score");
+  assert.equal(liveAppHashRes.data.passportTrustScore, 90);
+
+  // formatPassportRow (/api/v1/verify/:username) also returns Pioneer Passport proofHash (not overwritten app cert hash)
+  const pubVerifySp = await req(`/api/v1/verify/${scoreUser}`);
+  assert.equal(pubVerifySp.status, 200);
+  assert.equal(pubVerifySp.data.proofHash, livePassHash, "formatPassportRow must prefer Pioneer Passport proof_hash over newer app cert hash");
+
+  console.log("PASS V6818-15: #ppFingerprintChip selects Pioneer Passport hash ahead of newer app certs & hash lookup returns live Passport score");
+
+  console.log("\nALL V6.8.18 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

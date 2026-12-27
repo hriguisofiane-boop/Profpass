@@ -47,12 +47,14 @@ const users = new Map([
 ]);
 const payments = new Map();
 const appFixtures = new Map();
+const fetchedUrlsLog = [];
 let piApproveCalls = 0;
 let piCompleteCalls = 0;
 const originalFetch = globalThis.fetch;
 
 globalThis.fetch = async (input, opts = {}) => {
   const url = new URL(input);
+  fetchedUrlsLog.push(url.toString());
   if (url.origin === "https://api.minepi.com" && url.pathname === "/v2/me") {
     const tok = String(opts.headers?.Authorization || "").replace(/^Bearer\s+/i, "");
     const u = users.get(tok);
@@ -85,6 +87,12 @@ globalThis.fetch = async (input, opts = {}) => {
     }
     if (url.pathname === "/.well-known/proofpass-verification.txt") {
       return app.proof ? new Response(`${app.proof}\n`, { status: 200 }) : new Response("Not Found", { status: 404 });
+    }
+    if (app.scripts && Object.prototype.hasOwnProperty.call(app.scripts, url.pathname)) {
+      return new Response(app.scripts[url.pathname], {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      });
     }
     if (app.customHtml !== undefined) {
       return new Response(app.customHtml, { status: 200, headers: { "Content-Type": "text/html" } });
@@ -1826,6 +1834,147 @@ try {
   assert.equal(pubVerifySp.data.proofHash, livePassHash, "formatPassportRow must prefer Pioneer Passport proof_hash over newer app cert hash");
 
   console.log("PASS V6818-15: #ppFingerprintChip selects Pioneer Passport hash ahead of newer app certs & hash lookup returns live Passport score");
+
+  // =========================================================================
+  // 16. SAME-ORIGIN PI SDK SCRIPT FALLBACK SCAN (UNIVERSAL BOOTSTRAP DETECTION)
+  // =========================================================================
+  // (a) Generic React/Vite app whose index.html lazy-loads official Pi SDK via /pi-bootstrap.js
+  //     (placed after 4 other local scripts to verify filename prioritization + early stop)
+  fetchedUrlsLog.length = 0;
+  appFixtures.set("vite-generic.example.app", {
+    title: "Generic Vite Pi App",
+    hasValidationKey: true,
+    hasPiSdk: false,
+    customHtml: [
+      "<!doctype html><html><head><title>Generic Vite Pi App</title>",
+      '<script src="/assets/analytics.js"></script>',
+      '<script src="/assets/vendor-chunk.js"></script>',
+      '<script src="/assets/ui-kit.js"></script>',
+      '<script src="/assets/router.js"></script>',
+      '<script src="/pi-bootstrap.js"></script>',
+      "</head><body><div id=\"root\"></div></body></html>",
+    ].join(""),
+    scripts: {
+      "/assets/analytics.js": "console.log('analytics loaded');",
+      "/assets/vendor-chunk.js": "console.log('vendor loaded');",
+      "/assets/ui-kit.js": "console.log('ui loaded');",
+      "/assets/router.js": "console.log('router loaded');",
+      "/pi-bootstrap.js": '(() => { const s = document.createElement("script"); s.src = "https://sdk.minepi.com/pi-sdk.js"; document.head.appendChild(s); })();',
+    },
+  });
+  const bootAudit = await req("/api/v1/audit-app", { body: { url: "https://vite-generic.example.app" } });
+  assert.equal(bootAudit.status, 200);
+  assert.equal(bootAudit.data.pi_sdk_detected, true, "Dynamic Pi SDK loader in /pi-bootstrap.js must set pi_sdk_detected: true");
+  assert.equal(bootAudit.data.piSdkOk, true);
+  assert.equal(bootAudit.data.validationKeyOk, true);
+  assert.equal(bootAudit.data.phishingRisk, "none");
+  assert.equal(bootAudit.data.trustScore, 100, "Generic app with HTTPS + validation-key.txt + /pi-bootstrap.js must score 100 / 100");
+  assert.equal(bootAudit.data.trust_score, 100);
+  assert.ok(fetchedUrlsLog.includes("https://vite-generic.example.app/pi-bootstrap.js"), "Priority script /pi-bootstrap.js must be fetched");
+  assert.equal(
+    fetchedUrlsLog.some((u) => u.startsWith("https://vite-generic.example.app/assets/")),
+    false,
+    "Fallback scan must prioritize /pi-bootstrap.js first and stop early on first match"
+  );
+
+  // (a2) Weak generic words or spoofed host URLs in local script MUST NOT trigger pi_sdk_detected;
+  //      and oversized >120 KB scripts are safely truncated at 120 KB
+  appFixtures.set("weak-words.example.app", {
+    title: "Weak Words App",
+    hasValidationKey: true,
+    hasPiSdk: false,
+    customHtml: '<!doctype html><html><head><title>Weak Words App</title><script src="/pi-boot.js"></script><script src="/big-bundle.js"></script></head><body>ok</body></html>',
+    scripts: {
+      "/pi-boot.js": 'const info = "pi sdk minepi PiNetwork https://evil-sdk.minepi.com/pi-sdk.js"; console.log(info);',
+      "/big-bundle.js": `${"a".repeat(130 * 1024)}; const late = "https://sdk.minepi.com/pi-sdk.js";`,
+    },
+  });
+  const weakAudit = await req("/api/v1/audit-app", { body: { url: "https://weak-words.example.app" } });
+  assert.equal(weakAudit.status, 200);
+  assert.equal(weakAudit.data.pi_sdk_detected, false, "Weak generic words, spoofed host, or content past 120 KB must NOT trigger pi_sdk_detected");
+  assert.equal(weakAudit.data.piSdkOk, false);
+  assert.equal(weakAudit.data.trustScore, 75);
+
+  // (b) Cross-origin <script src="https://evil.example/pi.js"> (plus non-HTTPS / IP / localhost) is NEVER fetched / ignored
+  fetchedUrlsLog.length = 0;
+  appFixtures.set("evil.example", {
+    title: "Evil CDN",
+    hasValidationKey: false,
+    hasPiSdk: false,
+    scripts: {
+      "/pi.js": 'const s = "https://sdk.minepi.com/pi-sdk.js";',
+    },
+  });
+  appFixtures.set("cross-origin-scripts.example.app", {
+    title: "Cross Origin Scripts App",
+    hasValidationKey: true,
+    hasPiSdk: false,
+    customHtml: [
+      "<!doctype html><html><head><title>Cross Origin Scripts App</title>",
+      '<script src="https://evil.example/pi.js"></script>',
+      '<script src="http://cross-origin-scripts.example.app/pi-bootstrap.js"></script>',
+      '<script src="https://127.0.0.1/pi-bootstrap.js"></script>',
+      '<script src="https://localhost/pi-bootstrap.js"></script>',
+      "</head><body>ok</body></html>",
+    ].join(""),
+    scripts: {
+      "/pi-bootstrap.js": 'const s = "https://sdk.minepi.com/pi-sdk.js";',
+    },
+  });
+  const crossScriptAudit = await req("/api/v1/audit-app", { body: { url: "https://cross-origin-scripts.example.app" } });
+  assert.equal(crossScriptAudit.status, 200);
+  assert.equal(crossScriptAudit.data.pi_sdk_detected, false, "Cross-origin / non-HTTPS / SSRF scripts must be ignored");
+  assert.equal(crossScriptAudit.data.piSdkOk, false);
+  assert.equal(fetchedUrlsLog.some((u) => u.includes("evil.example")), false, "Cross-origin https://evil.example/pi.js must NEVER be fetched");
+  assert.equal(fetchedUrlsLog.some((u) => u.startsWith("http://")), false, "Non-HTTPS script URL must NEVER be fetched");
+  assert.equal(fetchedUrlsLog.some((u) => u.includes("127.0.0.1") || u.includes("localhost")), false, "Localhost / IP-literal script URL must NEVER be fetched");
+
+  // (c) Phishing URL containing passphrase-harvesting cues stays locked at 0 / 100
+  //     even if it references sdk.minepi.com/pi-sdk.js directly OR via /pi-bootstrap.js (and fallback is skipped!)
+  appFixtures.set("phish-direct-sdk.example.org", {
+    title: "Unlock Pi Wallet",
+    hasValidationKey: true,
+    hasPiSdk: false,
+    customHtml: [
+      '<!doctype html><html><head><title>Unlock Wallet</title>',
+      '<script src="https://sdk.minepi.com/pi-sdk.js"></script>',
+      '</head><body><h1>Validate Wallet</h1><form><textarea placeholder="Enter your 24-word passphrase"></textarea><button>Unlock Wallet</button></form></body></html>',
+    ].join(""),
+  });
+  const phishDirectRes = await req("/api/v1/audit-app", { body: { url: "https://phish-direct-sdk.example.org" } });
+  assert.equal(phishDirectRes.status, 200);
+  assert.equal(phishDirectRes.data.phishingRisk, "high");
+  assert.equal(phishDirectRes.data.trustScore, 0, "Phishing site referencing sdk.minepi.com/pi-sdk.js directly MUST stay locked at 0 / 100");
+  assert.equal(phishDirectRes.data.trust_score, 0);
+  assert.ok(phishDirectRes.data.phishingReasons.includes("passphrase_prompt"));
+
+  fetchedUrlsLog.length = 0;
+  appFixtures.set("phish-bootstrap-sdk.example.org", {
+    title: "Unlock Pi Wallet",
+    hasValidationKey: true,
+    hasPiSdk: false,
+    customHtml: [
+      '<!doctype html><html><head><title>Unlock Wallet</title>',
+      '<script src="/pi-bootstrap.js"></script>',
+      '</head><body><h1>Validate Wallet</h1><form><textarea placeholder="Enter your 24-word passphrase"></textarea><button>Unlock Wallet</button></form></body></html>',
+    ].join(""),
+    scripts: {
+      "/pi-bootstrap.js": 'const s = document.createElement("script"); s.src = "https://sdk.minepi.com/pi-sdk.js";',
+    },
+  });
+  const phishBootRes = await req("/api/v1/audit-app", { body: { url: "https://phish-bootstrap-sdk.example.org" } });
+  assert.equal(phishBootRes.status, 200);
+  assert.equal(phishBootRes.data.phishingRisk, "high");
+  assert.equal(phishBootRes.data.trustScore, 0, "Phishing site with /pi-bootstrap.js MUST stay locked at 0 / 100");
+  assert.equal(phishBootRes.data.trust_score, 0);
+  assert.equal(phishBootRes.data.pi_sdk_detected, false, "Same-origin script fallback MUST NOT run on phishing sites");
+  assert.equal(
+    fetchedUrlsLog.includes("https://phish-bootstrap-sdk.example.org/pi-bootstrap.js"),
+    false,
+    "Fallback script scan must NOT fetch /pi-bootstrap.js when site is flagged as phishing"
+  );
+
+  console.log("PASS V6819-16: Universal same-origin Pi SDK bootstrap script fallback scan, cross-origin/SSRF blocking & strict anti-phishing 0/100 priority verified");
 
   console.log("\nALL V6.8.18 UPGRADE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {

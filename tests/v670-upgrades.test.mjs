@@ -279,7 +279,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -717,6 +717,7 @@ try {
     "btnManageApp", "btnHideApp",
     "officialPiInsecureBadge", "officialPiInsecureHttpNote", "btnScanSecureHttps",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
+    "shareAppPromoTemplate", "toastShareMessageCopied", "toastShareLinkCopied",
     "autoSwitchApp", "autoSwitchPioneer",
   ];
   for (const code of ["ar", "fr", "es", "zh", "ko", "vi", "id"]) {
@@ -2613,7 +2614,181 @@ try {
   }
   console.log("PASS V6825-23: App URL placeholders localized consistently across all 8 languages in both Ecosystem and Verify Tile #3");
 
-  console.log("\nALL V6.8.25 UPGRADE, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6826-24: Dynamic app-aware Share Link payload inside #passportCardModal
+  // =========================================================================
+  {
+    const shareSb = makeSandbox({ navLang: "ar-SA" });
+    vm.runInContext(qrCode, shareSb.sb);
+    const copiedLog = [];
+    const webShareLog = [];
+    shareSb.sb.navigator.clipboard = {
+      async writeText(val) { copiedLog.push(String(val)); },
+    };
+    shareSb.sb.Path2D = function MockPath2D(d) { this.d = d; };
+    const noopCtx = {
+      createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, arcTo() {}, bezierCurveTo() {},
+      arc() {}, closePath() {}, fill() {}, stroke() {}, clip() {}, save() {}, restore() {},
+      translate() {}, scale() {}, setLineDash() {},
+      measureText: (txt) => ({ width: String(txt || "").length * 9 }),
+      fillText() {},
+    };
+    shareSb.sb.document.createElement = (tag) => (tag === "canvas" ? {
+      width: 0, height: 0,
+      getContext: () => noopCtx,
+      toDataURL: () => "data:image/png;base64,SHARE_CARD_TEST",
+      toBlob: (cb) => cb(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })),
+    } : {});
+    shareSb.sb.window.location = {
+      hostname: "proofpass-testnet.hriguisofiane.workers.dev",
+      origin: "https://proofpass-testnet.hriguisofiane.workers.dev",
+      search: "",
+    };
+    shareSb.sb.window.PROOFPASS_NET = { isMainnet: false, network: "pi-testnet" };
+    shareSb.hooks.state.authenticated = true;
+    shareSb.hooks.state.passport = {
+      username: "Pepe08087",
+      passportId: "PP-8087-PI",
+      verified: true,
+      trustScore: 95,
+    };
+    const shareFutureExp = new Date(Date.now() + 86_400_000 * 30).toISOString();
+    const sharePastExp = new Date(Date.now() - 86_400_000).toISOString();
+
+    // 24a. 0 verified apps (only pending/expired) -> keeps standard Pioneer Passport share payload & public pinet.com URL
+    shareSb.hooks.state.myApps = [
+      { domain: "pending.example.app", appName: "PendingApp", status: "pending_ownership", verified: false },
+      { domain: "expired.example.app", appName: "ExpiredApp", status: "verified", verified: true, expiresAt: sharePastExp },
+    ];
+    const zeroCard = await shareSb.hooks.generatePassportCardPng(shareSb.hooks.state.passport);
+    assert.equal(zeroCard.shareUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087", "QR/card shareUrl must point to ProofPass verification on pinet.com");
+    shareSb.hooks.openPassportCardPreviewModal(zeroCard, null, shareSb.hooks.state.passport);
+    const zeroPayload = shareSb.hooks.buildPassportCardSharePayload(shareSb.hooks.state.passport);
+    assert.equal(zeroPayload.hasAppPromo, false);
+    assert.equal(zeroPayload.appName, null);
+    assert.equal(zeroPayload.appUrl, null);
+    assert.equal(zeroPayload.verifyUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087");
+    assert.ok(!zeroPayload.fullText.includes("workers.dev"), "Standard share payload must never leak workers.dev");
+    assert.equal(
+      zeroPayload.fullText,
+      "تحقق من جواز بروف باس الرقمي الخاص بي على شبكة باي (@Pepe08087)\nhttps://proofpass5029.pinet.com/?verify=Pepe08087"
+    );
+    // Tap Share Link button -> copies via clipboard fallback & displays localized link-copied toast
+    copiedLog.length = 0;
+    shareSb.nodes.btnSharePassportLinkFallback.onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(copiedLog[0], zeroPayload.fullText);
+    assert.equal(shareSb.nodes.toast.textContent, "تم نسخ رابط التحقق بنجاح");
+
+    // 24b. 2 ownership-verified apps (App 1 with linked pinet_url, App 2 with canonical domain only)
+    shareSb.hooks.state.myApps = [
+      {
+        domain: "live-now-mainnet.hriguisofiane.workers.dev",
+        pinet_url: "https://livenow2769.pinet.com",
+        appName: "LIVE NOW — Pi Live TV, Radio & Rooms (Mainnet)",
+        status: "verified",
+        verified: true,
+        expiresAt: shareFutureExp,
+      },
+      {
+        domain: "zonedash-testnet.pages.dev",
+        appName: "ZoneDash — لعبة احتلال المساحات",
+        status: "verified",
+        verified: true,
+        expiresAt: shareFutureExp,
+      },
+    ];
+    const multiCard = await shareSb.hooks.generatePassportCardPng(shareSb.hooks.state.passport);
+    assert.equal(multiCard.shareUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087", "QR code target must remain strictly ProofPass verification");
+    shareSb.hooks.openPassportCardPreviewModal(multiCard, null, shareSb.hooks.state.passport);
+
+    // Active App 1 (LIVE NOW) in AR -> prefers https://livenow2769.pinet.com + Testnet ProofPass verification URL
+    const app1Ar = shareSb.hooks.buildPassportCardSharePayload(shareSb.hooks.state.passport);
+    assert.equal(app1Ar.hasAppPromo, true);
+    assert.equal(app1Ar.appName, "LIVE NOW");
+    assert.equal(app1Ar.appUrl, "https://livenow2769.pinet.com");
+    assert.equal(app1Ar.verifyUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087");
+    assert.ok(!app1Ar.fullText.includes("workers.dev"), "App promo share text must never leak workers.dev");
+    assert.equal(
+      app1Ar.fullText,
+      "تطبيق LIVE NOW موثّق عبر بروف باس على شبكة باي:\n🔗 رابط التطبيق: https://livenow2769.pinet.com\n🛡️ رابط التحقق الرسمي: https://proofpass5029.pinet.com/?verify=Pepe08087"
+    );
+
+    // Tap Share Link button for App 1 -> copies AR promo message & shows localized promo toast
+    copiedLog.length = 0;
+    shareSb.nodes.btnSharePassportLinkFallback.onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(copiedLog[0], app1Ar.fullText);
+    assert.equal(shareSb.nodes.toast.textContent, "تم نسخ رسالة الترويج ورابط التحقق بنجاح");
+
+    // Switch selector pill to App 2 (ZoneDash, canonical-only domain) -> immediately updates share payload!
+    const switchedToZd = await shareSb.hooks.selectPassportCardApp("zonedash-testnet.pages.dev");
+    assert.equal(switchedToZd.shareUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087", "Switching pill must NOT alter QR code target");
+    const app2Ar = shareSb.hooks.buildPassportCardSharePayload(shareSb.hooks.state.passport);
+    assert.equal(app2Ar.hasAppPromo, true);
+    assert.equal(app2Ar.appName, "ZoneDash");
+    assert.equal(app2Ar.appUrl, "https://zonedash-testnet.pages.dev");
+    assert.equal(app2Ar.verifyUrl, "https://proofpass5029.pinet.com/?verify=Pepe08087");
+    assert.equal(
+      app2Ar.fullText,
+      "تطبيق ZoneDash موثّق عبر بروف باس على شبكة باي:\n🔗 رابط التطبيق: https://zonedash-testnet.pages.dev\n🛡️ رابط التحقق الرسمي: https://proofpass5029.pinet.com/?verify=Pepe08087"
+    );
+    copiedLog.length = 0;
+    shareSb.nodes.btnSharePassportLinkFallback.onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(copiedLog[0], app2Ar.fullText, "Tapping Share Link after switching pill must copy ZoneDash payload");
+
+    // Switch back to App 1 and test EN + Mainnet origin (proofpass5829.pinet.com, never workers.dev)
+    await shareSb.hooks.selectPassportCardApp("live-now-mainnet.hriguisofiane.workers.dev");
+    shareSb.sb.window.location = {
+      hostname: "proofpass-mainnet.hriguisofiane.workers.dev",
+      origin: "https://proofpass-mainnet.hriguisofiane.workers.dev",
+      search: "",
+    };
+    shareSb.sb.window.PROOFPASS_NET = { isMainnet: true, network: "pi-mainnet" };
+    shareSb.hooks.setLanguage("en");
+    const app1EnMainnet = shareSb.hooks.buildPassportCardSharePayload(shareSb.hooks.state.passport);
+    assert.equal(
+      app1EnMainnet.fullText,
+      "LIVE NOW is verified on Pi Network via ProofPass:\n🔗 App Link: https://livenow2769.pinet.com\n🛡️ Official Verification: https://proofpass5829.pinet.com/?verify=Pepe08087"
+    );
+
+    // Verify all 8 languages substitute {appName}, {appUrl}, {verifyUrl} cleanly with zero leftover placeholders
+    for (const code of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+      shareSb.hooks.setLanguage(code);
+      const langPayload = shareSb.hooks.buildPassportCardSharePayload(shareSb.hooks.state.passport);
+      assert.equal(langPayload.hasAppPromo, true);
+      assert.ok(langPayload.fullText.includes("LIVE NOW"), `Missing appName in ${code}`);
+      assert.ok(langPayload.fullText.includes("https://livenow2769.pinet.com"), `Missing appUrl in ${code}`);
+      assert.ok(langPayload.fullText.includes("https://proofpass5829.pinet.com/?verify=Pepe08087"), `Missing Mainnet verifyUrl in ${code}`);
+      assert.ok(!/\{appName\}|\{appUrl\}|\{verifyUrl\}/.test(langPayload.fullText), `Unsubstituted placeholder in ${code}`);
+      if (code !== "ar") {
+        assert.ok(!/[\u0600-\u06FF]/.test(langPayload.fullText), `Arabic leaked in ${code} share payload`);
+      }
+    }
+
+    // Verify navigator.share path + fallback to clipboard if navigator.share throws non-AbortError
+    shareSb.hooks.setLanguage("en");
+    shareSb.sb.navigator.share = async (data) => { webShareLog.push(data); };
+    const wsRes = await shareSb.hooks.sharePassportCardLink();
+    assert.equal(wsRes.ok, true);
+    assert.equal(wsRes.via, "web_share");
+    assert.equal(webShareLog[0].text, app1EnMainnet.fullText);
+    assert.equal(webShareLog[0].url, undefined, "App promo Web Share must not duplicate verifyUrl via separate url field");
+
+    shareSb.sb.navigator.share = async () => { throw new Error("share_blocked"); };
+    copiedLog.length = 0;
+    const fbRes = await shareSb.hooks.sharePassportCardLink();
+    assert.equal(fbRes.ok, true);
+    assert.equal(fbRes.via, "clipboard");
+    assert.equal(copiedLog[0], app1EnMainnet.fullText);
+    assert.equal(shareSb.nodes.toast.textContent, "App promo message & verification link copied");
+  }
+  console.log("PASS V6826-24: Dynamic app-aware Share Link inside #passportCardModal (0 apps preserved, 2+ app pill switching, pinet.com preference, 8 languages, Web Share + clipboard toast) verified");
+
+  console.log("\nALL V6.8.26 UPGRADE, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

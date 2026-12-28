@@ -1675,7 +1675,7 @@ async function runTests() {
     assert.ok(htmlSrc.includes('<code class="guide-code guide-code-path" dir="ltr">/.well-known/proofpass-verification.txt</code>'), "Guide must show full LTR path");
     assert.ok(htmlSrc.includes('class="score-action-cta"'), "Score actions must use compact CTA layout under +5");
     assert.ok(htmlSrc.includes('class="nav-icon-passport"') && htmlSrc.includes('class="nav-icon-verify"') && htmlSrc.includes('class="nav-icon-ecosystem"'), "Bottom nav must include upgraded SVG icons");
-    assert.ok(htmlSrc.includes('placeholder="https://your-app.com"'), "Missing clean placeholder");
+    assert.ok(htmlSrc.includes('data-i18n-placeholder="placeholderConnectUrl"'), "Missing localized app URL placeholder hook");
     assert.ok(appSrc.includes('params.get("connect")'), "Missing ?connect=1 deep-link");
     assert.ok(appSrc.includes('autoSwitchApp') && appSrc.includes('autoSwitchChain'), "Missing auto-detect verify mode");
   }

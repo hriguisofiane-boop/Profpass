@@ -2474,6 +2474,64 @@ html, body {
   box-sizing: border-box;
 }
 
+.verify-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.verify-input-wrap .verify-input-clearable {
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: 12px;
+  padding-right: 36px;
+}
+
+.verify-clear-btn {
+  position: absolute;
+  right: 7px;
+  left: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.verify-clear-btn:hover,
+.verify-clear-btn:focus-visible {
+  background: rgba(56, 189, 248, 0.28);
+  color: #f8fafc;
+  outline: none;
+}
+
+.verify-clear-btn.hidden {
+  display: none;
+}
+
+html[dir="rtl"] .verify-input-wrap .verify-input-clearable {
+  padding-left: 36px;
+  padding-right: 12px;
+}
+
+html[dir="rtl"] .verify-clear-btn {
+  left: 7px;
+  right: auto;
+}
+
 .owner-stamp-gate-note {
   margin-top: 10px;
   padding: 10px 12px;

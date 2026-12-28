@@ -781,20 +781,62 @@
     } catch (_) {}
   }
 
-  function switchTab(tab) {
-    state.activeTab = tab;
+  const ACTIVE_TAB_STORAGE_KEY = "proofpass_active_tab_v1";
+  const VALID_TABS = new Set(["passport", "verify", "ecosystem"]);
+
+  function saveActiveTab(tab) {
+    if (!VALID_TABS.has(tab) || typeof sessionStorage === "undefined") return;
+    try {
+      sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    } catch (_) {}
+  }
+
+  function readSavedActiveTab() {
+    if (typeof sessionStorage === "undefined") return null;
+    try {
+      const saved = sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+      return VALID_TABS.has(saved) ? saved : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function switchTab(tab, options = {}) {
+    const nextTab = VALID_TABS.has(tab) ? tab : "passport";
+    state.activeTab = nextTab;
+    if (!options || !options.skipPersist) saveActiveTab(nextTab);
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    const target = document.getElementById(`tab-${tab}`);
+    const target = document.getElementById(`tab-${nextTab}`);
     if (target) target.classList.add("active");
     document.querySelectorAll(".nav-btn").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-tab") === tab);
+      b.classList.toggle("active", b.getAttribute("data-tab") === nextTab);
     });
-    if (tab === "ecosystem") {
+    if (nextTab === "ecosystem") {
       loadEcosystemStats();
       tryLiveApi();
       void loadMyApps();
     }
-    if (tab === "passport") void refreshMyPassport();
+    if (nextTab === "passport") void refreshMyPassport();
+  }
+
+  function restoreSavedActiveTabIfNoDeepLink(search = (typeof window !== "undefined" && window.location ? window.location.search : "")) {
+    const params = new URLSearchParams(search || "");
+    const tabParam = String(params.get("tab") || "").trim().toLowerCase();
+    const hasExplicitDeepLink = Boolean(
+      params.get("credential") ||
+      params.get("app") ||
+      params.get("verify") ||
+      params.get("connect") === "1" ||
+      params.get("connect") === "true" ||
+      VALID_TABS.has(tabParam)
+    );
+    if (hasExplicitDeepLink) return null;
+    const savedTab = readSavedActiveTab();
+    if (savedTab && savedTab !== state.activeTab) {
+      switchTab(savedTab, { skipPersist: true });
+      return savedTab;
+    }
+    return savedTab;
   }
 
   function getPublicShareOrigin() {
@@ -1179,11 +1221,34 @@
     ));
   }
 
+  function resolveCredentialDisplayHost(cred) {
+    if (!cred || typeof cred !== "object") return "";
+    const direct = resolveVerifiedAppDisplayHost(cred);
+    if (direct && /(^|\.)pinet\.com$/i.test(direct)) return direct;
+    const canon = normalizeDomainClient(cred.domain || "");
+    if (canon) {
+      const pools = [
+        ...(Array.isArray(state.myApps) ? state.myApps : []),
+        ...(Array.isArray(state.connectedApps) ? state.connectedApps : []),
+      ];
+      for (const app of pools) {
+        if (!app || typeof app !== "object") continue;
+        const appCanon = normalizeDomainClient(app.canonical_domain || app.canonicalDomain || app.domain || "");
+        if (appCanon && appCanon === canon) {
+          const host = resolveVerifiedAppDisplayHost(app);
+          if (host) return host;
+        }
+      }
+    }
+    return direct || canon || String(cred.domain || "").trim();
+  }
+
   function rescanSecureHttpsUrl(secureUrl) {
     const clean = String(secureUrl || "").trim();
     if (!clean) return;
     const input = document.getElementById("verifyInput");
     if (input) input.value = clean;
+    syncVerifyClearButton();
     if (state.verifyMode !== "app") setVerifyMode("app");
     void runVerifyLookup();
   }
@@ -2465,6 +2530,7 @@
       listEl.innerHTML = creds.map((c) => {
         const hasValidId = /^[A-Za-z0-9_-]{1,120}$/.test(c.id || "") && ["identity_verify", "credential_stamp"].includes(c.type) && /^[a-f0-9]{64}$/i.test(c.txid || "") && c.amount_pi > 0;
         const isDomainCert = c.type === "credential_stamp" && Boolean(c.domain);
+        const credDisplayHost = isDomainCert ? resolveCredentialDisplayHost(c) : "";
         const issuedRaw = c.issued_at || c.issuedAt || "";
         const scoreBadge = isDomainCert && c.trust_score !== null && c.trust_score !== undefined
           ? `<span class="pill ${Number(c.trust_score) >= 75 ? "pill-net" : "pill-warn"} ltr-num">${numberText(Number(c.trust_score))} / ${numberText(100)}</span>`
@@ -2476,7 +2542,7 @@
             <span class="pill pill-net">${escapeHtml(formatCredentialAmount(c))}</span>
           </div>
           ${issuedRaw ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("credentialDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(formatLocalDateTime(issuedRaw))}</span></div>` : ""}
-          ${isDomainCert ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(c.domain)}</span></div>` : ""}
+          ${isDomainCert ? `<div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(credDisplayHost)}</span></div>` : ""}
           ${scoreBadge ? `<div class="kv-row" style="padding:5px 0;"><span class="kv-key">${escapeHtml(t("credentialScoreLabel"))}</span><span class="kv-val">${scoreBadge}</span></div>` : ""}
           <div class="metric-label" style="margin-top:6px;">${escapeHtml(t("proofHashLabel"))}</div>
           <div class="mono">${escapeHtml((c.proof_hash || "").slice(0, 32))}...</div>
@@ -2829,6 +2895,23 @@
     updateVerifyPlaceholder();
   }
 
+  function syncVerifyClearButton() {
+    const input = document.getElementById("verifyInput");
+    const clearBtn = document.getElementById("btnClearVerifyInput");
+    if (!clearBtn) return;
+    const hasVal = Boolean(input && String(input.value || "").length > 0);
+    clearBtn.classList?.toggle("hidden", !hasVal);
+  }
+
+  function clearVerifyInput() {
+    const input = document.getElementById("verifyInput");
+    if (input) {
+      input.value = "";
+      if (typeof input.focus === "function") input.focus();
+    }
+    syncVerifyClearButton();
+  }
+
   function openNodeLookup() {
     switchTab("verify");
     setVerifyMode("node");
@@ -2836,6 +2919,7 @@
     state.publicCredential = null;
     state.verifyResult = null;
     document.getElementById("verifyInput").value = "";
+    syncVerifyClearButton();
     document.getElementById("verifyResultArea").innerHTML = "";
   }
 
@@ -2844,7 +2928,10 @@
     const q = String(overrideQuery !== undefined ? overrideQuery : input.value).trim();
     if (!q) return;
     state.publicCredential = null;
-    if (overrideQuery !== undefined) input.value = q;
+    if (overrideQuery !== undefined) {
+      input.value = q;
+      syncVerifyClearButton();
+    }
 
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
     const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q);
@@ -4411,9 +4498,17 @@
     });
 
     document.getElementById("btnRunVerify").addEventListener("click", () => runVerifyLookup());
-    document.getElementById("verifyInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runVerifyLookup();
-    });
+    const verifyInputEl = document.getElementById("verifyInput");
+    if (verifyInputEl) {
+      verifyInputEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") runVerifyLookup();
+      });
+      verifyInputEl.addEventListener("input", syncVerifyClearButton);
+    }
+    const clearVerifyBtn = document.getElementById("btnClearVerifyInput");
+    if (clearVerifyBtn) {
+      clearVerifyBtn.addEventListener("click", clearVerifyInput);
+    }
 
     document.querySelectorAll(".btn-quick-audit").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -4482,6 +4577,8 @@
   async function boot() {
     bindEvents();
     applyLanguage();
+    syncVerifyClearButton();
+    restoreSavedActiveTabIfNoDeepLink();
     await loadServerConfig();
     await initPiSdk();
     await restoreSavedSession();
@@ -4492,6 +4589,7 @@
     const verifyUser = params.get("verify");
     const appDomain = params.get("app");
     const connectDeep = params.get("connect");
+    const tabParam = String(params.get("tab") || "").trim().toLowerCase();
     if (credentialId) {
       void openPublicCredential(credentialId);
     } else if (appDomain) {
@@ -4505,6 +4603,8 @@
     } else if (verifyUser) {
       switchTab("verify");
       runVerifyLookup(verifyUser);
+    } else if (VALID_TABS.has(tabParam)) {
+      switchTab(tabParam);
     }
   }
 

@@ -248,7 +248,10 @@
 
         <p id="nodeVerifyHelp" class="muted-note hidden" data-i18n="nodeKeyHint">انسخ المفتاح العام من قسم العقدة في تطبيق باي للكمبيوتر.</p>
         <div class="search-row">
-          <input id="verifyInput" class="input-field" type="text" placeholder="أدخل اسم مستخدم باي" />
+          <div class="verify-input-wrap">
+            <input id="verifyInput" class="input-field verify-input-clearable" type="text" placeholder="أدخل اسم مستخدم باي" />
+            <button id="btnClearVerifyInput" class="verify-clear-btn hidden" type="button" aria-label="مسح حقل البحث" data-i18n-aria="btnClearSearchAria">✕</button>
+          </div>
           <button id="btnRunVerify" class="btn btn-primary btn-sm" type="button" data-i18n="btnSearch">فحص الآن</button>
         </div>
       </div>
@@ -568,7 +571,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.8.27-mainnet"></script>
+  <script src="/i18n.js?v=6.8.28-mainnet"></script>
   <script src="/qr.js?v=3.0.3"></script>
   <script src="/app.js?v=6.8.28-mainnet"></script>
 </body>

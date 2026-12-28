@@ -2941,7 +2941,116 @@ try {
   }
   console.log("PASS V6827-25: PiNet lookalike & empty-title detection (backend heuristics, zero false positives on legitimate PiNet apps, official 100/100 preserved, 8-language amber UI + one-tap official rescan) verified");
 
-  console.log("\nALL V6.8.27 UPGRADE, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6828-26: Public App Verification on-chain Blockchain Proof + Explorer CTA
+  // =========================================================================
+  {
+    const bpNow = new Date().toISOString();
+    const bpFuture = new Date(Date.now() + 86_400_000 * 60).toISOString();
+    const stampedTxTestnet = makeTx(8801);
+    const stampedProofHash = "c".repeat(64);
+    const stampedTxMainnet = makeTx(8802);
+
+    // Seed verified stamped app (with linked pinet_domain) + active on-chain Ecosystem certificate on pi-testnet
+    sqlite.prepare(`INSERT INTO connected_apps (
+      id, domain, pinet_domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verified_at, expires_at,
+      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+    ) VALUES (?, ?, ?, 'pi-testnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'verified', ?, ?, 1, 1, 1, 3, 100, ?, ?)`)
+      .run("app-bp-stamped", "stamped-demo.example.app", "stamped8801.pinet.com", "Stamped Demo", "https://stamped-demo.example.app", bpNow, bpFuture, bpNow, bpNow);
+
+    sqlite.prepare(`INSERT INTO credentials (
+      id, username, type, title, domain, trust_score, proof_hash, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
+    ) VALUES (?, 'PioneerAlpha', 'credential_stamp', 'Ecosystem Certificate', 'stamped8801.pinet.com', 100, ?, ?, 77420, 0.1, 'pay-bp-8801', 'pi-testnet', ?)`)
+      .run("cred-bp-8801", stampedProofHash, stampedTxTestnet, bpNow);
+
+    // Seed unstamped verified app (domain ownership verified only, NO on-chain credential_stamp)
+    sqlite.prepare(`INSERT INTO connected_apps (
+      id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verified_at, expires_at,
+      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+    ) VALUES (?, ?, 'pi-testnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'verified', ?, ?, 1, 1, 1, 3, 100, ?, ?)`)
+      .run("app-bp-unstamped", "unstamped-demo.example.app", "Unstamped Demo", "https://unstamped-demo.example.app", bpNow, bpFuture, bpNow, bpNow);
+
+    // 26a. Stamped verified app returns blockchain_proof (matched via linked pinet_domain alias) with Testnet explorer_url
+    const stampedRes = await req("/api/v1/apps/stamped-demo.example.app");
+    assert.equal(stampedRes.status, 200);
+    assert.equal(stampedRes.data.found, true);
+    const bpTest = stampedRes.data.app.blockchain_proof;
+    assert.ok(bpTest, "Stamped verified app must return blockchain_proof");
+    assert.equal(bpTest.confirmed, true);
+    assert.equal(bpTest.txid, stampedTxTestnet);
+    assert.equal(bpTest.ledger, 77420);
+    assert.equal(bpTest.proof_hash, stampedProofHash);
+    assert.equal(bpTest.explorer_url, `https://blockexplorer.minepi.com/testnet/transactions/${stampedTxTestnet}`);
+    assert.deepEqual(stampedRes.data.blockchain_proof, bpTest);
+
+    // Also accessible by linked *.pinet.com alias directly
+    const stampedAliasRes = await req("/api/v1/apps/stamped8801.pinet.com");
+    assert.equal(stampedAliasRes.status, 200);
+    assert.equal(stampedAliasRes.data.found, true);
+    assert.equal(stampedAliasRes.data.app.blockchain_proof?.txid, stampedTxTestnet);
+
+    // 26b. Mainnet environment returns Mainnet explorer_url (never testnet)
+    sqlite.prepare(`INSERT INTO connected_apps (
+      id, domain, network, app_name, app_url, owner_username, owner_pi_uid, status, verified_at, expires_at,
+      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
+    ) VALUES (?, ?, 'pi-mainnet', ?, ?, 'PioneerAlpha', 'uid-u1', 'verified', ?, ?, 1, 1, 1, 3, 100, ?, ?)`)
+      .run("app-bp-main", "mainnet-stamped.example.app", "Mainnet App", "https://mainnet-stamped.example.app", bpNow, bpFuture, bpNow, bpNow);
+    sqlite.prepare(`INSERT INTO credentials (
+      id, username, type, title, domain, trust_score, proof_hash, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
+    ) VALUES (?, 'PioneerAlpha', 'credential_stamp', 'Ecosystem Certificate', 'mainnet-stamped.example.app', 100, ?, ?, NULL, 0.01, 'pay-bp-8802', 'pi-mainnet', ?)`)
+      .run("cred-bp-8802", "d".repeat(64), stampedTxMainnet, bpNow);
+
+    const mainnetEnv = { ...env, PI_NETWORK: "mainnet" };
+    const mainAppRes = await worker.fetch(new Request("https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/apps/mainnet-stamped.example.app", {
+      headers: { "CF-Connecting-IP": "198.51.100.250" },
+    }), mainnetEnv);
+    assert.equal(mainAppRes.status, 200);
+    const mainAppJson = await mainAppRes.json();
+    assert.equal(mainAppJson.app.blockchain_proof.confirmed, true);
+    assert.equal(mainAppJson.app.blockchain_proof.txid, stampedTxMainnet);
+    assert.equal(mainAppJson.app.blockchain_proof.ledger, null, "Omitted ledger_number must serialize cleanly as null");
+    assert.equal(mainAppJson.app.blockchain_proof.explorer_url, `https://blockexplorer.minepi.com/mainnet/transactions/${stampedTxMainnet}`);
+
+    // 26c. Unstamped verified app returns blockchain_proof: null
+    const unstampedRes = await req("/api/v1/apps/unstamped-demo.example.app");
+    assert.equal(unstampedRes.status, 200);
+    assert.equal(unstampedRes.data.found, true);
+    assert.equal(unstampedRes.data.app.blockchain_proof, null, "Unstamped verified app must return blockchain_proof: null");
+    assert.equal(unstampedRes.data.blockchain_proof, null);
+
+    // 26d. Frontend renderPublicAppVerification: AR & EN stamped (with ledger, without ledger) vs unstamped (no Explorer button)
+    const bpUiAr = makeSandbox({ navLang: "ar-SA" });
+    bpUiAr.hooks.renderPublicAppVerification(stampedRes.data.app);
+    const arStampedHtml = bpUiAr.nodes.publicAppVerifyBody.innerHTML;
+    assert.ok(arStampedHtml.includes("public-app-proof-box"));
+    assert.ok(arStampedHtml.includes("إثبات البلوكتشين"));
+    assert.ok(arStampedHtml.includes("مؤكدة على السلسلة"));
+    assert.ok(arStampedHtml.includes("#77420"));
+    assert.ok(arStampedHtml.includes(stampedTxTestnet.slice(0, 18)));
+    assert.ok(arStampedHtml.includes(`href="https://blockexplorer.minepi.com/testnet/transactions/${stampedTxTestnet}"`));
+    assert.ok(arStampedHtml.includes('target="_blank" rel="noopener noreferrer"'));
+    assert.ok(arStampedHtml.includes("فتح في مستكشف باي ↗"));
+
+    // Mainnet stamped app with ledger: null -> omits ledger row while keeping Blockchain Proof + Mainnet Explorer CTA
+    bpUiAr.hooks.setLanguage("en");
+    bpUiAr.hooks.renderPublicAppVerification(mainAppJson.app);
+    const enMainHtml = bpUiAr.nodes.publicAppVerifyBody.innerHTML;
+    assert.ok(enMainHtml.includes("public-app-proof-box"));
+    assert.ok(enMainHtml.includes("Confirmed On-Chain"));
+    assert.ok(!enMainHtml.includes("Ledger Number"), "Null ledger must omit ledger row cleanly");
+    assert.ok(enMainHtml.includes(`href="https://blockexplorer.minepi.com/mainnet/transactions/${stampedTxMainnet}"`));
+    assert.ok(enMainHtml.includes("Open in Pi Block Explorer ↗"));
+
+    // Unstamped verified app -> renders NO Blockchain Proof box & NO Explorer button
+    bpUiAr.hooks.renderPublicAppVerification(unstampedRes.data.app);
+    const unstampedHtml = bpUiAr.nodes.publicAppVerifyBody.innerHTML;
+    assert.ok(!unstampedHtml.includes("public-app-proof-box"), "Unstamped app must NOT render Blockchain Proof box");
+    assert.ok(!unstampedHtml.includes("public-app-explorer-btn"), "Unstamped app must NOT render Explorer button");
+    assert.ok(!unstampedHtml.includes("blockexplorer.minepi.com"), "Unstamped app must NOT render fake explorer link");
+  }
+  console.log("PASS V6828-26: Public App Verification on-chain Blockchain Proof + network-matched Pi Block Explorer CTA (stamped canonical/PiNet, null ledger, unstamped null) verified");
+
+  console.log("\nALL V6.8.28 UPGRADE, PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

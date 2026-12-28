@@ -3943,6 +3943,26 @@
     const verifiedDate = formatLocalDateTime(app.verifiedAt);
     const expiresDate = formatLocalDateTime(app.expiresAt);
     const primaryHost = resolveVerifiedAppDisplayHost(app) || app.domain || "";
+    const bp = app.blockchain_proof || app.blockchainProof || null;
+    const bpTxid = bp && bp.txid ? String(bp.txid).trim() : "";
+    const bpExplorerUrl = bp && (bp.explorer_url || bp.explorerUrl)
+      ? String(bp.explorer_url || bp.explorerUrl).trim()
+      : "";
+    const bpLedgerRow = (bp && bp.ledger !== null && bp.ledger !== undefined && String(bp.ledger).trim() !== "")
+      ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">#${escapeHtml(String(bp.ledger))}</span></div>`
+      : "";
+    const bpExplorerBtn = bpExplorerUrl
+      ? `<a href="${escapeHtml(bpExplorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass public-app-explorer-btn">${escapeHtml(t("btnOpenExplorer"))}</a>`
+      : "";
+    const blockchainProofHtml = bpTxid
+      ? `<div class="public-app-proof-box">
+          <h3 class="section-title public-app-proof-title">${escapeHtml(t("blockchainProofTitle"))}</h3>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("statusLabel"))}</span><span class="kv-val">${escapeHtml(t("statusSuccess"))}</span></div>
+          ${bpLedgerRow}
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("txHashLabel"))}</span><span class="kv-val mono public-app-txhash" dir="ltr">${escapeHtml(bpTxid.slice(0, 18))}...</span></div>
+          ${bpExplorerBtn}
+        </div>`
+      : "";
     body.innerHTML = `
       <div class="eco-head" style="margin-bottom:8px;">
         <strong>${escapeHtml(formatDisplayAppName(app.domain, app.appName))}</strong>
@@ -3958,6 +3978,7 @@
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${mark(app.checks && app.checks.validationKeyOk)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${mark(app.checks && app.checks.piSdkOk)}</span></div>
+      ${blockchainProofHtml}
     `;
   }
 

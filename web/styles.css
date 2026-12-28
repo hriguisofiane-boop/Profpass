@@ -2444,6 +2444,36 @@ html, body {
   line-height: 1.5;
 }
 
+.public-app-proof-box {
+  margin-top: 14px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+}
+
+.public-app-proof-title {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+
+.public-app-txhash {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.public-app-explorer-btn {
+  display: inline-flex;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+  margin-top: 10px;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
 .owner-stamp-gate-note {
   margin-top: 10px;
   padding: 10px 12px;

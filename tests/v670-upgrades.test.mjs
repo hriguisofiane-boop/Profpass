@@ -2588,7 +2588,32 @@ try {
 
   console.log("PASS V6824-22: Official Pi domains over insecure http:// keep https:false & <100, return official_pi_insecure_http:true, show localized amber warning + one-tap https:// rescan");
 
-  console.log("\nALL V6.8.24 UPGRADE, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6825-23: Localized app URL placeholders across all 8 languages
+  // =========================================================================
+  const expectedAppPlaceholders = {
+    ar: "أدخل رابط التطبيق (https://...)",
+    en: "Enter app URL (https://...)",
+    fr: "Entrez l'URL de l'app (https://...)",
+    es: "Ingresa la URL de la app (https://...)",
+    zh: "输入应用链接 (https://...)",
+    ko: "앱 URL 입력 (https://...)",
+    vi: "Nhập URL ứng dụng (https://...)",
+    id: "Masukkan URL aplikasi (https://...)",
+  };
+  for (const [langCode, expectedPh] of Object.entries(expectedAppPlaceholders)) {
+    assert.equal(dicts[langCode].placeholderApp, expectedPh, `placeholderApp mismatch for ${langCode}`);
+    assert.equal(dicts[langCode].placeholderConnectUrl, expectedPh, `placeholderConnectUrl mismatch for ${langCode}`);
+    const phUi = makeSandbox({ navLang: langCode });
+    phUi.hooks.applyLanguage();
+    phUi.hooks.setVerifyMode("app");
+    assert.equal(phUi.nodes.verifyInput.placeholder, expectedPh, `Verify Tile #3 placeholder mismatch for ${langCode}`);
+    assert.equal(phUi.nodes.connectAppUrlInput.placeholder, expectedPh, `Ecosystem connectAppUrlInput placeholder mismatch for ${langCode}`);
+    assert.equal(phUi.nodes.connectAppUrlInput.dir, "auto", `Ecosystem connectAppUrlInput dir should be auto for ${langCode}`);
+  }
+  console.log("PASS V6825-23: App URL placeholders localized consistently across all 8 languages in both Ecosystem and Verify Tile #3");
+
+  console.log("\nALL V6.8.25 UPGRADE, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

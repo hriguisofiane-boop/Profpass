@@ -714,6 +714,11 @@
     document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
       el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
     });
+    const connectUrlInput = document.getElementById("connectAppUrlInput");
+    if (connectUrlInput) {
+      connectUrlInput.placeholder = t("placeholderConnectUrl");
+      connectUrlInput.dir = "auto";
+    }
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const k = el.getAttribute("data-i18n");
       if (k) el.textContent = t(k);

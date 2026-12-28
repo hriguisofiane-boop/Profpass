@@ -187,6 +187,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     btnVerifyPi: makeEl("btnVerifyPi"),
     btnRunVerify: makeEl("btnRunVerify"),
     verifyInput: makeEl("verifyInput"),
+    btnClearVerifyInput: makeEl("btnClearVerifyInput"),
     connectAppUrlInput: makeEl("connectAppUrlInput"),
     btnScanConnectApp: makeEl("btnScanConnectApp"),
     connectScanResult: makeEl("connectScanResult"),
@@ -256,11 +257,14 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
       setItem: (k, v) => { storage[k] = String(v); },
       removeItem: (k) => { delete storage[k]; },
     },
-    sessionStorage: {
-      getItem: () => null,
-      setItem() {},
-      removeItem() {},
-    },
+    sessionStorage: (() => {
+      const sStore = {};
+      return {
+        getItem: (k) => (k in sStore ? sStore[k] : null),
+        setItem: (k, v) => { sStore[k] = String(v); },
+        removeItem: (k) => { delete sStore[k]; },
+      };
+    })(),
     fetch: fetchImpl || (async (path, opts = {}) => worker.fetch(new Request(`https://proofpass-testnet.hriguisofiane.workers.dev${path}`, {
       method: opts.method || "GET",
       headers: { "CF-Connecting-IP": "198.51.100.200", ...(opts.headers || {}) },
@@ -279,7 +283,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -716,7 +720,7 @@ try {
     "btnRemovePendingApp", "confirmRemovePendingApp", "btnConfirmRemove", "btnCancelRemove", "toastPendingAppRemoved", "toastRemoveAppRejected",
     "btnManageApp", "btnHideApp",
     "officialPiInsecureBadge", "officialPiInsecureHttpNote", "btnScanSecureHttps",
-    "pinetLookalikeWarning", "btnScanOfficialDomain", "pinetTitleMissingNote",
+    "pinetLookalikeWarning", "btnScanOfficialDomain", "pinetTitleMissingNote", "btnClearSearchAria",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "shareAppPromoTemplate", "toastShareMessageCopied", "toastShareLinkCopied",
     "autoSwitchApp", "autoSwitchPioneer",
@@ -3050,7 +3054,99 @@ try {
   }
   console.log("PASS V6828-26: Public App Verification on-chain Blockchain Proof + network-matched Pi Block Explorer CTA (stamped canonical/PiNet, null ledger, unstamped null) verified");
 
-  console.log("\nALL V6.8.28 UPGRADE, PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6828-27: UX Polish — PiNet-first Passport certs, sessionStorage tab restore & Verify clear button
+  // =========================================================================
+  {
+    // 27a. Backend /api/v1/me/passport attaches linked pinet_domain to stamped credentials while keeping canonical domain intact
+    const meWithAlias = await req("/api/v1/me/passport", { token: token1 });
+    assert.equal(meWithAlias.status, 200);
+    const stampedCred = meWithAlias.data.passport.credentials.find((c) => c.id === "cred-bp-8801");
+    assert.ok(stampedCred, "Expected cred-bp-8801 in PioneerAlpha passport");
+    assert.equal(stampedCred.pinetDomain, "stamped8801.pinet.com");
+
+    // Seed a credential stored with canonical worker domain whose app has a linked pinet_domain
+    const polNow = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO credentials (
+      id, username, type, title, domain, trust_score, proof_hash, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at
+    ) VALUES (?, 'PioneerAlpha', 'credential_stamp', 'Ecosystem Certificate', 'stamped-demo.example.app', 100, ?, ?, 77421, 0.1, 'pay-bp-8809', 'pi-testnet', ?)`)
+      .run("cred-bp-canon", "e".repeat(64), makeTx(8809), polNow);
+
+    const meCanon = await req("/api/v1/me/passport", { token: token1 });
+    const canonCred = meCanon.data.passport.credentials.find((c) => c.id === "cred-bp-canon");
+    assert.equal(canonCred.domain, "stamped-demo.example.app", "Canonical domain must remain unchanged");
+    assert.equal(canonCred.pinetDomain, "stamped8801.pinet.com", "Backend must attach linked pinet_domain");
+
+    // Frontend #ppCredList renders linked *.pinet.com host (and falls back to canonical domain when unlinked), keeping data-refresh-cert-domain canonical
+    const polSb = makeSandbox({ navLang: "ar-SA" });
+    polSb.hooks.state.authenticated = true;
+    polSb.hooks.state.passport = {
+      username: "PioneerAlpha",
+      passportId: "PP-0001-PI",
+      verified: true,
+      trustScore: 95,
+      credentials: [
+        {
+          id: "cred-ln-1",
+          type: "credential_stamp",
+          title: "Ecosystem Certificate",
+          domain: "live-now-mainnet.hriguisofiane.workers.dev",
+          pinetDomain: "livenow2769.pinet.com",
+          trust_score: 100,
+          proof_hash: "f".repeat(64),
+          txid: makeTx(9001),
+          amount_pi: 0.01,
+          issued_at: polNow,
+        },
+        {
+          id: "cred-zd-1",
+          type: "credential_stamp",
+          title: "Ecosystem Certificate",
+          domain: "zonedash-testnet.pages.dev",
+          trust_score: 100,
+          proof_hash: "a".repeat(64),
+          txid: makeTx(9002),
+          amount_pi: 0.1,
+          issued_at: polNow,
+        },
+      ],
+    };
+    polSb.hooks.renderPassport();
+    const credHtml = polSb.nodes.ppCredList.innerHTML;
+    assert.ok(credHtml.includes('<span class="mono cred-domain-val" dir="ltr">livenow2769.pinet.com</span>'), "Passport cert card must prefer linked *.pinet.com host");
+    assert.ok(credHtml.includes('data-refresh-cert-domain="live-now-mainnet.hriguisofiane.workers.dev"'), "Underlying canonical domain must remain unchanged for refresh action");
+    assert.ok(credHtml.includes('<span class="mono cred-domain-val" dir="ltr">zonedash-testnet.pages.dev</span>'), "Passport cert card must fall back to canonical domain when no PiNet host exists");
+
+    // 27b. sessionStorage active tab persistence & restoration (respecting deep links)
+    polSb.hooks.switchTab("verify");
+    assert.equal(polSb.sb.sessionStorage.getItem("proofpass_active_tab_v1"), "verify");
+    polSb.hooks.switchTab("ecosystem");
+    assert.equal(polSb.sb.sessionStorage.getItem("proofpass_active_tab_v1"), "ecosystem");
+    polSb.hooks.state.activeTab = "passport";
+    assert.equal(polSb.hooks.restoreSavedActiveTabIfNoDeepLink(""), "ecosystem", "Reload without deep-link must restore saved tab");
+    assert.equal(polSb.hooks.state.activeTab, "ecosystem");
+    polSb.hooks.state.activeTab = "passport";
+    assert.equal(polSb.hooks.restoreSavedActiveTabIfNoDeepLink("?verify=Pepe08087"), null, "Explicit ?verify deep-link must NOT be overridden by saved tab");
+    assert.equal(polSb.hooks.state.activeTab, "passport");
+
+    // 27c. Verify search input inline clear button visibility & click behavior
+    let focused = false;
+    polSb.nodes.verifyInput.focus = () => { focused = true; };
+    polSb.nodes.verifyInput.value = "";
+    polSb.hooks.syncVerifyClearButton();
+    assert.equal(polSb.nodes.btnClearVerifyInput.classList.contains("hidden"), true, "Clear button must stay hidden when input is empty");
+    polSb.nodes.verifyInput.value = "https://livenow2769.pinet.com";
+    polSb.hooks.syncVerifyClearButton();
+    assert.equal(polSb.nodes.btnClearVerifyInput.classList.contains("hidden"), false, "Clear button must appear when input is non-empty");
+    polSb.hooks.clearVerifyInput();
+    assert.equal(polSb.nodes.verifyInput.value, "", "Clicking clear must empty #verifyInput");
+    assert.equal(focused, true, "Clicking clear must focus #verifyInput");
+    assert.equal(polSb.nodes.btnClearVerifyInput.classList.contains("hidden"), true, "Clear button must hide again after clearing");
+    assert.ok(indexHtml.includes('id="btnClearVerifyInput"'), "web/index.html must include #btnClearVerifyInput");
+  }
+  console.log("PASS V6828-27: UX Polish — PiNet-first Passport cert cards, sessionStorage tab restoration & Verify inline clear button verified");
+
+  console.log("\nALL V6.8.28 UPGRADE, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

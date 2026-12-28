@@ -639,6 +639,28 @@ async function formatPassportRow(row, credentials = [], env = null) {
   const verified = Boolean(row.verified);
   const txid = row.txid || null;
   const formattedCreds = (credentials || []).map(formatCredentialRow);
+  const credAliasCache = new Map();
+  for (const cred of formattedCreds) {
+    if (cred.type !== "credential_stamp" || !cred.domain) continue;
+    const key = normalizeCertDomain(cred.domain);
+    if (!key) continue;
+    let pinetDom = null;
+    if (credAliasCache.has(key)) {
+      pinetDom = credAliasCache.get(key);
+    } else {
+      try {
+        const aliasInfo = await resolveDomainAliasGroup(env, key, cfg.network);
+        pinetDom = aliasInfo?.pinetDomain || null;
+      } catch (_) {
+        pinetDom = null;
+      }
+      credAliasCache.set(key, pinetDom);
+    }
+    if (pinetDom) {
+      cred.pinet_domain = pinetDom;
+      cred.pinetDomain = pinetDom;
+    }
+  }
   const passportCred = formattedCreds.find((c) => {
     const hasDomain = Boolean(String(c.domain || "").trim());
     return c.proof_hash && (c.type === "identity_verify" || (!hasDomain && c.type !== "credential_stamp"));

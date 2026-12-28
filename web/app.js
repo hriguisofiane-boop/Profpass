@@ -1098,6 +1098,71 @@
     return out;
   }
 
+  function formatVerifiedAppShareTitle(item) {
+    const app = item?.app || item;
+    const raw = String(app?.appName || app?.app_name || app?.name || "").trim();
+    const fallback = item?.shortName || normalizeDomainClient(app?.domain || app?.appUrl || app?.app_url || "") || "Pi App";
+    const source = raw || fallback;
+    const base = source.split(/\s*(?:[—–|]|\s+-\s+|-\s+|\s+-)\s*/)[0].trim() || source;
+    if (base.length <= 48) return base;
+    return `${base.slice(0, 47).trimEnd()}…`;
+  }
+
+  function buildPassportCardSharePayload(passportData, options = {}) {
+    const p = passportData || state.passportCardModalContext?.passportData || state.passport || {};
+    const username = String(p.username || "").replace(/^@+/, "").trim();
+    const verifyUrl = getVerifyUrl(username || "Pioneer");
+    const verifiedApps = getUserVerifiedAppsForCard(p);
+    let featuredApp = options?.featuredApp || null;
+
+    if (!featuredApp && verifiedApps.length > 0) {
+      const requestedDomain = normalizeDomainClient(
+        options?.selectedAppDomain ?? state.passportCardSelectedAppDomain ?? ""
+      );
+      if (requestedDomain) {
+        featuredApp = verifiedApps.find(
+          (item) => item.domain === requestedDomain || item.displayHost === requestedDomain
+        ) || null;
+      }
+      if (!featuredApp && Number.isInteger(options?.selectedAppIndex) && verifiedApps[options.selectedAppIndex]) {
+        featuredApp = verifiedApps[options.selectedAppIndex];
+      }
+      if (!featuredApp) featuredApp = verifiedApps[0];
+    }
+
+    if (featuredApp) {
+      const displayHost = featuredApp.displayHost || resolveVerifiedAppDisplayHost(featuredApp.app || featuredApp) || featuredApp.domain || "";
+      if (displayHost) {
+        const appName = formatVerifiedAppShareTitle(featuredApp);
+        const appUrl = `https://${displayHost}`;
+        const fullText = String(t("shareAppPromoTemplate"))
+          .replace("{appName}", appName)
+          .replace("{appUrl}", appUrl)
+          .replace("{verifyUrl}", verifyUrl);
+        return {
+          hasAppPromo: true,
+          appName,
+          appUrl,
+          verifyUrl,
+          shareText: fullText,
+          fullText,
+          featuredApp,
+        };
+      }
+    }
+
+    const shareText = `${t("sharePassportText")} (@${username || "Pioneer"})`;
+    return {
+      hasAppPromo: false,
+      appName: null,
+      appUrl: null,
+      verifyUrl,
+      shareText,
+      fullText: `${shareText}\n${verifyUrl}`,
+      featuredApp: null,
+    };
+  }
+
   function userHasVerifiedOwnershipOfApp(domainOrAliases) {
     if (!state.authenticated) return false;
     const aliases = collectAppDomainAliases(domainOrAliases);
@@ -1865,6 +1930,49 @@
     return nextCard;
   }
 
+  async function sharePassportCardLink(options = {}) {
+    const ctx = state.passportCardModalContext;
+    const passportData = options?.passportData || ctx?.passportData || state.passport;
+    if ((!state.authenticated && !options?.passportData) || !passportData?.username) {
+      showToast(t("toastSignInFirst"), 3200);
+      return { ok: false, reason: "unauthenticated" };
+    }
+    const payload = buildPassportCardSharePayload(passportData, {
+      selectedAppDomain: options?.selectedAppDomain ?? state.passportCardSelectedAppDomain,
+      featuredApp: options?.featuredApp ?? null,
+    });
+
+    if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
+      try {
+        window.Pi.openShareDialog(t("brandName"), payload.fullText);
+        return { ok: true, via: "pi_share", payload };
+      } catch (_) {}
+    }
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        const shareData = payload.hasAppPromo
+          ? { title: t("brandName"), text: payload.fullText }
+          : { title: t("brandName"), text: payload.shareText, url: payload.verifyUrl };
+        await navigator.share(shareData);
+        return { ok: true, via: "web_share", payload };
+      } catch (err) {
+        if (err && err.name === "AbortError") {
+          return { ok: false, aborted: true, payload };
+        }
+      }
+    }
+
+    const copyToast = payload.hasAppPromo ? t("toastShareMessageCopied") : t("toastShareLinkCopied");
+    const copyRes = await copyText(payload.fullText, copyToast);
+    return {
+      ok: copyRes.ok,
+      manual: copyRes.manual,
+      via: copyRes.ok ? "clipboard" : "manual_copy",
+      payload,
+    };
+  }
+
   function openPassportCardPreviewModal(cardResult, onShareLinkFallback, passportData) {
     const modal = document.getElementById("passportCardModal");
     const shareLinkBtn = document.getElementById("btnSharePassportLinkFallback");
@@ -1881,10 +1989,14 @@
     };
     applyPassportCardPreview(cardResult);
     renderPassportCardAppSelector(verifiedApps, activeDomain);
-    if (shareLinkBtn && typeof onShareLinkFallback === "function") {
+    if (shareLinkBtn) {
       shareLinkBtn.onclick = () => {
         if (modal && modal.classList) modal.classList.add("hidden");
-        onShareLinkFallback();
+        if (typeof onShareLinkFallback === "function") {
+          onShareLinkFallback();
+        } else {
+          void sharePassportCardLink();
+        }
       };
     }
     if (modal && modal.classList) modal.classList.remove("hidden");
@@ -3233,7 +3345,7 @@
     showToast(t("toastCopyManual"), 4200);
   }
 
-  async function copyText(text) {
+  async function copyText(text, successMessage) {
     const value = String(text || "");
     if (!value) return { ok: false, manual: false };
     const box = document.getElementById("manualCopyBox");
@@ -3241,7 +3353,7 @@
       try {
         await navigator.clipboard.writeText(value);
         if (box && box.classList) box.classList.add("hidden");
-        showToast(t("toastCopied"), 2600);
+        showToast(successMessage || t("toastCopied"), 2800);
         return { ok: true, manual: false };
       } catch (_) {
         showManualCopyFallback(value);
@@ -4168,31 +4280,7 @@
     }
 
     async function sharePassportLinkOnly() {
-      if (!state.authenticated || !state.passport.username) {
-        showToast(t("toastSignInFirst"), 3200);
-        return;
-      }
-      const shareUrl = getVerifyUrl(state.passport.username);
-      const shareText = `${t("sharePassportText")} (@${state.passport.username})`;
-      if (typeof window.Pi !== "undefined" && typeof window.Pi.openShareDialog === "function") {
-        try {
-          window.Pi.openShareDialog(t("brandName"), `${shareText}\n${shareUrl}`);
-          return;
-        } catch (_) {}
-      }
-      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
-        try {
-          await navigator.share({
-            title: t("brandName"),
-            text: shareText,
-            url: shareUrl,
-          });
-          return;
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-        }
-      }
-      openQuickShareSheet(shareText, shareUrl);
+      return sharePassportCardLink();
     }
 
     const shareBtn = document.getElementById("btnSharePassport");
@@ -4209,7 +4297,8 @@
             try { await loadMyApps(); } catch (_) {}
           }
           const card = await generatePassportCardPng(state.passport);
-          const shareText = `${t("sharePassportText")} (@${state.passport.username})\n${card.shareUrl}`;
+          const sharePayload = buildPassportCardSharePayload(state.passport, { featuredApp: card.featuredApp });
+          const shareText = sharePayload.fullText;
           const shouldOpenSelectorModal = Array.isArray(card.verifiedApps) && card.verifiedApps.length >= 2;
           const canSharePngFile = Boolean(
             !shouldOpenSelectorModal &&
@@ -4231,7 +4320,7 @@
               if (err && err.name === "AbortError") return;
             }
           }
-          openPassportCardPreviewModal(card, () => { void sharePassportLinkOnly(); }, state.passport);
+          openPassportCardPreviewModal(card, () => { void sharePassportCardLink(); }, state.passport);
         } catch (_) {
           await sharePassportLinkOnly();
         } finally {

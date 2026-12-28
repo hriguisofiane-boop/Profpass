@@ -1920,6 +1920,88 @@ function getOfficialPinetAppName(hostname) {
   return OFFICIAL_PINET_APPS[h];
 }
 
+const OFFICIAL_PINET_LABELS = Object.freeze(
+  Object.keys(OFFICIAL_PINET_APPS).map((host) => ({
+    label: host.slice(0, -".pinet.com".length),
+    host,
+  }))
+);
+
+function damerauLevenshteinDistance(a, b) {
+  const s = String(a || "");
+  const t = String(b || "");
+  const m = s.length;
+  const n = t.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (Math.abs(m - n) > 2) return Math.abs(m - n);
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+      if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[m][n];
+}
+
+function detectOfficialPinetLookalike(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h || !h.endsWith(".pinet.com") || getOfficialPinetAppName(h)) return null;
+  const sub = h.slice(0, -".pinet.com".length);
+  if (!sub || sub.includes(".")) return null;
+
+  const SHORT_SAFE_PREFIX_RE = /^(?:pi|my|the|app|new|get|pro|vip|real|official|verify|free|\d+)[-_]?$/;
+  for (const { label, host } of OFFICIAL_PINET_LABELS) {
+    if (sub === label) return null;
+    if (sub.startsWith(label)) {
+      const tail = sub.slice(label.length);
+      if (label.length >= 5 || label === "kyc") {
+        if (tail.length >= 1) return host;
+      } else if (/^(?:[-_\d]|[a-z]{1,2}$)/.test(tail)) {
+        return host;
+      }
+    }
+    if (sub.endsWith(label)) {
+      const head = sub.slice(0, -label.length);
+      if (label.length >= 5) {
+        if (head.length >= 1) return host;
+      } else if (/[-_\d]$/.test(head) || SHORT_SAFE_PREFIX_RE.test(head)) {
+        return host;
+      }
+    }
+  }
+
+  for (const { label, host } of OFFICIAL_PINET_LABELS) {
+    if (label.length < 4) continue;
+    if (damerauLevenshteinDistance(sub, label) <= 1) return host;
+  }
+
+  return null;
+}
+
+function isPinetTitleMissing(hostname, extractedTitle, resolvedAppName) {
+  const hostLower = String(hostname || "").trim().toLowerCase();
+  const subLower = hostLower.endsWith(".pinet.com")
+    ? hostLower.slice(0, -".pinet.com".length)
+    : hostLower;
+  const candidate = String(extractedTitle || "").trim().toLowerCase();
+  const effective = String(resolvedAppName || "").trim().toLowerCase();
+  const val = candidate || effective;
+  if (!val) return true;
+  if (val === hostLower || (subLower && val === subLower)) return true;
+  return false;
+}
+
 function isOfficialPiCoreDomain(hostname) {
   const h = String(hostname || "").trim().toLowerCase();
   if (!h) return false;
@@ -2091,6 +2173,7 @@ async function runAppAudit(rawUrlInput, env) {
   let piSdkOk = false;
   let validationKeyOk = false;
   let appName = registryHit ? registryHit.appName : (officialPinetName || parsed.hostname);
+  let extractedHtmlTitle = "";
   let securityHeadersOk = false;
   let fetchedHtmlText = "";
   let fetchedHtmlFinalUrl = "";
@@ -2127,6 +2210,7 @@ async function runAppAudit(rawUrlInput, env) {
       if (titleMatch && titleMatch[1] && !/just a moment|attention required|pinet/i.test(titleMatch[1])) {
         const cleanedTitle = decodeHtmlEntities(titleMatch[1]).slice(0, 100).trim();
         const isGeneric = /^(pi network|loading|home|index|welcome|403|404|error|untitled)$/i.test(cleanedTitle);
+        if (cleanedTitle && !isGeneric) extractedHtmlTitle = cleanedTitle;
         if (cleanedTitle && !(officialPinetName && isGeneric)) appName = cleanedTitle;
       }
       securityHeadersOk = reachable;
@@ -2252,6 +2336,8 @@ async function runAppAudit(rawUrlInput, env) {
     !(validationKeyOk && piSdkOk)
   );
   const pinetHint = pinetWrapperLimited;
+  const pinetLookalikeOfficial = pinetWrapperLimited ? detectOfficialPinetLookalike(host) : null;
+  const pinetTitleMissing = pinetWrapperLimited ? isPinetTitleMissing(host, extractedHtmlTitle, appName) : false;
   if (pinetWrapperLimited && phishing.phishingRisk === "none") status = "PiNet Gateway (Limited Scan)";
 
   const aliasInfo = await resolveDomainAliasGroup(env, host, cfg.network);
@@ -2286,6 +2372,10 @@ async function runAppAudit(rawUrlInput, env) {
     trust_score: trustScore,
     pinetHint,
     pinetWrapperLimited,
+    pinet_lookalike_official: pinetLookalikeOfficial,
+    pinetLookalikeOfficial,
+    pinet_title_missing: pinetTitleMissing,
+    pinetTitleMissing,
     phishingRisk: phishing.phishingRisk,
     phishingReasons: phishing.phishingReasons,
     isOfficialPiDomain: phishing.isOfficialPiDomain,

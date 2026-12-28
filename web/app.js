@@ -3240,6 +3240,27 @@
     const linkedOwnerHtml = a.linkedOwner
       ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("auditLinkedOwner"))}</span><span class="kv-val mono" dir="ltr">@${escapeHtml(String(a.linkedOwner).replace(/^@+/, ""))}</span></div>`
       : "";
+    const pinetLookalikeOfficial = isPinetLimited
+      ? String(a.pinet_lookalike_official || data.pinet_lookalike_official || a.pinetLookalikeOfficial || "").trim().toLowerCase()
+      : "";
+    const pinetTitleMissing = Boolean(
+      isPinetLimited && (a.pinet_title_missing || data.pinet_title_missing || a.pinetTitleMissing)
+    );
+    const pinetLookalikeTextHtml = pinetLookalikeOfficial
+      ? escapeHtml(String(t("pinetLookalikeWarning"))).replace(
+        "{official}",
+        `<bdi class="mono" dir="ltr">${escapeHtml(pinetLookalikeOfficial)}</bdi>`
+      )
+      : "";
+    const pinetLookalikeHtml = pinetLookalikeOfficial
+      ? `<div class="pinet-lookalike-box">
+          <p class="pinet-lookalike-text">⚠ ${pinetLookalikeTextHtml}</p>
+          <button class="btn btn-primary btn-sm pinet-lookalike-rescan-btn" type="button" data-rescan-official-url="${escapeHtml(`https://${pinetLookalikeOfficial}`)}">${escapeHtml(t("btnScanOfficialDomain"))}</button>
+        </div>`
+      : "";
+    const pinetTitleMissingHtml = pinetTitleMissing
+      ? `<div class="pinet-title-missing-note">ℹ ${escapeHtml(t("pinetTitleMissingNote"))}</div>`
+      : "";
     const pinetNoticeHtml = isPinetLimited
       ? `<div class="pinet-hint-box" style="margin-top:12px;">⚠ ${escapeHtml(t("pinetVisitorHintMsg"))}</div>`
       : (a.pinetSelfDeclared
@@ -3287,6 +3308,8 @@
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkValidation"))}</span><span class="kv-val">${pinetCheckVal(a.validationKeyOk)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkPiSdk"))}</span><span class="kv-val">${pinetCheckVal(a.piSdkOk)}</span></div>
+        ${pinetLookalikeHtml}
+        ${pinetTitleMissingHtml}
         ${pinetNoticeHtml}
         ${externalSiteNoteHtml}
         ${certActionHtml}
@@ -3992,6 +4015,11 @@
       const rescanSecureBtn = event.target.closest?.("[data-rescan-secure-url]");
       if (rescanSecureBtn) {
         rescanSecureHttpsUrl(rescanSecureBtn.getAttribute("data-rescan-secure-url") || "");
+        return;
+      }
+      const rescanOfficialBtn = event.target.closest?.("[data-rescan-official-url]");
+      if (rescanOfficialBtn) {
+        rescanSecureHttpsUrl(rescanOfficialBtn.getAttribute("data-rescan-official-url") || "");
         return;
       }
       const verifyOwnerBtn = event.target.closest?.("[data-verify-ownership-url]");

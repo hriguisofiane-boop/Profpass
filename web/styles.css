@@ -2410,6 +2410,40 @@ html, body {
   margin-top: 10px;
 }
 
+.pinet-lookalike-box {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  color: #fde68a;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pinet-lookalike-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pinet-lookalike-rescan-btn {
+  width: 100%;
+}
+
+.pinet-title-missing-note {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
 .owner-stamp-gate-note {
   margin-top: 10px;
   padding: 10px 12px;

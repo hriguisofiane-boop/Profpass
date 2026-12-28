@@ -3457,6 +3457,61 @@ async function handleListConnectedApps(env, rlHeaders) {
   return jsonResponse({ ok: true, network: cfg.network, apps }, 200, rlHeaders);
 }
 
+async function findPublicAppBlockchainProof(env, appRow, cfg) {
+  if (!hasValidDb(env) || !appRow || !appRow.domain) return null;
+  const aliasInfo = await resolveDomainAliasGroup(env, appRow.domain, cfg.network);
+  const aliasSet = new Set(aliasInfo.aliases);
+  const canonicalNorm = normalizeCertDomain(appRow.domain);
+  if (canonicalNorm) aliasSet.add(canonicalNorm);
+  const pinetNorm = normalizeCertDomain(appRow.pinet_domain || "");
+  if (pinetNorm) aliasSet.add(pinetNorm);
+  if (aliasSet.size === 0) return null;
+
+  const aliasList = Array.from(aliasSet);
+  const placeholders = aliasList.map(() => "?").join(", ");
+  const ownerUsername = String(appRow.owner_username || "").trim().toLowerCase();
+
+  const res = await env.DB.prepare(`
+    SELECT id, username, domain, proof_hash, txid, ledger_number, payment_network, issued_at
+    FROM credentials
+    WHERE type = 'credential_stamp'
+      AND LOWER(TRIM(domain)) IN (${placeholders})
+      AND txid IS NOT NULL
+      AND TRIM(txid) != ''
+      AND (payment_network = ? OR payment_network IS NULL OR payment_network = '')
+    ORDER BY issued_at DESC
+    LIMIT 20
+  `).bind(...aliasList, cfg.network).all();
+
+  const rows = (res && Array.isArray(res.results) ? res.results : []).filter((c) => {
+    const tx = String(c.txid || "").trim();
+    if (!/^[a-f0-9]{64}$/i.test(tx)) return false;
+    if (c.payment_network && c.payment_network !== cfg.network) return false;
+    return true;
+  });
+  if (!rows.length) return null;
+
+  const chosen = (ownerUsername
+    ? rows.find((c) => String(c.username || "").toLowerCase() === ownerUsername)
+    : null) || rows[0];
+
+  const txid = String(chosen.txid).trim();
+  const rawLedger = chosen.ledger_number;
+  const ledger = (rawLedger !== undefined && rawLedger !== null && Number.isFinite(Number(rawLedger)) && Number(rawLedger) > 0)
+    ? Number(rawLedger)
+    : null;
+  const proofHash = chosen.proof_hash ? String(chosen.proof_hash).trim() : null;
+  const explorerUrl = `${cfg.explorerBase}/transactions/${txid}`;
+
+  return {
+    confirmed: true,
+    txid,
+    ledger,
+    proof_hash: proofHash,
+    explorer_url: explorerUrl,
+  };
+}
+
 async function handleGetConnectedApp(rawDomain, env, rlHeaders) {
   const norm = normalizePublicHttpsUrl(rawDomain);
   if (!norm.ok) {
@@ -3467,9 +3522,14 @@ async function handleGetConnectedApp(rawDomain, env, rlHeaders) {
     return jsonResponse({ ok: false, found: false, error: "Database unavailable." }, 503, rlHeaders);
   }
   await ensureSchema(env);
-  const row = await env.DB.prepare(
+  let row = await env.DB.prepare(
     "SELECT * FROM connected_apps WHERE domain = ? AND network = ?"
   ).bind(norm.domain, cfg.network).first();
+  if (!row && /(^|\.)pinet\.com$/i.test(norm.domain)) {
+    row = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE pinet_domain = ? AND network = ? AND status = 'verified'"
+    ).bind(norm.domain, cfg.network).first();
+  }
   if (!row) {
     return jsonResponse({
       ok: true,
@@ -3479,10 +3539,19 @@ async function handleGetConnectedApp(rawDomain, env, rlHeaders) {
       status: "unregistered",
     }, 200, rlHeaders);
   }
+  const formatted = formatConnectedAppRow(row, env);
+  const blockchainProof = formatted.status === "verified"
+    ? await findPublicAppBlockchainProof(env, row, cfg)
+    : null;
   return jsonResponse({
     ok: true,
     found: true,
-    app: formatConnectedAppRow(row, env),
+    app: {
+      ...formatted,
+      blockchain_proof: blockchainProof,
+      blockchainProof,
+    },
+    blockchain_proof: blockchainProof,
   }, 200, rlHeaders);
 }
 

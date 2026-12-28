@@ -553,7 +553,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.24-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.8\.(?:2[4-9]|[3-9]\d)-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -716,6 +716,7 @@ try {
     "btnRemovePendingApp", "confirmRemovePendingApp", "btnConfirmRemove", "btnCancelRemove", "toastPendingAppRemoved", "toastRemoveAppRejected",
     "btnManageApp", "btnHideApp",
     "officialPiInsecureBadge", "officialPiInsecureHttpNote", "btnScanSecureHttps",
+    "pinetLookalikeWarning", "btnScanOfficialDomain", "pinetTitleMissingNote",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "shareAppPromoTemplate", "toastShareMessageCopied", "toastShareLinkCopied",
     "autoSwitchApp", "autoSwitchPioneer",
@@ -2788,7 +2789,159 @@ try {
   }
   console.log("PASS V6826-24: Dynamic app-aware Share Link inside #passportCardModal (0 apps preserved, 2+ app pill switching, pinet.com preference, 8 languages, Web Share + clipboard toast) verified");
 
-  console.log("\nALL V6.8.26 UPGRADE, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6827-25: PiNet lookalike & empty-title detection (backend + 8-language UI)
+  // =========================================================================
+  {
+    // Seed mock HTML responses for lookalike, mistyped, legitimate third-party, and official PiNet apps
+    appFixtures.set("ecosysteme.pinet.com", {
+      title: "PiNet",
+      hasValidationKey: false,
+      hasPiSdk: false,
+      customHtml: "<!doctype html><html><head><title>ecosysteme.pinet.com</title></head><body>ok</body></html>",
+    });
+    appFixtures.set("ecosystem1.pinet.com", {
+      title: "",
+      hasValidationKey: false,
+      hasPiSdk: false,
+      customHtml: "<!doctype html><html><head><title></title></head><body>ok</body></html>",
+    });
+    appFixtures.set("walet.pinet.com", {
+      title: "walet",
+      hasValidationKey: false,
+      hasPiSdk: false,
+      customHtml: "<!doctype html><html><head><title>walet</title></head><body>ok</body></html>",
+    });
+    appFixtures.set("ecosytem.pinet.com", { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("firesde.pinet.com", { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("brainstrom.pinet.com", { title: "PiNet", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("wallet2026.pinet.com", { title: "Wallet 2026", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("kyc123.pinet.com", { title: "KYC Helper", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("mywallet.pinet.com", { title: "My Wallet", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("official-wallet.pinet.com", { title: "Official Wallet", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("laqtamasr9431.pinet.com", { title: "Laqta Masr — Pi Marketplace", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("livenow2769.pinet.com", { title: "LIVE NOW — Pi Live TV", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("jasmine.pinet.com", { title: "Jasmine Store", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("minecraft2769.pinet.com", { title: "Craft World", hasValidationKey: false, hasPiSdk: false });
+    appFixtures.set("ecosystem.pinet.com", { title: "Pi Ecosystem", hasValidationKey: false, hasPiSdk: false });
+
+    // 25a. ecosysteme.pinet.com & ecosystem1.pinet.com -> limited scan, lookalike=ecosystem.pinet.com, title missing, not 100, not 0 phishing
+    for (const badHost of ["ecosysteme.pinet.com", "ecosystem1.pinet.com"]) {
+      const res = await req("/api/v1/audit-app", { body: { url: `https://${badHost}` } });
+      assert.equal(res.status, 200);
+      assert.equal(res.data.pinetWrapperLimited, true, `${badHost} must stay on PiNet limited scan`);
+      assert.equal(res.data.official_pi_domain, false, `${badHost} must NOT be official_pi_domain`);
+      assert.equal(res.data.phishingRisk, "none", `${badHost} must NOT be flagged as 0/100 phishing`);
+      assert.ok(res.data.trustScore > 0 && res.data.trustScore < 100, `${badHost} must be neither 0/100 nor 100/100 (got ${res.data.trustScore})`);
+      assert.equal(res.data.pinet_lookalike_official, "ecosystem.pinet.com", `${badHost} must match ecosystem.pinet.com`);
+      assert.equal(res.data.pinetLookalikeOfficial, "ecosystem.pinet.com");
+      assert.equal(res.data.pinet_title_missing, true, `${badHost} must flag pinet_title_missing: true`);
+      assert.equal(res.data.pinetTitleMissing, true);
+    }
+
+    // 25b. Levenshtein/transposition & prefix/suffix lookalikes match their official PiNet domain
+    const lookalikePairs = [
+      ["walet.pinet.com", "wallet.pinet.com", true],
+      ["ecosytem.pinet.com", "ecosystem.pinet.com", true],
+      ["firesde.pinet.com", "fireside.pinet.com", true],
+      ["brainstrom.pinet.com", "brainstorm.pinet.com", true],
+      ["wallet2026.pinet.com", "wallet.pinet.com", false],
+      ["kyc123.pinet.com", "kyc.pinet.com", false],
+      ["mywallet.pinet.com", "wallet.pinet.com", false],
+      ["official-wallet.pinet.com", "wallet.pinet.com", false],
+    ];
+    for (const [host, expectedOfficial, expectTitleMissing] of lookalikePairs) {
+      const res = await req("/api/v1/audit-app", { body: { url: `https://${host}` } });
+      assert.equal(res.status, 200);
+      assert.equal(res.data.pinetWrapperLimited, true);
+      assert.equal(res.data.phishingRisk, "none");
+      assert.equal(res.data.pinet_lookalike_official, expectedOfficial, `${host} should match ${expectedOfficial}`);
+      assert.equal(res.data.pinet_title_missing, expectTitleMissing, `${host} pinet_title_missing mismatch`);
+    }
+
+    // 25c. Legitimate third-party PiNet apps & registered aliases MUST NOT trigger lookalike or empty-title warnings
+    for (const legitHost of ["laqtamasr9431.pinet.com", "jasmine.pinet.com", "minecraft2769.pinet.com"]) {
+      const res = await req("/api/v1/audit-app", { body: { url: `https://${legitHost}` } });
+      assert.equal(res.status, 200);
+      assert.equal(res.data.pinetWrapperLimited, true);
+      assert.equal(res.data.phishingRisk, "none");
+      assert.equal(res.data.pinet_lookalike_official, null, `${legitHost} must NOT trigger lookalike warning`);
+      assert.equal(res.data.pinet_title_missing, false, `${legitHost} has a real title and must NOT flag pinet_title_missing`);
+    }
+    const liveNowRes = await req("/api/v1/audit-app", { body: { url: "https://livenow2769.pinet.com" } });
+    assert.equal(liveNowRes.status, 200);
+    assert.equal(liveNowRes.data.phishingRisk, "none");
+    assert.equal(liveNowRes.data.pinet_lookalike_official, null, "livenow2769.pinet.com must NOT trigger lookalike warning");
+    assert.equal(liveNowRes.data.pinet_title_missing, false, "livenow2769.pinet.com must NOT trigger pinet_title_missing");
+
+    // 25d. Official ecosystem.pinet.com still returns 100/100 & official_pi_domain: true
+    const officialEco = await req("/api/v1/audit-app", { body: { url: "https://ecosystem.pinet.com" } });
+    assert.equal(officialEco.status, 200);
+    assert.equal(officialEco.data.official_pi_domain, true);
+    assert.equal(officialEco.data.trustScore, 100);
+    assert.equal(officialEco.data.pinet_lookalike_official, null);
+    assert.equal(officialEco.data.pinet_title_missing, false);
+
+    // 25e. Frontend UI: AR & EN render amber lookalike warning, calm empty-title note, one-tap rescan CTA, NO Stamp CTA
+    const ecoLookalikeAudit = (await req("/api/v1/audit-app", { body: { url: "https://ecosysteme.pinet.com" } })).data;
+    const lookalikeAr = makeSandbox({ navLang: "ar-SA" });
+    lookalikeAr.hooks.state.authenticated = true;
+    lookalikeAr.hooks.renderAppAuditResult(ecoLookalikeAudit, lookalikeAr.nodes.verifyResultArea);
+    const lArHtml = lookalikeAr.nodes.verifyResultArea.innerHTML;
+    assert.ok(lArHtml.includes("pinet-lookalike-box"), "AR must render .pinet-lookalike-box");
+    assert.ok(lArHtml.includes("تنبيه: هذا الرابط يشبه النطاق الرسمي لشبكة باي (") && lArHtml.includes("ecosystem.pinet.com"));
+    assert.ok(lArHtml.includes('data-rescan-official-url="https://ecosystem.pinet.com"'));
+    assert.ok(lArHtml.includes("فحص النطاق الرسمي"));
+    assert.ok(lArHtml.includes("pinet-title-missing-note"));
+    assert.ok(lArHtml.includes("لم يُعثر على اسم تطبيق مسجّل لهذا العنوان — قد يكون الرابط مكتوباً بشكل خاطئ."));
+    assert.ok(!lArHtml.includes("data-stamp-domain="), "Lookalike PiNet app must NEVER show paid Stamp CTA");
+    assert.ok(!lArHtml.includes("phishing-card-high"), "Lookalike PiNet app must NOT render high phishing danger card");
+
+    // Legitimate third-party PiNet app (laqtamasr9431.pinet.com) renders normal limited-scan card without lookalike/title-missing boxes
+    const laqtaAudit = (await req("/api/v1/audit-app", { body: { url: "https://laqtamasr9431.pinet.com" } })).data;
+    lookalikeAr.hooks.renderAppAuditResult(laqtaAudit, lookalikeAr.nodes.verifyResultArea);
+    assert.ok(!lookalikeAr.nodes.verifyResultArea.innerHTML.includes("pinet-lookalike-box"));
+    assert.ok(!lookalikeAr.nodes.verifyResultArea.innerHTML.includes("pinet-title-missing-note"));
+
+    // EN UI + one-tap rescan switches to https://ecosystem.pinet.com and loads official 100/100 card
+    const officialRescanCalls = [];
+    const lookalikeEn = makeSandbox({
+      navLang: "en-US",
+      fetchImpl: async (path, opts = {}) => {
+        officialRescanCalls.push({ path: String(path), body: opts.body || null });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => officialEco.data,
+        };
+      },
+    });
+    lookalikeEn.hooks.renderAppAuditResult(ecoLookalikeAudit, lookalikeEn.nodes.verifyResultArea);
+    const lEnHtml = lookalikeEn.nodes.verifyResultArea.innerHTML;
+    assert.ok(lEnHtml.includes("Warning: This link resembles the official Pi Network domain (") && lEnHtml.includes("ecosystem.pinet.com"));
+    assert.ok(lEnHtml.includes("Scan official domain"));
+    assert.ok(lEnHtml.includes("No registered app title was found for this address — the link may be misspelled."));
+    assert.ok(!lEnHtml.includes("data-stamp-domain="));
+
+    lookalikeEn.hooks.rescanSecureHttpsUrl("https://ecosystem.pinet.com");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lookalikeEn.nodes.verifyInput.value, "https://ecosystem.pinet.com");
+    assert.equal(officialRescanCalls[0]?.path, "/api/v1/audit-app");
+    assert.ok(String(officialRescanCalls[0]?.body || "").includes("https://ecosystem.pinet.com"));
+    assert.ok(lookalikeEn.nodes.verifyResultArea.innerHTML.includes("official-pi-card"), "One-tap official rescan must render green 100/100 official Pi card");
+
+    // All 8 languages substitute {official} cleanly with zero leftover placeholders
+    for (const code of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+      lookalikeEn.hooks.setLanguage(code);
+      lookalikeEn.hooks.renderAppAuditResult(ecoLookalikeAudit, lookalikeEn.nodes.verifyResultArea);
+      const html = lookalikeEn.nodes.verifyResultArea.innerHTML;
+      assert.ok(html.includes("ecosystem.pinet.com"), `Missing official domain in ${code}`);
+      assert.ok(!html.includes("{official}"), `Unsubstituted {official} placeholder in ${code}`);
+    }
+  }
+  console.log("PASS V6827-25: PiNet lookalike & empty-title detection (backend heuristics, zero false positives on legitimate PiNet apps, official 100/100 preserved, 8-language amber UI + one-tap official rescan) verified");
+
+  console.log("\nALL V6.8.27 UPGRADE, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

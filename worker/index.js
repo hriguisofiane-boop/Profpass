@@ -417,6 +417,183 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
   }
 }
 
+function sanitizeHorizonMemo(rawMemo, memoType) {
+  if (memoType === "none" || rawMemo === undefined || rawMemo === null) return "";
+  return String(rawMemo)
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 128);
+}
+
+function formatIsoDateOnlyUtc(value) {
+  const ms = Date.parse(value || "");
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+async function findProofPassMatchByTxid(env, rawTxid, cfg) {
+  const txid = String(rawTxid || "").trim().toLowerCase();
+  if (!hasValidDb(env) || !/^[a-f0-9]{64}$/.test(txid)) return { matched: false };
+  try {
+    await ensureSchema(env);
+    const cred = await env.DB.prepare(`
+      SELECT id, username, type, domain, payment_network, issued_at
+      FROM credentials
+      WHERE LOWER(TRIM(txid)) = ?
+        AND (payment_network = ? OR payment_network IS NULL OR payment_network = '')
+      ORDER BY issued_at DESC
+      LIMIT 1
+    `).bind(txid, cfg.network).first();
+    if (cred) {
+      let passportId = null;
+      if (cred.username) {
+        const pRow = await env.DB.prepare(
+          "SELECT passport_id, verified FROM passports WHERE username = ? COLLATE NOCASE LIMIT 1"
+        ).bind(cred.username).first();
+        if (pRow && pRow.passport_id) passportId = pRow.passport_id;
+      }
+      if (cred.type === "credential_stamp" && cred.domain) {
+        const aliasInfo = await resolveDomainAliasGroup(env, cred.domain, cfg.network);
+        const canonicalDomain = aliasInfo.canonicalDomain || normalizeCertDomain(cred.domain) || cred.domain;
+        const pinetDomain = aliasInfo.pinetDomain || null;
+        return {
+          matched: true,
+          kind: "app_certificate",
+          credentialId: cred.id,
+          passportId,
+          domain: canonicalDomain,
+          pinetDomain,
+          displayDomain: pinetDomain || canonicalDomain,
+          issuedAt: cred.issued_at || null,
+        };
+      }
+      return {
+        matched: true,
+        kind: "pioneer_passport",
+        credentialId: cred.id,
+        passportId,
+        domain: null,
+        pinetDomain: null,
+        displayDomain: null,
+        issuedAt: cred.issued_at || null,
+      };
+    }
+
+    const pDirect = await env.DB.prepare(`
+      SELECT passport_id, verified, updated_at
+      FROM passports
+      WHERE LOWER(TRIM(txid)) = ? AND verified = 1
+      LIMIT 1
+    `).bind(txid).first();
+    if (pDirect && pDirect.passport_id) {
+      return {
+        matched: true,
+        kind: "pioneer_passport",
+        credentialId: null,
+        passportId: pDirect.passport_id,
+        domain: null,
+        pinetDomain: null,
+        displayDomain: null,
+        issuedAt: pDirect.updated_at || null,
+      };
+    }
+  } catch (_) {}
+  return { matched: false };
+}
+
+async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
+  if (!hasValidDb(env) || !accountId) return { linked: false };
+  try {
+    await ensureSchema(env);
+    const keyUpper = String(accountId).trim().toUpperCase();
+    const byKey = await env.DB.prepare(`
+      SELECT passport_id, username, verified
+      FROM passports
+      WHERE UPPER(TRIM(node_public_key)) = ? AND verified = 1
+      LIMIT 1
+    `).bind(keyUpper).first();
+    if (byKey && byKey.passport_id) {
+      return {
+        linked: true,
+        kind: "pioneer_passport",
+        passportId: byKey.passport_id,
+        domain: null,
+        pinetDomain: null,
+        displayDomain: null,
+      };
+    }
+
+    const uniqueHashes = Array.from(new Set(
+      (Array.isArray(txHashes) ? txHashes : [])
+        .map((h) => String(h || "").trim().toLowerCase())
+        .filter((h) => /^[a-f0-9]{64}$/.test(h))
+    )).slice(0, 25);
+
+    if (uniqueHashes.length > 0) {
+      const ph = uniqueHashes.map(() => "?").join(", ");
+      const credRes = await env.DB.prepare(`
+        SELECT id, username, type, domain, txid, payment_network, issued_at
+        FROM credentials
+        WHERE LOWER(TRIM(txid)) IN (${ph})
+          AND (payment_network = ? OR payment_network IS NULL OR payment_network = '')
+        ORDER BY issued_at DESC
+        LIMIT 10
+      `).bind(...uniqueHashes, cfg.network).all();
+      const rows = (credRes && Array.isArray(credRes.results)) ? credRes.results : [];
+      if (rows.length > 0) {
+        const passportCred = rows.find((r) => r.type === "identity_verify") || null;
+        const appCred = rows.find((r) => r.type === "credential_stamp" && r.domain) || null;
+        const chosen = passportCred || appCred || rows[0];
+        let passportId = null;
+        if (chosen.username) {
+          const pRow = await env.DB.prepare(
+            "SELECT passport_id, verified FROM passports WHERE username = ? COLLATE NOCASE AND verified = 1 LIMIT 1"
+          ).bind(chosen.username).first();
+          if (pRow && pRow.passport_id) passportId = pRow.passport_id;
+        }
+        let domain = null;
+        let pinetDomain = null;
+        let displayDomain = null;
+        if (appCred && appCred.domain) {
+          const aliasInfo = await resolveDomainAliasGroup(env, appCred.domain, cfg.network);
+          domain = aliasInfo.canonicalDomain || normalizeCertDomain(appCred.domain) || appCred.domain;
+          pinetDomain = aliasInfo.pinetDomain || null;
+          displayDomain = pinetDomain || domain;
+        }
+        if (passportId || displayDomain) {
+          return {
+            linked: true,
+            kind: passportId ? "pioneer_passport" : "app_certificate",
+            passportId,
+            domain,
+            pinetDomain,
+            displayDomain,
+          };
+        }
+      }
+
+      const passRes = await env.DB.prepare(`
+        SELECT passport_id, verified
+        FROM passports
+        WHERE LOWER(TRIM(txid)) IN (${ph}) AND verified = 1
+        LIMIT 1
+      `).bind(...uniqueHashes).first();
+      if (passRes && passRes.passport_id) {
+        return {
+          linked: true,
+          kind: "pioneer_passport",
+          passportId: passRes.passport_id,
+          domain: null,
+          pinetDomain: null,
+          displayDomain: null,
+        };
+      }
+    }
+  } catch (_) {}
+  return { linked: false };
+}
+
 async function lookupHorizon(query, chain, env) {
   const q = String(query || "").trim();
   const cfg = getNetworkConfig(env);
@@ -426,13 +603,14 @@ async function lookupHorizon(query, chain, env) {
     : (env.PI_HORIZON_URL || (cfg.isMainnet ? "https://api.mainnet.minepi.com" : "https://api.testnet.minepi.com"));
   const networkLabel = isStellar ? "Stellar Mainnet" : cfg.chainLabel;
 
-  if (!q) return { ok: false, error: "Query is required." };
+  if (!q) return { ok: false, errorCode: "invalid_chain_query", error: "Query is required." };
 
   const isTxHash = /^[a-fA-F0-9]{64}$/.test(q);
   const isWallet = /^G[A-Z2-7]{55}$/.test(q);
   if (!isTxHash && !isWallet) {
     return {
       ok: false,
+      errorCode: "invalid_chain_query",
       error: "Enter a valid 64-char Tx Hash or 56-char G... Wallet Address.",
     };
   }
@@ -442,11 +620,41 @@ async function lookupHorizon(query, chain, env) {
     : `${baseUrl}/accounts/${encodeURIComponent(q)}`;
 
   try {
-    const res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 7000);
+    const res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 6000);
     if (!res.ok || !res.json) {
+      if (isWallet && res.status === 404) {
+        const explorerUrl = isStellar
+          ? `https://stellar.expert/explorer/public/account/${q}`
+          : `${cfg.explorerBase}/accounts/${q}`;
+        const proofpassLink = !isStellar
+          ? await findProofPassMatchForWallet(env, q, [], cfg)
+          : { linked: false };
+        return {
+          ok: true,
+          kind: "account",
+          network: networkLabel,
+          accountId: q,
+          activeOnChain: false,
+          activationStatus: "inactive",
+          balance: "0",
+          asset: isStellar ? "XLM" : cfg.feeUnit,
+          subentryCount: 0,
+          lastModifiedLedger: null,
+          firstActivityAt: null,
+          firstActivityDate: null,
+          walletAgeDays: null,
+          recentTxCount: 0,
+          recentTxCapped: false,
+          proofpassLink,
+          trustSummary: "inactive",
+          explorerUrl,
+        };
+      }
       return {
         ok: false,
-        status: res.status,
+        status: res.status === 404 ? 404 : 502,
+        errorCode: res.status === 404 ? "horizon_not_found" : "horizon_unavailable",
+        kind: isTxHash ? "transaction" : "account",
         network: networkLabel,
         error: res.status === 404
           ? "Record not found on Horizon ledger."
@@ -456,45 +664,122 @@ async function lookupHorizon(query, chain, env) {
 
     if (isTxHash) {
       const tx = res.json;
+      const resolvedHash = tx.hash || q;
       const explorerUrl = isStellar
-        ? `https://stellar.expert/explorer/public/tx/${tx.hash || q}`
-        : `${cfg.explorerBase}/transactions/${tx.hash || q}`;
+        ? `https://stellar.expert/explorer/public/tx/${resolvedHash}`
+        : `${cfg.explorerBase}/transactions/${resolvedHash}`;
+      const memo = sanitizeHorizonMemo(tx.memo, tx.memo_type);
+      const proofpassMatch = !isStellar
+        ? await findProofPassMatchByTxid(env, resolvedHash, cfg)
+        : { matched: false };
       return {
         ok: true,
         kind: "transaction",
         network: networkLabel,
-        hash: tx.hash || q,
+        hash: resolvedHash,
         ledger: tx.ledger || null,
         successful: Boolean(tx.successful),
         createdAt: tx.created_at || null,
         sourceAccount: tx.source_account || null,
         operationCount: tx.operation_count || 0,
-        memo: tx.memo || "",
+        memo,
+        memoType: tx.memo_type || (memo ? "text" : "none"),
+        proofpassMatch,
         explorerUrl,
       };
     }
 
     const acc = res.json;
+    const accountId = acc.id || q;
     const nativeBal = (acc.balances || []).find((b) => b.asset_type === "native");
     const explorerUrl = isStellar
-      ? `https://stellar.expert/explorer/public/account/${acc.id || q}`
-      : `${cfg.explorerBase}/accounts/${acc.id || q}`;
+      ? `https://stellar.expert/explorer/public/account/${accountId}`
+      : `${cfg.explorerBase}/accounts/${accountId}`;
+
+    // Secondary on-chain trust signals fetched in parallel with tight timeout & graceful fallback
+    const [earliestSettled, recentSettled] = await Promise.allSettled([
+      fetchJsonWithTimeout(`${baseUrl}/accounts/${encodeURIComponent(accountId)}/transactions?order=asc&limit=1`, { headers: { Accept: "application/json" } }, 4500),
+      fetchJsonWithTimeout(`${baseUrl}/accounts/${encodeURIComponent(accountId)}/transactions?order=desc&limit=20`, { headers: { Accept: "application/json" } }, 4500),
+    ]);
+
+    let firstActivityAt = null;
+    const collectedHashes = [];
+    if (earliestSettled.status === "fulfilled" && earliestSettled.value?.ok && earliestSettled.value.json) {
+      const firstRec = earliestSettled.value.json?._embedded?.records?.[0] || null;
+      if (firstRec?.created_at) firstActivityAt = firstRec.created_at;
+      if (firstRec?.hash) collectedHashes.push(firstRec.hash);
+    }
+    if (!firstActivityAt) {
+      try {
+        const opRes = await fetchJsonWithTimeout(`${baseUrl}/accounts/${encodeURIComponent(accountId)}/operations?order=asc&limit=1`, { headers: { Accept: "application/json" } }, 3500);
+        const firstOp = opRes?.ok && opRes.json ? opRes.json?._embedded?.records?.[0] : null;
+        if (firstOp?.created_at) firstActivityAt = firstOp.created_at;
+      } catch (_) {}
+    }
+
+    let recentTxCount = null;
+    let recentTxCapped = false;
+    if (recentSettled.status === "fulfilled" && recentSettled.value?.ok && recentSettled.value.json) {
+      const recs = Array.isArray(recentSettled.value.json?._embedded?.records)
+        ? recentSettled.value.json._embedded.records
+        : [];
+      recentTxCount = recs.length;
+      recentTxCapped = recs.length >= 20;
+      for (const rec of recs) {
+        if (rec?.hash) collectedHashes.push(rec.hash);
+      }
+      if (!firstActivityAt && recs.length > 0) {
+        const oldestRecent = recs[recs.length - 1];
+        if (oldestRecent?.created_at) firstActivityAt = oldestRecent.created_at;
+      }
+    }
+
+    const firstActivityDate = formatIsoDateOnlyUtc(firstActivityAt);
+    const firstMs = firstActivityAt ? Date.parse(firstActivityAt) : NaN;
+    const walletAgeDays = Number.isFinite(firstMs)
+      ? Math.max(0, Math.floor((Date.now() - firstMs) / 86_400_000))
+      : null;
+
+    const proofpassLink = !isStellar
+      ? await findProofPassMatchForWallet(env, accountId, collectedHashes, cfg)
+      : { linked: false };
+
+    let trustSummary = "new_or_unlinked";
+    if (proofpassLink.linked) {
+      trustSummary = "verified_active";
+    } else if ((recentTxCount !== null && recentTxCount >= 3) || (walletAgeDays !== null && walletAgeDays >= 30)) {
+      trustSummary = "active_on_chain";
+    }
+
     return {
       ok: true,
       kind: "account",
       network: networkLabel,
-      accountId: acc.id || q,
+      accountId,
+      activeOnChain: true,
+      activationStatus: "active",
       balance: nativeBal ? nativeBal.balance : "0",
       asset: isStellar ? "XLM" : cfg.feeUnit,
       subentryCount: acc.subentry_count || 0,
       lastModifiedLedger: acc.last_modified_ledger || null,
+      firstActivityAt,
+      firstActivityDate,
+      walletAgeDays,
+      recentTxCount,
+      recentTxCapped,
+      proofpassLink,
+      trustSummary,
       explorerUrl,
     };
   } catch (err) {
+    const isTimeout = Boolean(err && err.name === "AbortError");
     return {
       ok: false,
+      status: isTimeout ? 504 : 502,
+      errorCode: isTimeout ? "horizon_timeout" : "horizon_unavailable",
+      kind: isTxHash ? "transaction" : "account",
       network: networkLabel,
-      error: err && err.name === "AbortError"
+      error: isTimeout
         ? "Horizon request timed out."
         : "Unable to reach Horizon API.",
     };

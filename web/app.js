@@ -3203,10 +3203,12 @@
       flagPills.push(`<span class="asset-flag-pill flag-neutral">${escapeHtml(t("assetFlagStandard"))}</span>`);
     }
 
-    const isMulti = Boolean(data.multiple_issuers || assets.length > 1);
+    const isMulti = Boolean(data.multiple_issuers || data.issuer_count_capped || assets.length > 1);
     const issuerCount = Number(data.issuer_count || assets.length || 1);
+    const isCapped = Boolean(data.issuer_count_capped || primary.issuer_count_capped);
+    const issuerCountDisplay = isCapped ? `${numberText(Math.max(200, issuerCount))}+` : numberText(issuerCount);
     const multiWarnHtml = isMulti
-      ? `<div class="asset-multi-warn" role="alert">⚠ ${escapeHtml(String(t("assetMultiIssuerWarn")).replace("{n}", numberText(issuerCount)))}</div>`
+      ? `<div class="asset-multi-warn" role="alert">⚠ ${escapeHtml(String(t("assetMultiIssuerWarn")).replace("{n}", issuerCountDisplay))}</div>`
       : "";
 
     const issuerPp = primary.issuer_passport || null;
@@ -3226,8 +3228,10 @@
         </div>`;
 
     const issuerMasked = primary.issuer_masked || truncateMiddle(primary.asset_issuer, 4, 4);
+    const isStellarAsset = String(data.network || data.networkLabel || "").toLowerCase().includes("stellar");
+    const explorerBtnLabel = t(isStellarAsset ? "btnOpenStellarExplorer" : "btnOpenExplorer");
     const explorerBtn = primary.explorer_url
-      ? `<a href="${escapeHtml(primary.explorer_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass chain-explorer-btn">${escapeHtml(t("btnOpenExplorer"))}</a>`
+      ? `<a href="${escapeHtml(primary.explorer_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass chain-explorer-btn">${escapeHtml(explorerBtnLabel)}</a>`
       : "";
 
     const otherIssuersHtml = assets.length > 1
@@ -4806,9 +4810,17 @@
 
     document.querySelectorAll("#chainSwitchRow .mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.chain = btn.getAttribute("data-chain");
+        const nextChain = btn.getAttribute("data-chain");
+        const changed = nextChain !== state.chain;
+        state.chain = nextChain;
         document.querySelectorAll("#chainSwitchRow .mode-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
+        if (changed && state.verifyMode === "asset") {
+          const inp = document.getElementById("verifyInput");
+          if (inp && String(inp.value || "").trim()) {
+            void runVerifyLookup();
+          }
+        }
       });
     });
 

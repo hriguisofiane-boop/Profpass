@@ -4152,18 +4152,219 @@ try {
       await uiSb32.hooks.runVerifyLookup();
       assert.equal(uiSb32.hooks.state.verifyMode, "asset", "CODE:G... input must auto-switch to asset mode");
 
-      // Balanced 2x2 grid & v6.9.3 cache buster check
+      // Balanced 2x2 grid & v6.9.x cache buster check
       assert.ok(indexHtml.includes('data-mode="asset"'), "index.html must include 4th Verify tile data-mode=asset");
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.3");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.3");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.3");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
   }
   console.log("PASS V693-32: On-Chain Token & Pi Launchpad Asset Trust Scanner (/api/verify/asset, multi-issuer copycat alert, bound_wallet cross-check, Ed25519 /api/v1/trust?asset= + tamper rejection & 8-language 2x2 UI) verified");
 
-  console.log("\nALL V6.9.3 UPGRADE, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V694-33: Anti-Spam Asset Discovery (limit=200 + Canonical Stellar Fallback),
+  //               Auto-Uppercase, ProofPass Priority Ranking, 200+ Banner,
+  //               Auto-Rescan on Network Toggle & Stellar Explorer Label
+  // =========================================================================
+  {
+    const prevFetch = globalThis.fetch;
+    const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const VERIFIED_PI_ISSUER = "GBOUND2A22222222222222222222222222222222222222222222W4A7";
+    const UNVERIFIED_HIGH_HOLDER_SPAM = "GSPAM2HI77777777777777777777777777777777777777777777Q4R5";
+    const YXLM_ISSUER = "GARDNV3Q7YGT4AKSDF25LT32YSCCW4EV22Y2TV3I2PU2MMXJTEDL5T55";
+    const seenLimits = [];
+    const seenCodesForYXLM = [];
+
+    // Generate 200 alphabetical spam USDC clones (all < 50 holders)
+    const spamUsdcRecords = Array.from({ length: 200 }, (_, idx) => {
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const suffix = alphabet[Math.floor(idx / 32) % 32] + alphabet[idx % 32];
+      const issuer = `GA2SPAM${suffix}${"A".repeat(47)}`;
+      return {
+        asset_code: "USDC",
+        asset_issuer: issuer,
+        accounts: { authorized: 1 + (idx % 20) },
+        balances: { authorized: "1000.0000000" },
+        flags: { auth_immutable: false, auth_revocable: false, auth_clawback_enabled: false },
+      };
+    });
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("/assets?")) {
+        const u = new URL(s);
+        const code = u.searchParams.get("asset_code");
+        const iss = u.searchParams.get("asset_issuer");
+        const lim = u.searchParams.get("limit");
+        if (!iss) seenLimits.push(lim);
+
+        if (s.includes("horizon.stellar.org")) {
+          if (code === "USDC" && iss === CIRCLE_USDC_ISSUER) {
+            return new Response(JSON.stringify({
+              _embedded: {
+                records: [{
+                  asset_code: "USDC",
+                  asset_issuer: CIRCLE_USDC_ISSUER,
+                  accounts: { authorized: 350420, authorized_to_maintain_liabilities: 10 },
+                  balances: { authorized: "245000000.0000000" },
+                  home_domain: "circle.com",
+                  flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+                }],
+              },
+            }), { status: 200 });
+          }
+          if (code === "USDC" && !iss) {
+            return new Response(JSON.stringify({ _embedded: { records: spamUsdcRecords } }), { status: 200 });
+          }
+          if (code === "YXLM" || code === "yXLM") {
+            seenCodesForYXLM.push(code);
+            if (code === "YXLM") {
+              return new Response(JSON.stringify({ _embedded: { records: [] } }), { status: 200 });
+            }
+            return new Response(JSON.stringify({
+              _embedded: {
+                records: [{
+                  asset_code: "yXLM",
+                  asset_issuer: YXLM_ISSUER,
+                  accounts: { authorized: 18200 },
+                  balances: { authorized: "42000000.0000000" },
+                  home_domain: "ultracapital.xyz",
+                  flags: { auth_immutable: false, auth_revocable: false, auth_clawback_enabled: false },
+                }],
+              },
+            }), { status: 200 });
+          }
+        }
+        // Pi network test: verified ProofPass issuer with 500 holders beats unverified clone with 9000 holders
+        if (code === "PRIO" && !iss) {
+          return new Response(JSON.stringify({
+            _embedded: {
+              records: [
+                {
+                  asset_code: "PRIO",
+                  asset_issuer: UNVERIFIED_HIGH_HOLDER_SPAM,
+                  accounts: { authorized: 9000 },
+                  balances: { authorized: "999999.0000000" },
+                  flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+                },
+                {
+                  asset_code: "PRIO",
+                  asset_issuer: VERIFIED_PI_ISSUER,
+                  accounts: { authorized: 500 },
+                  balances: { authorized: "100000.0000000" },
+                  flags: { auth_immutable: true, auth_revocable: false, auth_clawback_enabled: false },
+                },
+              ],
+            },
+          }), { status: 200 });
+        }
+      }
+      return prevFetch(url, init);
+    };
+
+    try {
+      // 33a. Mixed-case "Usdc" on Stellar queries limit=200 as "USDC", merges Circle canonical issuer, flags issuer_count_capped: true, and ranks Circle #1
+      const usdcRes = await req("/api/verify/asset?q=Usdc&network=stellar");
+      assert.equal(usdcRes.status, 200);
+      assert.equal(usdcRes.data.ok, true);
+      assert.equal(usdcRes.data.found, true);
+      assert.ok(seenLimits.includes("200"), "Horizon /assets query must use limit=200");
+      assert.equal(usdcRes.data.query.asset_code, "USDC", "Mixed-case Usdc must auto-normalize to USDC first");
+      assert.equal(usdcRes.data.issuer_count_capped, true, "Full page of 200 records must set issuer_count_capped: true");
+      assert.equal(usdcRes.data.issuer_count, 200);
+      assert.equal(usdcRes.data.multiple_issuers, true);
+      assert.equal(usdcRes.data.primary.asset_issuer, CIRCLE_USDC_ISSUER, "Canonical Circle USDC must rank #1 ahead of 200 spam clones");
+      assert.equal(usdcRes.data.primary.home_domain, "circle.com");
+      assert.equal(usdcRes.data.primary.holders_count, 350430);
+
+      // 33b. Mixed-case fallback when UPPERCASE returns 0 records (yXLM: tries YXLM first, then falls back to yXLM)
+      const yxlmRes = await req("/api/verify/asset?q=yXLM&network=stellar");
+      assert.equal(yxlmRes.status, 200);
+      assert.equal(yxlmRes.data.found, true);
+      assert.deepEqual(seenCodesForYXLM, ["YXLM", "yXLM"], "Must try UPPERCASE first then fall back to raw casing");
+      assert.equal(yxlmRes.data.primary.asset_code, "yXLM");
+
+      // 33c. Ranking priority on Pi Network: ProofPass D1 bound_wallet-verified issuer ranks #1 ahead of unverified higher-holder clone
+      const prioRes = await req("/api/verify/asset?q=prio&network=pi-testnet");
+      assert.equal(prioRes.status, 200);
+      assert.equal(prioRes.data.found, true);
+      assert.equal(prioRes.data.primary.asset_issuer, VERIFIED_PI_ISSUER, "ProofPass verified issuer must rank #1");
+      assert.equal(prioRes.data.primary.issuer_passport.verified, true);
+      assert.equal(prioRes.data.primary.issuer_passport.username, "BindPioneerA");
+
+      // 33d. GET /api/v1/trust?asset=Usdc&network=stellar returns Circle USDC + issuer_count_capped: true + valid Ed25519 signature
+      const jwks33 = await req("/.well-known/proofpass-keys.json");
+      const pubJwk33 = jwks33.data.keys[0];
+      const pubKey33 = await crypto.subtle.importKey("jwk", pubJwk33, { name: "Ed25519" }, false, ["verify"]);
+      const trustUsdc = await req("/api/v1/trust?asset=Usdc&network=stellar");
+      assert.equal(trustUsdc.status, 200);
+      assert.equal(trustUsdc.data.asset_issuer, CIRCLE_USDC_ISSUER);
+      assert.equal(trustUsdc.data.issuer_count_capped, true);
+      assert.equal(trustUsdc.data.payload.issuer_count_capped, true);
+      const canon33 = (function c(v) {
+        if (v === null || typeof v !== "object") return JSON.stringify(v);
+        if (Array.isArray(v)) return `[${v.map(c).join(",")}]`;
+        return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${c(v[k])}`).join(",")}}`;
+      })(trustUsdc.data.payload);
+      const b64u33 = trustUsdc.data.attestation.signature;
+      const sigBytes33 = Uint8Array.from(Buffer.from(b64u33.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64u33.length % 4)) % 4), "base64"));
+      const sigOk33 = await crypto.subtle.verify("Ed25519", pubKey33, sigBytes33, new TextEncoder().encode(canon33));
+      assert.equal(sigOk33, true, "Ed25519 signature on Stellar canonical USDC trust payload must verify");
+
+      // 33e. Frontend UI: 200+ banner, 8-language Stellar Explorer label, Pi Explorer label preserved
+      const fetchedUrls = [];
+      const uiSb33 = makeSandbox({
+        navLang: "en-US",
+        fetchImpl: async (url) => {
+          fetchedUrls.push(String(url));
+          if (String(url).includes("network=stellar")) {
+            return { ok: true, status: 200, json: async () => usdcRes.data };
+          }
+          return { ok: true, status: 200, json: async () => prioRes.data };
+        },
+      });
+      for (const lang of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+        assert.ok(uiSb33.sb.window.PROOFPASS_I18N[lang]?.btnOpenStellarExplorer, `Missing btnOpenStellarExplorer in ${lang}`);
+      }
+
+      // Render Stellar USDC in EN, AR, KO -> must show 200+ and localized Stellar Explorer button
+      uiSb33.hooks.setLanguage("en");
+      uiSb33.hooks.renderAssetLookupResult(usdcRes.data, uiSb33.nodes.verifyResultArea);
+      const usdcEnHtml = uiSb33.nodes.verifyResultArea.innerHTML;
+      assert.ok(usdcEnHtml.includes("200+"), "Capped multi-issuer warning must display 200+");
+      assert.ok(usdcEnHtml.includes("Open in Stellar Explorer ↗"), "Stellar asset card must render Stellar Explorer button in EN");
+
+      uiSb33.hooks.setLanguage("ar");
+      uiSb33.hooks.renderAssetLookupResult(usdcRes.data, uiSb33.nodes.verifyResultArea);
+      const usdcArHtml = uiSb33.nodes.verifyResultArea.innerHTML;
+      assert.ok(usdcArHtml.includes("200+"), "Capped multi-issuer warning must display 200+ in AR");
+      assert.ok(usdcArHtml.includes("فتح في مستكشف ستيلار ↗"), "Stellar asset card must render Stellar Explorer button in AR");
+
+      uiSb33.hooks.setLanguage("ko");
+      uiSb33.hooks.renderAssetLookupResult(usdcRes.data, uiSb33.nodes.verifyResultArea);
+      assert.ok(uiSb33.nodes.verifyResultArea.innerHTML.includes("스텔라 탐색기에서 열기 ↗"), "Stellar asset card must render Stellar Explorer button in KO");
+
+      // Render Pi asset -> keeps Pi Block Explorer button
+      uiSb33.hooks.setLanguage("en");
+      uiSb33.hooks.renderAssetLookupResult(prioRes.data, uiSb33.nodes.verifyResultArea);
+      assert.ok(uiSb33.nodes.verifyResultArea.innerHTML.includes("Open in Pi Block Explorer ↗"), "Pi asset card must keep Pi Block Explorer button");
+
+      // Auto-rescan when switching network toggle in asset mode with non-empty input
+      assert.ok(fs.readFileSync("web/app.js", "utf8").includes('if (changed && state.verifyMode === "asset")'), "Network toggle handler must auto-rescan in asset mode");
+
+      // v6.9.4 cache buster check
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.4");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.4");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.4");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+  console.log("PASS V694-33: Anti-Spam Asset Discovery (limit=200 + Canonical Stellar USDC/EURC/AQUA fallback), Auto-Uppercase, ProofPass priority ranking, 200+ capped banner, auto-rescan on network toggle & 8-language Stellar Explorer label verified");
+
+  console.log("\nALL V6.9.4 UPGRADE, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

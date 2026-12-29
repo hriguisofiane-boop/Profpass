@@ -97,6 +97,9 @@
     official_pi_domain: "officialPiConnectBlockedNote",
     payment_cancelled: "toastPaymentCancelled",
     payment_mismatch: "errPaymentMismatch",
+    horizon_timeout: "horizonTimeoutError",
+    horizon_unavailable: "horizonUnavailableError",
+    horizon_not_found: "backendNotFound",
   };
 
   function backendErrorKey(status, fallback, data) {
@@ -2974,6 +2977,11 @@
             renderVerifyResult();
             return;
           }
+          if (chainData && (chainData.errorCode === "horizon_timeout" || chainData.errorCode === "horizon_unavailable")) {
+            state.verifyResult = { message: backendErrorKey(chainRes.status, "horizonUnavailableError", chainData) };
+            renderVerifyResult();
+            return;
+          }
         }
         state.verifyResult = {
           mode: "hash",
@@ -3179,29 +3187,127 @@
     `;
   }
 
+  function truncateMiddle(value, head = 10, tail = 6) {
+    const s = String(value || "").trim();
+    if (!s) return "—";
+    if (s.length <= head + tail + 2) return s;
+    return `${s.slice(0, head)}…${s.slice(-tail)}`;
+  }
+
+  function formatWalletAgeLabel(days) {
+    if (days === null || days === undefined || !Number.isFinite(Number(days))) return "";
+    const d = Math.max(0, Math.floor(Number(days)));
+    if (d < 1) return t("walletAgeToday");
+    if (d < 45) return String(t("walletAgeDays")).replace("{n}", numberText(d));
+    if (d < 365) return String(t("walletAgeMonths")).replace("{n}", numberText(Math.max(1, Math.floor(d / 30))));
+    return String(t("walletAgeYears")).replace("{n}", numberText(Math.max(1, Math.floor(d / 365))));
+  }
+
   function renderChainLookupResult(data, area) {
     if (!data || !data.ok) {
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t("toastError"))}</p></div>`;
       return;
     }
 
-    const rows = (data.kind === "transaction" || data.type === "transaction")
-      ? `
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("statusLabel"))}</span><span class="kv-val">${escapeHtml(t(data.successful ? "statusSuccess" : "chainFailed"))}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono">#${escapeHtml(data.ledger)}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("txHashLabel"))}</span><span class="kv-val mono">${escapeHtml((data.hash || "").slice(0, 22))}...</span></div>
-      `
-      : `
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("chainAccount"))}</span><span class="kv-val mono">${escapeHtml((data.accountId || "").slice(0, 18))}...</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("chainBalance"))}</span><span class="kv-val mono">${escapeHtml(data.balance)}</span></div>
-        <div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono">#${escapeHtml(data.lastModifiedLedger || "—")}</span></div>
+    const isTx = data.kind === "transaction" || data.type === "transaction";
+    const explorerBtn = data.explorerUrl
+      ? `<a href="${escapeHtml(data.explorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass chain-explorer-btn">${escapeHtml(t("btnOpenExplorer"))}</a>`
+      : "";
+
+    if (isTx) {
+      const ppMatch = data.proofpassMatch || data.proofpass_match || null;
+      const hasPpMatch = Boolean(ppMatch && ppMatch.matched);
+      const matchTarget = hasPpMatch
+        ? (ppMatch.displayDomain || ppMatch.pinetDomain || ppMatch.domain || ppMatch.passportId || "")
+        : "";
+      const ppMatchHtml = hasPpMatch
+        ? `<div class="chain-pp-match-box">
+            <span class="pill pill-net chain-pp-match-pill">${escapeHtml(t("txProofPassMatchBadge"))}</span>
+            ${ppMatch.passportId ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(ppMatch.passportId)}</span></div>` : ""}
+            ${(ppMatch.displayDomain || ppMatch.pinetDomain || ppMatch.domain) ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(ppMatch.displayDomain || ppMatch.pinetDomain || ppMatch.domain)}</span></div>` : ""}
+          </div>`
+        : "";
+      const cleanMemo = String(data.memo || "").trim();
+      const tsStr = data.createdAt ? formatLocalDateTime(data.createdAt) : "—";
+      const srcTrunc = data.sourceAccount ? truncateMiddle(data.sourceAccount, 10, 6) : "—";
+      const hashTrunc = data.hash ? truncateMiddle(data.hash, 14, 6) : "—";
+
+      area.innerHTML = `
+        <div class="glass-card chain-result-card">
+          <div class="eco-head chain-card-head">
+            <h3 class="section-title" style="margin:0;">${escapeHtml(t("blockchainProofTitle"))}</h3>
+            <span class="pill pill-net">${escapeHtml(networkName(data.network))}</span>
+          </div>
+          ${ppMatchHtml}
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("statusLabel"))}</span><span class="kv-val">${escapeHtml(t(data.successful ? "statusSuccess" : "chainFailed"))}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">${data.ledger ? `#${escapeHtml(String(data.ledger))}` : "—"}</span></div>
+          ${data.createdAt ? `<div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("txTimestampLabel"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(tsStr)}</span></div>` : ""}
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("txHashLabel"))}</span><span class="kv-val mono chain-hash-val" dir="ltr">${escapeHtml(hashTrunc)}</span></div>
+          ${data.sourceAccount ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("txSourceAccountLabel"))}</span><span class="kv-val mono chain-hash-val" dir="ltr">${escapeHtml(srcTrunc)}</span></div>` : ""}
+          ${cleanMemo ? `<div class="kv-row chain-memo-row"><span class="kv-key">${escapeHtml(t("txMemoLabel"))}</span><span class="kv-val mono chain-memo-val" dir="auto">${escapeHtml(cleanMemo)}</span></div>` : ""}
+          ${explorerBtn}
+        </div>
       `;
+      return;
+    }
+
+    // Wallet Trust Profile (56-char G... account)
+    const accountId = data.accountId || data.id || "";
+    const isActive = data.activeOnChain !== undefined ? Boolean(data.activeOnChain) : (data.activationStatus !== "inactive");
+    const ppLink = data.proofpassLink || data.proofpass_link || null;
+    const isLinked = Boolean(ppLink && ppLink.linked);
+    const trustSummary = data.trustSummary || (
+      !isActive ? "inactive" : (isLinked ? "verified_active" : "new_or_unlinked")
+    );
+    const trustSummaryMap = {
+      verified_active: { cls: "wallet-trust-verified", key: "walletTrustVerifiedActive", icon: "✓" },
+      active_on_chain: { cls: "wallet-trust-active", key: "walletTrustActiveOnChain", icon: "●" },
+      new_or_unlinked: { cls: "wallet-trust-caution", key: "walletTrustNewOrUnlinked", icon: "⚠" },
+      inactive: { cls: "wallet-trust-caution", key: "walletTrustInactive", icon: "⚠" },
+    };
+    const trustMeta = trustSummaryMap[trustSummary] || trustSummaryMap.new_or_unlinked;
+
+    const ageStr = formatWalletAgeLabel(data.walletAgeDays);
+    const firstActivityHtml = data.firstActivityDate
+      ? `<span class="kv-val ltr-num"><bdi class="mono" dir="ltr">${escapeHtml(data.firstActivityDate)}</bdi>${ageStr ? ` · <bdi>${escapeHtml(ageStr)}</bdi>` : ""}</span>`
+      : `<span class="kv-val">—</span>`;
+
+    const hasRecentCount = data.recentTxCount !== null && data.recentTxCount !== undefined && Number.isFinite(Number(data.recentTxCount));
+    const recentCountNum = hasRecentCount ? `${numberText(Number(data.recentTxCount))}${data.recentTxCapped ? "+" : ""}` : null;
+    const recentActivityStr = hasRecentCount
+      ? String(t("walletRecentTxCount")).replace("{n}", recentCountNum)
+      : "—";
+
+    const balanceVal = data.balance !== undefined && data.balance !== null
+      ? `${numberText(Number(data.balance))}${data.asset ? ` ${data.asset}` : ""}`
+      : "—";
+
+    const ppBadgeHtml = isLinked
+      ? `<div class="chain-pp-match-box">
+          <span class="pill pill-net chain-pp-match-pill">✓ ${escapeHtml(t("walletLinkedVerified"))}</span>
+          ${ppLink.passportId ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(ppLink.passportId)}</span></div>` : ""}
+          ${(ppLink.displayDomain || ppLink.pinetDomain || ppLink.domain) ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(ppLink.displayDomain || ppLink.pinetDomain || ppLink.domain)}</span></div>` : ""}
+        </div>`
+      : `<div class="kv-row"><span class="kv-key">${escapeHtml(t("walletProofPassLabel"))}</span><span class="kv-val wallet-unlinked-val">${escapeHtml(t("walletUnlinkedNote"))}</span></div>`;
 
     area.innerHTML = `
-      <div class="glass-card">
-        <h3 class="section-title">${escapeHtml(t("blockchainProofTitle"))} <span class="pill pill-net">${escapeHtml(networkName(data.network))}</span></h3>
-        ${rows}
-        <a href="${escapeHtml(data.explorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass" style="margin-top:10px;text-decoration:none;">${escapeHtml(t("btnOpenExplorer"))}</a>
+      <div class="glass-card chain-result-card">
+        <div class="eco-head chain-card-head">
+          <h3 class="section-title" style="margin:0;">${escapeHtml(t("walletProfileTitle"))}</h3>
+          ${data.network ? `<span class="pill pill-net">${escapeHtml(networkName(data.network))}</span>` : ""}
+        </div>
+        <div class="wallet-trust-banner ${escapeHtml(trustMeta.cls)}">
+          <span aria-hidden="true">${trustMeta.icon}</span>
+          <span>${escapeHtml(t(trustMeta.key))}</span>
+        </div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("chainAccount"))}</span><span class="kv-val mono chain-hash-val" dir="ltr">${escapeHtml(truncateMiddle(accountId, 10, 6))}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletActivationLabel"))}</span><span class="kv-val"><span class="pill ${isActive ? "pill-net" : "pill-warn"}">${escapeHtml(t(isActive ? "walletActiveOnChain" : "walletNotFoundInactive"))}</span></span></div>
+        ${isActive ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("chainBalance"))}</span><span class="kv-val mono ltr-num" dir="ltr">${escapeHtml(balanceVal)}</span></div>` : ""}
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletFirstActivityLabel"))}</span>${firstActivityHtml}</div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletRecentTxLabel"))}</span><span class="kv-val ltr-num">${escapeHtml(recentActivityStr)}</span></div>
+        ${isActive && data.lastModifiedLedger ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">#${escapeHtml(String(data.lastModifiedLedger))}</span></div>` : ""}
+        ${ppBadgeHtml}
+        ${explorerBtn}
       </div>
     `;
   }

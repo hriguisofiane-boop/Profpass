@@ -2532,6 +2532,95 @@ html[dir="rtl"] .verify-clear-btn {
   right: auto;
 }
 
+/* On-Chain Wallet Trust Profile & Live Transaction/Memo Verification (v6.8.29) */
+.chain-card-head {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wallet-trust-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  margin-bottom: 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.wallet-trust-verified {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.44);
+  color: #6ee7b7;
+}
+
+.wallet-trust-active {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+.wallet-trust-caution {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.chain-pp-match-box {
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+}
+
+.chain-pp-match-pill {
+  display: inline-flex;
+  margin-bottom: 4px;
+}
+
+.chain-pp-subrow {
+  padding: 4px 0;
+}
+
+.wallet-unlinked-val {
+  color: #94a3b8;
+  font-size: 0.8rem;
+}
+
+.chain-hash-val,
+.chain-domain-val {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-memo-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chain-memo-val {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: #e2e8f0;
+  font-size: 0.8rem;
+}
+
+.chain-explorer-btn {
+  display: inline-flex;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+  margin-top: 12px;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
 .owner-stamp-gate-note {
   margin-top: 10px;
   padding: 10px 12px;

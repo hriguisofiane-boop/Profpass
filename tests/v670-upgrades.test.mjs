@@ -283,7 +283,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderAppAuditResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderAppAuditResult, renderChainLookupResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -721,6 +721,11 @@ try {
     "btnManageApp", "btnHideApp",
     "officialPiInsecureBadge", "officialPiInsecureHttpNote", "btnScanSecureHttps",
     "pinetLookalikeWarning", "btnScanOfficialDomain", "pinetTitleMissingNote", "btnClearSearchAria",
+    "walletProfileTitle", "walletActivationLabel", "walletActiveOnChain", "walletNotFoundInactive",
+    "walletFirstActivityLabel", "walletRecentTxLabel", "walletLinkedVerified", "walletUnlinkedNote",
+    "walletTrustVerifiedActive", "walletTrustActiveOnChain", "walletTrustNewOrUnlinked",
+    "txTimestampLabel", "txMemoLabel", "txSourceAccountLabel", "txProofPassMatchBadge",
+    "horizonTimeoutError", "horizonUnavailableError",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "shareAppPromoTemplate", "toastShareMessageCopied", "toastShareLinkCopied",
     "autoSwitchApp", "autoSwitchPioneer",
@@ -3146,7 +3151,212 @@ try {
   }
   console.log("PASS V6828-27: UX Polish — PiNet-first Passport cert cards, sessionStorage tab restoration & Verify inline clear button verified");
 
-  console.log("\nALL V6.8.28 UPGRADE, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V6829-28: On-Chain Wallet Trust Profile & Live Horizon Transaction/Memo Verification
+  // =========================================================================
+  {
+    const walletLinked = "GDEMO2LINKEDWALLET2222222222222222222222222222222222222A";
+    const walletUnlinked = "GDEMO2UNLINKED22222222222222222222222222222222222222222B";
+    const walletInactive = "GDEMO2INACTIVE22222222222222222222222222222222222222222C";
+    const walletTimeout = "GDEMO2TIMEOUT222222222222222222222222222222222222222222D";
+    const linkedAppTx = makeTx(8801); // matches cred-bp-8801 (stamped8801.pinet.com) seeded in V6828-26
+    const ordinaryTx = makeTx(9911);
+    const missingTx = makeTx(9912);
+
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (input, opts = {}) => {
+      const u = new URL(input);
+      if (u.hostname === "api.testnet.minepi.com" || u.hostname === "api.mainnet.minepi.com") {
+        if (u.pathname === `/accounts/${walletLinked}`) {
+          return Response.json({
+            id: walletLinked,
+            balances: [{ asset_type: "native", balance: "142.5000000" }],
+            subentry_count: 2,
+            last_modified_ledger: 98100,
+          });
+        }
+        if (u.pathname === `/accounts/${walletLinked}/transactions`) {
+          const order = u.searchParams.get("order");
+          if (order === "asc") {
+            return Response.json({
+              _embedded: { records: [{ hash: linkedAppTx, created_at: "2025-04-12T10:00:00Z" }] },
+            });
+          }
+          return Response.json({
+            _embedded: {
+              records: [
+                { hash: linkedAppTx, created_at: "2026-12-20T12:00:00Z" },
+                { hash: ordinaryTx, created_at: "2026-12-19T12:00:00Z" },
+                { hash: makeTx(9901), created_at: "2026-12-18T12:00:00Z" },
+                { hash: makeTx(9902), created_at: "2026-12-17T12:00:00Z" },
+              ],
+            },
+          });
+        }
+        if (u.pathname === `/accounts/${walletUnlinked}`) {
+          return Response.json({
+            id: walletUnlinked,
+            balances: [{ asset_type: "native", balance: "12.0000000" }],
+            subentry_count: 0,
+            last_modified_ledger: 98105,
+          });
+        }
+        if (u.pathname === `/accounts/${walletUnlinked}/transactions`) {
+          const order = u.searchParams.get("order");
+          if (order === "asc") {
+            return Response.json({ _embedded: { records: [{ hash: ordinaryTx, created_at: "2026-01-15T08:00:00Z" }] } });
+          }
+          return Response.json({
+            _embedded: {
+              records: [
+                { hash: ordinaryTx, created_at: "2026-12-22T08:00:00Z" },
+                { hash: makeTx(9905), created_at: "2026-12-21T08:00:00Z" },
+                { hash: makeTx(9906), created_at: "2026-12-20T08:00:00Z" },
+              ],
+            },
+          });
+        }
+        if (u.pathname === `/accounts/${walletInactive}`) {
+          return new Response(JSON.stringify({ status: 404, title: "Resource Missing" }), { status: 404 });
+        }
+        if (u.pathname === `/accounts/${walletTimeout}`) {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        if (u.pathname === `/transactions/${linkedAppTx}`) {
+          return Response.json({
+            hash: linkedAppTx,
+            ledger: 77420,
+            successful: true,
+            created_at: "2026-12-24T14:30:00Z",
+            source_account: walletLinked,
+            operation_count: 1,
+            memo_type: "text",
+            memo: "ProofPass\t<script>ok</script>  Cert ",
+          });
+        }
+        if (u.pathname === `/transactions/${ordinaryTx}`) {
+          return Response.json({
+            hash: ordinaryTx,
+            ledger: 77425,
+            successful: true,
+            created_at: "2026-12-25T09:15:00Z",
+            source_account: walletUnlinked,
+            operation_count: 1,
+            memo_type: "text",
+            memo: "P2P Invoice #42",
+          });
+        }
+        if (u.pathname === `/transactions/${missingTx}`) {
+          return new Response(JSON.stringify({ status: 404 }), { status: 404 });
+        }
+      }
+      return prevFetch(input, opts);
+    };
+
+    try {
+      // 28a. Active wallet linked via on-chain ProofPass txid -> Verified & Active + D1 cross-check (PiNet-first host, no private PII)
+      const wLinkedRes = await req(`/api/v1/blockchain/lookup?q=${walletLinked}&chain=pi`);
+      assert.equal(wLinkedRes.status, 200);
+      assert.equal(wLinkedRes.data.ok, true);
+      assert.equal(wLinkedRes.data.kind, "account");
+      assert.equal(wLinkedRes.data.activeOnChain, true);
+      assert.equal(wLinkedRes.data.firstActivityDate, "2025-04-12");
+      assert.ok(wLinkedRes.data.walletAgeDays >= 100);
+      assert.equal(wLinkedRes.data.recentTxCount, 4);
+      assert.equal(wLinkedRes.data.proofpassLink.linked, true);
+      assert.equal(wLinkedRes.data.proofpassLink.displayDomain, "stamped8801.pinet.com");
+      assert.equal(Object.hasOwn(wLinkedRes.data.proofpassLink, "pi_uid"), false, "Must NEVER expose private pi_uid");
+      assert.equal(Object.hasOwn(wLinkedRes.data.proofpassLink, "payment_id"), false, "Must NEVER expose private payment_id");
+      assert.equal(wLinkedRes.data.trustSummary, "verified_active");
+      assert.equal(wLinkedRes.data.explorerUrl, `https://blockexplorer.minepi.com/testnet/accounts/${walletLinked}`);
+
+      // Mainnet wallet lookup strictly uses Mainnet Horizon & Mainnet Block Explorer
+      const mainWalletRes = await worker.fetch(new Request(`https://proofpass-mainnet.hriguisofiane.workers.dev/api/v1/blockchain/lookup?q=${walletUnlinked}&chain=pi`, {
+        headers: { "CF-Connecting-IP": "198.51.100.241" },
+      }), { ...env, PI_NETWORK: "mainnet" });
+      const mainWalletJson = await mainWalletRes.json();
+      assert.equal(mainWalletJson.ok, true);
+      assert.equal(mainWalletJson.explorerUrl, `https://blockexplorer.minepi.com/mainnet/accounts/${walletUnlinked}`);
+      assert.equal(mainWalletJson.proofpassLink.linked, false);
+      assert.equal(mainWalletJson.trustSummary, "active_on_chain");
+
+      // 28b. 404 Inactive wallet -> graceful structured profile (Not Found / Inactive)
+      const wInactiveRes = await req(`/api/v1/blockchain/lookup?q=${walletInactive}&chain=pi`);
+      assert.equal(wInactiveRes.status, 200);
+      assert.equal(wInactiveRes.data.ok, true);
+      assert.equal(wInactiveRes.data.activeOnChain, false);
+      assert.equal(wInactiveRes.data.activationStatus, "inactive");
+      assert.equal(wInactiveRes.data.trustSummary, "inactive");
+      assert.equal(wInactiveRes.data.proofpassLink.linked, false);
+
+      // 28c. Timeout fallback -> graceful 504 with errorCode: "horizon_timeout"
+      const wTimeoutRes = await req(`/api/v1/blockchain/lookup?q=${walletTimeout}&chain=pi`);
+      assert.equal(wTimeoutRes.status, 504);
+      assert.equal(wTimeoutRes.data.ok, false);
+      assert.equal(wTimeoutRes.data.errorCode, "horizon_timeout");
+
+      // 28d. Live Transaction & Memo verification: ProofPass-matched txid + sanitized memo
+      const txMatchedRes = await req(`/api/v1/blockchain/lookup?q=${linkedAppTx}&chain=pi`);
+      assert.equal(txMatchedRes.status, 200);
+      assert.equal(txMatchedRes.data.ok, true);
+      assert.equal(txMatchedRes.data.kind, "transaction");
+      assert.equal(txMatchedRes.data.successful, true);
+      assert.equal(txMatchedRes.data.ledger, 77420);
+      assert.equal(txMatchedRes.data.memo, "ProofPass <script>ok</script> Cert");
+      assert.equal(txMatchedRes.data.sourceAccount, walletLinked);
+      assert.equal(txMatchedRes.data.proofpassMatch.matched, true);
+      assert.equal(txMatchedRes.data.proofpassMatch.kind, "app_certificate");
+      assert.equal(txMatchedRes.data.proofpassMatch.displayDomain, "stamped8801.pinet.com");
+      assert.equal(txMatchedRes.data.explorerUrl, `https://blockexplorer.minepi.com/testnet/transactions/${linkedAppTx}`);
+
+      // Ordinary non-ProofPass txid -> proofpassMatch.matched === false
+      const txOrdRes = await req(`/api/v1/blockchain/lookup?q=${ordinaryTx}&chain=pi`);
+      assert.equal(txOrdRes.status, 200);
+      assert.equal(txOrdRes.data.proofpassMatch.matched, false);
+      assert.equal(txOrdRes.data.memo, "P2P Invoice #42");
+
+      // 404 txid -> graceful 404 with horizon_not_found
+      const txMissRes = await req(`/api/v1/blockchain/lookup?q=${missingTx}&chain=pi`);
+      assert.equal(txMissRes.status, 404);
+      assert.equal(txMissRes.data.errorCode, "horizon_not_found");
+
+      // 28e. Frontend rendering (AR RTL, EN LTR, KO LTR): Wallet Profile + Tx/Memo XSS-safe rendering + Explorer CTA
+      const uiAr = makeSandbox({ navLang: "ar-SA" });
+      uiAr.hooks.renderChainLookupResult(wLinkedRes.data, uiAr.nodes.verifyResultArea);
+      const wArHtml = uiAr.nodes.verifyResultArea.innerHTML;
+      assert.ok(wArHtml.includes("wallet-trust-verified"));
+      assert.ok(wArHtml.includes("مفعّلة على السلسلة"));
+      assert.ok(wArHtml.includes("2025-04-12"));
+      assert.ok(wArHtml.includes("مرتبطة بجواز بروف باس موثّق"));
+      assert.ok(wArHtml.includes("stamped8801.pinet.com"));
+      assert.ok(wArHtml.includes('target="_blank" rel="noopener noreferrer"'));
+
+      uiAr.hooks.renderChainLookupResult(wInactiveRes.data, uiAr.nodes.verifyResultArea);
+      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("غير موجودة / غير مفعّلة"));
+      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("محفظة غير مرتبطة ببروف باس"));
+
+      uiAr.hooks.setLanguage("en");
+      uiAr.hooks.renderChainLookupResult(txMatchedRes.data, uiAr.nodes.verifyResultArea);
+      const txEnHtml = uiAr.nodes.verifyResultArea.innerHTML;
+      assert.ok(txEnHtml.includes("ProofPass On-Chain Match ✓"));
+      assert.ok(txEnHtml.includes("stamped8801.pinet.com"));
+      assert.ok(txEnHtml.includes("&lt;script&gt;ok&lt;/script&gt;"), "On-chain memo MUST be HTML-escaped against XSS");
+      assert.ok(!txEnHtml.includes("<script>ok</script>"), "Raw script tag MUST NEVER render in DOM");
+      assert.ok(txEnHtml.includes('target="_blank" rel="noopener noreferrer"'));
+
+      uiAr.hooks.setLanguage("ko");
+      uiAr.hooks.renderChainLookupResult(wLinkedRes.data, uiAr.nodes.verifyResultArea);
+      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("온체인 지갑 신뢰 프로필"));
+      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("인증된 ProofPass와 연결됨"));
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+  console.log("PASS V6829-28: On-Chain Wallet Trust Profile & Live Horizon Transaction/Memo Verification (D1 cross-check, 404/timeout fallback, XSS-safe memo, AR/EN/KO UI) verified");
+
+  console.log("\nALL V6.8.29 UPGRADE, HORIZON WALLET TRUST PROFILE & LIVE TX/MEMO VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

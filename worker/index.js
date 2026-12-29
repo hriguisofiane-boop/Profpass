@@ -322,12 +322,13 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
   const rawUser = (url.searchParams.get("username") || "").trim();
   const rawWallet = (url.searchParams.get("wallet") || "").trim();
   const rawDomain = (url.searchParams.get("domain") || "").trim();
-  const providedCount = [rawUser, rawWallet, rawDomain].filter(Boolean).length;
+  const rawAsset = (url.searchParams.get("asset") || "").trim();
+  const providedCount = [rawUser, rawWallet, rawDomain, rawAsset].filter(Boolean).length;
   if (providedCount !== 1) {
     return jsonResponse({
       ok: false,
       errorCode: "invalid_trust_query",
-      error: "Provide exactly one query parameter: username, wallet, or domain.",
+      error: "Provide exactly one query parameter: username, wallet, domain, or asset.",
     }, 400, headers);
   }
 
@@ -472,6 +473,66 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
         issued_at: issuedAt,
       };
     }
+    const attestation = await signTrustPayloadEd25519(payload, env, issuedAt);
+    return jsonResponse({ ok: true, ...payload, payload, attestation }, 200, headers);
+  }
+
+  if (rawAsset) {
+    const rawNet = (url.searchParams.get("network") || "").trim();
+    const assetRes = await lookupHorizonAssets(rawAsset, rawNet, env);
+    if (!assetRes.ok) {
+      return jsonResponse({
+        ok: false,
+        errorCode: assetRes.errorCode || "asset_lookup_failed",
+        error: assetRes.error || "Unable to verify asset.",
+      }, assetRes.status || 400, headers);
+    }
+    const top = assetRes.primary || null;
+    const payload = top
+      ? {
+          issuer,
+          network: assetRes.network,
+          subject_type: "asset",
+          found: true,
+          asset_code: top.asset_code,
+          asset_issuer: top.asset_issuer,
+          issuer_masked: top.issuer_masked,
+          holders_count: top.holders_count,
+          total_supply: top.total_supply,
+          flags: top.flags,
+          home_domain: top.home_domain,
+          multiple_issuers: Boolean(assetRes.multiple_issuers),
+          issuer_count: Number(assetRes.issuer_count || 1),
+          issuer_passport: top.issuer_passport,
+          issued_at: issuedAt,
+        }
+      : {
+          issuer,
+          network: assetRes.network,
+          subject_type: "asset",
+          found: false,
+          asset_code: assetRes.query?.asset_code || rawAsset,
+          asset_issuer: assetRes.query?.asset_issuer || null,
+          issuer_masked: assetRes.query?.asset_issuer ? maskWalletAddress(assetRes.query.asset_issuer) : null,
+          holders_count: 0,
+          total_supply: "0",
+          flags: {
+            auth_immutable: false,
+            auth_revocable: false,
+            auth_clawback_enabled: false,
+          },
+          home_domain: null,
+          multiple_issuers: false,
+          issuer_count: 0,
+          issuer_passport: {
+            verified: false,
+            username: null,
+            passport_id: null,
+            trust_score: 0,
+            primary_app_host: null,
+          },
+          issued_at: issuedAt,
+        };
     const attestation = await signTrustPayloadEd25519(payload, env, issuedAt);
     return jsonResponse({ ok: true, ...payload, payload, attestation }, 200, headers);
   }
@@ -1298,6 +1359,305 @@ async function lookupHorizon(query, chain, env) {
         : "Unable to reach Horizon API.",
     };
   }
+}
+
+function parseAssetQuery(rawInput) {
+  const q = String(rawInput || "").trim();
+  if (!q) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_asset_query",
+      error: "Enter a token code (1-12 alphanumeric chars, e.g. IRRA) or CODE:G... issuer pair.",
+    };
+  }
+  const colonIdx = q.indexOf(":");
+  if (colonIdx !== -1) {
+    const codePart = q.slice(0, colonIdx).trim();
+    const issuerPart = q.slice(colonIdx + 1).trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{1,12}$/.test(codePart) || !/^G[A-Z2-7]{55}$/.test(issuerPart)) {
+      return {
+        ok: false,
+        status: 400,
+        errorCode: "invalid_asset_query",
+        error: "Invalid CODE:G... format. Use 1-12 alphanumeric code + 56-char G... issuer.",
+      };
+    }
+    return {
+      ok: true,
+      assetCode: codePart,
+      assetIssuer: issuerPart,
+      queryType: "code_issuer",
+    };
+  }
+  if (!/^[A-Za-z0-9]{1,12}$/.test(q)) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_asset_query",
+      error: "Enter a token code (1-12 alphanumeric chars, e.g. IRRA) or CODE:G... issuer pair.",
+    };
+  }
+  return {
+    ok: true,
+    assetCode: q,
+    assetIssuer: null,
+    queryType: "code",
+  };
+}
+
+function resolveAssetNetwork(rawNet, env) {
+  const cfg = getNetworkConfig(env);
+  const n = String(rawNet || "").trim().toLowerCase();
+  if (n === "stellar" || n === "stellar-mainnet") {
+    return {
+      network: "stellar",
+      networkLabel: "Stellar Mainnet",
+      horizonBase: (env && env.STELLAR_HORIZON_URL) || "https://horizon.stellar.org",
+      explorerBase: "https://stellar.expert/explorer/public",
+      isStellar: true,
+    };
+  }
+  if (n === "pi-mainnet" || n === "mainnet") {
+    return {
+      network: "pi-mainnet",
+      networkLabel: "Pi Mainnet",
+      horizonBase: (cfg.isMainnet && env && env.PI_HORIZON_URL)
+        || (env && env.PI_MAINNET_HORIZON_URL)
+        || "https://api.mainnet.minepi.com",
+      explorerBase: "https://blockexplorer.minepi.com/mainnet",
+      isStellar: false,
+    };
+  }
+  if (n === "pi-testnet" || n === "testnet") {
+    return {
+      network: "pi-testnet",
+      networkLabel: "Pi Testnet",
+      horizonBase: (!cfg.isMainnet && env && env.PI_HORIZON_URL)
+        || (env && env.PI_TESTNET_HORIZON_URL)
+        || "https://api.testnet.minepi.com",
+      explorerBase: "https://blockexplorer.minepi.com/testnet",
+      isStellar: false,
+    };
+  }
+  // Default to active worker network
+  return {
+    network: cfg.network,
+    networkLabel: cfg.chainLabel,
+    horizonBase: getPiHorizonBaseUrl(env, cfg),
+    explorerBase: cfg.explorerBase,
+    isStellar: false,
+  };
+}
+
+function formatCleanSupplyString(rawVal) {
+  const s = String(rawVal ?? "").trim();
+  if (!s) return "0";
+  const num = Number(s);
+  if (!Number.isFinite(num) || num < 0) return "0";
+  if (/^\d+\.\d+$/.test(s)) {
+    const trimmed = s.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+    return trimmed || "0";
+  }
+  return s;
+}
+
+function extractHorizonAssetHomeDomain(rec) {
+  const direct = String(rec?.home_domain || "").trim().toLowerCase();
+  if (direct && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(direct) && !isBlockedSsrfHost(direct)) {
+    return direct;
+  }
+  const tomlHref = String(rec?._links?.toml?.href || "").trim();
+  if (tomlHref) {
+    try {
+      const parsed = new URL(tomlHref);
+      const host = parsed.hostname.toLowerCase();
+      if (host && host.includes(".") && !isBlockedSsrfHost(host)) {
+        return host;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function lookupIssuerPassportForAsset(env, issuerKey, network) {
+  const empty = {
+    verified: false,
+    username: null,
+    passport_id: null,
+    trust_score: 0,
+    primary_app_host: null,
+  };
+  const keyUpper = normalizePiWalletKey(issuerKey);
+  if (!keyUpper || !hasValidDb(env) || network === "stellar") return empty;
+  try {
+    await ensureSchema(env);
+    const pRow = await env.DB.prepare(
+      "SELECT * FROM passports WHERE UPPER(TRIM(bound_wallet)) = ? AND verified = 1 LIMIT 1"
+    ).bind(keyUpper).first();
+    if (!pRow || !pRow.passport_id) return empty;
+    const trustDetails = await getTrustScoreDetails(pRow, env);
+    const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, pRow.username, network);
+    return {
+      verified: true,
+      username: pRow.username,
+      passport_id: pRow.passport_id,
+      trust_score: trustDetails.total,
+      primary_app_host: primaryAppHost || null,
+    };
+  } catch (_) {
+    return empty;
+  }
+}
+
+async function lookupHorizonAssets(rawQ, rawNetwork, env) {
+  const parsed = parseAssetQuery(rawQ);
+  if (!parsed.ok) return parsed;
+
+  const net = resolveAssetNetwork(rawNetwork, env);
+  const rawCode = parsed.assetCode;
+  const upperCode = rawCode.toUpperCase();
+  const isAllLower = rawCode !== upperCode && rawCode === rawCode.toLowerCase();
+  const candidateCodes = rawCode === upperCode
+    ? [rawCode]
+    : (isAllLower ? [upperCode, rawCode] : [rawCode, upperCode]);
+
+  let records = [];
+  let resolvedCode = candidateCodes[0];
+
+  try {
+    for (const codeTry of candidateCodes) {
+      const qs = new URLSearchParams({ asset_code: codeTry, limit: "10" });
+      if (parsed.assetIssuer) qs.set("asset_issuer", parsed.assetIssuer);
+      const endpoint = `${net.horizonBase}/assets?${qs.toString()}`;
+      const res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 5500);
+      if (!res.ok || !res.json) {
+        return {
+          ok: false,
+          status: res.status === 404 ? 404 : 502,
+          errorCode: res.status === 404 ? "horizon_not_found" : "horizon_unavailable",
+          network: net.network,
+          networkLabel: net.networkLabel,
+          error: res.status === 404
+            ? "Asset not found on Horizon."
+            : `Horizon returned HTTP ${res.status}`,
+        };
+      }
+      const list = Array.isArray(res.json?._embedded?.records) ? res.json._embedded.records : [];
+      if (list.length > 0) {
+        records = list;
+        resolvedCode = codeTry;
+        break;
+      }
+    }
+  } catch (err) {
+    const isTimeout = Boolean(err && err.name === "AbortError");
+    return {
+      ok: false,
+      status: isTimeout ? 504 : 502,
+      errorCode: isTimeout ? "horizon_timeout" : "horizon_unavailable",
+      network: net.network,
+      networkLabel: net.networkLabel,
+      error: isTimeout
+        ? "Horizon asset request timed out."
+        : "Unable to reach Horizon API.",
+    };
+  }
+
+  const normalized = records.map((rec) => {
+    const code = String(rec.asset_code || resolvedCode).trim();
+    const issuerKey = normalizePiWalletKey(rec.asset_issuer) || String(rec.asset_issuer || "").trim().toUpperCase();
+    const authAccounts = rec.accounts && rec.accounts.authorized !== undefined
+      ? Number(rec.accounts.authorized) + Number(rec.accounts.authorized_to_maintain_liabilities || 0)
+      : Number(rec.num_accounts || 0);
+    const holdersCount = Number.isFinite(authAccounts) ? Math.max(0, Math.round(authAccounts)) : 0;
+    const rawSupply = (rec.balances && rec.balances.authorized !== undefined)
+      ? rec.balances.authorized
+      : (rec.amount !== undefined ? rec.amount : "0");
+    const totalSupply = formatCleanSupplyString(rawSupply);
+    const flagsObj = rec.flags && typeof rec.flags === "object" ? rec.flags : {};
+    const flags = {
+      auth_immutable: Boolean(flagsObj.auth_immutable),
+      auth_revocable: Boolean(flagsObj.auth_revocable),
+      auth_clawback_enabled: Boolean(flagsObj.auth_clawback_enabled),
+    };
+    const homeDomain = extractHorizonAssetHomeDomain(rec);
+    const explorerUrl = net.isStellar
+      ? `${net.explorerBase}/asset/${encodeURIComponent(code)}-${encodeURIComponent(issuerKey)}`
+      : `${net.explorerBase}/accounts/${encodeURIComponent(issuerKey)}`;
+
+    return {
+      asset_code: code,
+      asset_issuer: issuerKey,
+      issuer_masked: maskWalletAddress(issuerKey) || issuerKey,
+      holders_count: holdersCount,
+      total_supply: totalSupply,
+      flags,
+      home_domain: homeDomain,
+      explorer_url: explorerUrl,
+      issuer_passport: {
+        verified: false,
+        username: null,
+        passport_id: null,
+        trust_score: 0,
+        primary_app_host: null,
+      },
+    };
+  });
+
+  // Sort by holders descending, tie-breaking by numeric total_supply descending
+  normalized.sort((a, b) => {
+    if (b.holders_count !== a.holders_count) return b.holders_count - a.holders_count;
+    return (Number(b.total_supply) || 0) - (Number(a.total_supply) || 0);
+  });
+
+  // ProofPass D1 cross-check on bound_wallet for each matched issuer
+  const issuerPassportCache = new Map();
+  for (const item of normalized) {
+    if (!item.asset_issuer) continue;
+    if (!issuerPassportCache.has(item.asset_issuer)) {
+      issuerPassportCache.set(
+        item.asset_issuer,
+        await lookupIssuerPassportForAsset(env, item.asset_issuer, net.network)
+      );
+    }
+    item.issuer_passport = issuerPassportCache.get(item.asset_issuer);
+  }
+
+  const issuerCount = normalized.length;
+  const multipleIssuers = issuerCount > 1;
+  for (const item of normalized) {
+    item.multiple_issuers = multipleIssuers;
+    item.issuer_count = issuerCount;
+  }
+
+  return {
+    ok: true,
+    found: normalized.length > 0,
+    network: net.network,
+    networkLabel: net.networkLabel,
+    query: {
+      raw: String(rawQ || "").trim(),
+      asset_code: resolvedCode,
+      asset_issuer: parsed.assetIssuer,
+    },
+    multiple_issuers: multipleIssuers,
+    issuer_count: issuerCount,
+    primary: normalized[0] || null,
+    assets: normalized,
+  };
+}
+
+async function handleVerifyAsset(url, env, rlHeaders) {
+  const headers = {
+    ...rlHeaders,
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+  };
+  const q = url.searchParams.get("q") || "";
+  const network = url.searchParams.get("network") || "";
+  const result = await lookupHorizonAssets(q, network, env);
+  return jsonResponse(result, result.ok ? 200 : (result.status || 400), headers);
 }
 
 function buildPhase2Roadmap() {
@@ -4989,6 +5349,9 @@ export default {
       }
       if (pathname === "/api/v1/verify-attestation" && request.method === "POST") {
         return handleVerifyAttestation(request, env, rlHeaders);
+      }
+      if ((pathname === "/api/verify/asset" || pathname === "/api/v1/verify/asset") && request.method === "GET") {
+        return handleVerifyAsset(url, env, rlHeaders);
       }
       if (pathname === "/api/v1/trust" && request.method === "GET") {
         return handlePublicTrustApi(url, env, rlHeaders);

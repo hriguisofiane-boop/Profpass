@@ -100,6 +100,7 @@
     horizon_timeout: "horizonTimeoutError",
     horizon_unavailable: "horizonUnavailableError",
     horizon_not_found: "backendNotFound",
+    invalid_asset_query: "invalidAssetQuery",
   };
 
   function backendErrorKey(status, fallback, data) {
@@ -2891,13 +2892,22 @@
   function updateVerifyPlaceholder() {
     const input = document.getElementById("verifyInput");
     if (!input) return;
-    const modes = { pioneer: "placeholderPioneer", chain: "placeholderChain", app: "placeholderApp", node: "nodeKeyLabel" };
+    const modes = {
+      pioneer: "placeholderPioneer",
+      chain: "placeholderChain",
+      app: "placeholderApp",
+      asset: "placeholderAsset",
+      node: "nodeKeyLabel",
+    };
     const isNode = state.verifyMode === "node";
-    input.placeholder = t(modes[state.verifyMode]);
+    const isAsset = state.verifyMode === "asset";
+    input.placeholder = t(modes[state.verifyMode] || "placeholderPioneer");
     input.dir = isNode ? "ltr" : "auto";
     const chainRow = document.getElementById("chainSwitchRow");
-    if (state.verifyMode === "chain") chainRow.classList.remove("hidden");
-    else chainRow.classList.add("hidden");
+    if (chainRow && chainRow.classList) {
+      if (state.verifyMode === "chain" || isAsset) chainRow.classList.remove("hidden");
+      else chainRow.classList.add("hidden");
+    }
     document.getElementById("nodeVerifyHelp")?.classList.toggle("hidden", !isNode);
     const button = document.getElementById("btnRunVerify");
     if (button) button.textContent = t(isNode ? "nodeSubmitForm" : "btnSearch");
@@ -2908,6 +2918,10 @@
     document.querySelectorAll(".mode-pills .mode-btn").forEach((button) => {
       button.classList.toggle("active", button.getAttribute("data-mode") === mode);
     });
+    const nodeAux = document.getElementById("btnVerifyNodeMode");
+    if (nodeAux && nodeAux.classList) {
+      nodeAux.classList.toggle("active", mode === "node");
+    }
     updateVerifyPlaceholder();
   }
 
@@ -2950,10 +2964,12 @@
     }
 
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
-    const looksLikeUrl = /^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q);
+    const looksLikeAssetPair = /^[A-Za-z0-9]{1,12}:G[A-Z2-7]{55}$/i.test(q);
+    const looksLikeUrl = !looksLikeAssetPair && (/^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q));
     const looksLikeWallet = /^G[A-Z2-7]{55}$/i.test(q);
     const looksLikePioneerUsername =
       !isHex64 &&
+      !looksLikeAssetPair &&
       !looksLikeUrl &&
       !looksLikeWallet &&
       !/^localhost(?::\d+)?(?:\/|$)/i.test(q) &&
@@ -3023,7 +3039,11 @@
       return;
     }
 
-    if (looksLikeUrl && state.verifyMode !== "app") {
+    if (looksLikeAssetPair && state.verifyMode !== "asset") {
+      setVerifyMode("asset");
+      input.value = q;
+      showToast(t("autoSwitchAsset"), 2600);
+    } else if (looksLikeUrl && state.verifyMode !== "app") {
       setVerifyMode("app");
       input.value = q;
       showToast(t("autoSwitchApp"), 2600);
@@ -3031,7 +3051,7 @@
       setVerifyMode("chain");
       input.value = q;
       showToast(t("autoSwitchChain"), 2600);
-    } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer") {
+    } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer" && state.verifyMode !== "asset") {
       setVerifyMode("pioneer");
       input.value = q;
       showToast(t("autoSwitchPioneer"), 2600);
@@ -3041,10 +3061,12 @@
     setButtonBusy(verifyRunBtn, true, t("loading"));
     state.verifyResult = { message: "loading" };
     renderVerifyResult();
+    const assetNetwork = state.chain === "stellar" ? "stellar" : getCurrentNetKey();
     const routes = {
       pioneer: `/api/v1/verify/${encodeURIComponent(q.replace(/^@+/, ""))}`,
       chain: `/api/v1/blockchain/lookup?q=${encodeURIComponent(q)}&chain=${encodeURIComponent(state.chain)}`,
       app: "/api/v1/audit-app",
+      asset: `/api/verify/asset?q=${encodeURIComponent(q)}&network=${encodeURIComponent(assetNetwork)}`,
       node: `/api/v1/nodes/lookup?key=${encodeURIComponent(q)}`,
     };
     const appHeaders = { "Content-Type": "application/json" };
@@ -3059,7 +3081,9 @@
       const data = await res.json();
       if (request !== state.verifyRequest) return;
       if (!data.ok && !(mode === "node" && data.status === "invalid_key")) {
-        const fallback = mode === "app" ? "domainScanError" : mode === "chain" && res.status === 400 ? "invalidChainLookup"
+        const fallback = mode === "app" ? "domainScanError"
+          : mode === "asset" && res.status === 400 ? "invalidAssetQuery"
+          : mode === "chain" && res.status === 400 ? "invalidChainLookup"
           : res.status === 404 ? "backendNotFound" : "toastError";
         state.verifyResult = { message: backendErrorKey(res.status, fallback, data) };
       } else {
@@ -3136,10 +3160,112 @@
       pioneer: renderPioneerLookupResult,
       chain: renderChainLookupResult,
       app: renderAppAuditResult,
+      asset: renderAssetLookupResult,
       node: renderNodeLookup,
       hash: renderHashVerifyResult,
     };
     renderers[mode](data, area);
+  }
+
+  const assetIntFormatter = new Intl.NumberFormat("en", { maximumFractionDigits: 0, useGrouping: true });
+  const assetSupplyFormatter = new Intl.NumberFormat("en", { maximumFractionDigits: 4, useGrouping: true });
+
+  function formatAssetNumber(val, isInteger = false) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "0";
+    return isInteger ? assetIntFormatter.format(Math.round(n)) : assetSupplyFormatter.format(n);
+  }
+
+  function renderAssetLookupResult(data, area) {
+    if (!data || !data.ok) {
+      area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t("toastError"))}</p></div>`;
+      return;
+    }
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const primary = data.primary || assets[0] || null;
+    if (!data.found || !primary) {
+      area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t("assetNotFound"))}</p></div>`;
+      return;
+    }
+
+    const flags = primary.flags || {};
+    const flagPills = [];
+    if (flags.auth_clawback_enabled) {
+      flagPills.push(`<span class="asset-flag-pill flag-warn">⚠ ${escapeHtml(t("assetFlagClawback"))}</span>`);
+    }
+    if (flags.auth_revocable) {
+      flagPills.push(`<span class="asset-flag-pill flag-warn">${escapeHtml(t("assetFlagRevocable"))}</span>`);
+    }
+    if (flags.auth_immutable) {
+      flagPills.push(`<span class="asset-flag-pill flag-ok">${escapeHtml(t("assetFlagImmutable"))}</span>`);
+    }
+    if (!flagPills.length) {
+      flagPills.push(`<span class="asset-flag-pill flag-neutral">${escapeHtml(t("assetFlagStandard"))}</span>`);
+    }
+
+    const isMulti = Boolean(data.multiple_issuers || assets.length > 1);
+    const issuerCount = Number(data.issuer_count || assets.length || 1);
+    const multiWarnHtml = isMulti
+      ? `<div class="asset-multi-warn" role="alert">⚠ ${escapeHtml(String(t("assetMultiIssuerWarn")).replace("{n}", numberText(issuerCount)))}</div>`
+      : "";
+
+    const issuerPp = primary.issuer_passport || null;
+    const isIssuerVerified = Boolean(issuerPp && issuerPp.verified && issuerPp.username && issuerPp.passport_id);
+    const issuerBannerHtml = isIssuerVerified
+      ? `<div class="wallet-crypto-bound-banner asset-issuer-verified-banner">
+          <div class="wallet-crypto-bound-title">${escapeHtml(
+            String(t("assetIssuerVerified"))
+              .replace("{username}", issuerPp.username)
+              .replace("{passportId}", issuerPp.passport_id)
+          )}</div>
+          ${Number.isFinite(Number(issuerPp.trust_score)) ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num" dir="ltr">${numberText(Number(issuerPp.trust_score))} / ${numberText(100)}</span></div>` : ""}
+          ${issuerPp.primary_app_host ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(issuerPp.primary_app_host)}</span></div>` : ""}
+        </div>`
+      : `<div class="asset-issuer-unverified-box">
+          <span class="asset-unverified-pill">${escapeHtml(t("assetIssuerUnverified"))}</span>
+        </div>`;
+
+    const issuerMasked = primary.issuer_masked || truncateMiddle(primary.asset_issuer, 4, 4);
+    const explorerBtn = primary.explorer_url
+      ? `<a href="${escapeHtml(primary.explorer_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass chain-explorer-btn">${escapeHtml(t("btnOpenExplorer"))}</a>`
+      : "";
+
+    const otherIssuersHtml = assets.length > 1
+      ? `<div class="asset-other-issuers">
+          <div class="asset-other-title">${escapeHtml(t("assetOtherIssuersTitle"))}</div>
+          ${assets.slice(1, 5).map((alt) => `
+            <div class="kv-row asset-alt-row">
+              <span class="kv-key mono" dir="ltr">${escapeHtml(alt.issuer_masked || truncateMiddle(alt.asset_issuer, 4, 4))}</span>
+              <span class="kv-val ltr-num" dir="ltr">${escapeHtml(formatAssetNumber(alt.holders_count, true))}</span>
+            </div>
+          `).join("")}
+        </div>`
+      : "";
+
+    area.innerHTML = `
+      <div class="glass-card chain-result-card asset-trust-card">
+        <div class="eco-head chain-card-head">
+          <h3 class="section-title" style="margin:0;">${escapeHtml(t("assetProfileTitle"))}</h3>
+          <span class="pill pill-net">${escapeHtml(networkName(data.network || data.networkLabel))}</span>
+        </div>
+        <div class="asset-code-header">
+          <span class="asset-code-badge mono" dir="ltr">${escapeHtml(primary.asset_code)}</span>
+          <span class="asset-issuer-chip mono" dir="ltr">${escapeHtml(issuerMasked)}</span>
+        </div>
+        ${multiWarnHtml}
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("assetIssuerLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(issuerMasked)}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("assetHoldersLabel"))}</span><span class="kv-val ltr-num" dir="ltr">${escapeHtml(formatAssetNumber(primary.holders_count, true))}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("assetSupplyLabel"))}</span><span class="kv-val ltr-num mono" dir="ltr">${escapeHtml(formatAssetNumber(primary.total_supply, false))}</span></div>
+        ${primary.home_domain ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("assetHomeDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(primary.home_domain)}</span></div>` : ""}
+        <div class="asset-flags-block">
+          <div class="asset-flags-label">${escapeHtml(t("assetFlagsLabel"))}</div>
+          <div class="asset-flags-row">${flagPills.join("")}</div>
+        </div>
+        ${issuerBannerHtml}
+        ${otherIssuersHtml}
+        ${explorerBtn}
+      </div>
+    `;
   }
 
   function renderNodeLookup(data, area) {
@@ -4670,6 +4796,13 @@
         }
       });
     });
+
+    const nodeAuxBtn = document.getElementById("btnVerifyNodeMode");
+    if (nodeAuxBtn) {
+      nodeAuxBtn.addEventListener("click", () => {
+        openNodeLookup();
+      });
+    }
 
     document.querySelectorAll("#chainSwitchRow .mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => {

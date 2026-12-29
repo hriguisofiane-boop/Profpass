@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.9.2-mainnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.9.3-mainnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -239,8 +239,15 @@
             <svg class="mode-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M10 17.5h4"/></svg>
             <span data-i18n="modeApp">تطبيق / رابط</span>
           </button>
-          <button class="mode-btn" data-mode="node" type="button">
-            <svg class="mode-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.8"/><circle cx="8" cy="7" r="1" fill="currentColor"/><circle cx="8" cy="17" r="1" fill="currentColor"/></svg>
+          <button class="mode-btn" data-mode="asset" type="button">
+            <svg class="mode-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9 10.5l3-3 3 3M9 13.5l3 3 3-3"/></svg>
+            <span data-i18n="modeAsset">توكن / أصل</span>
+          </button>
+        </div>
+
+        <div class="verify-aux-row">
+          <button id="btnVerifyNodeMode" class="verify-node-aux-btn" data-aux-mode="node" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.8"/><circle cx="8" cy="7" r="1" fill="currentColor"/><circle cx="8" cy="17" r="1" fill="currentColor"/></svg>
             <span data-i18n="nodeMode">فحص عقدة</span>
           </button>
         </div>
@@ -588,8 +595,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.9.2-mainnet"></script>
+  <script src="/i18n.js?v=6.9.3-mainnet"></script>
   <script src="/qr.js?v=3.0.3"></script>
-  <script src="/app.js?v=6.9.2-mainnet"></script>
+  <script src="/app.js?v=6.9.3-mainnet"></script>
 </body>
 </html>

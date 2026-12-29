@@ -503,6 +503,7 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
           home_domain: top.home_domain,
           multiple_issuers: Boolean(assetRes.multiple_issuers),
           issuer_count: Number(assetRes.issuer_count || 1),
+          issuer_count_capped: Boolean(assetRes.issuer_count_capped),
           issuer_passport: top.issuer_passport,
           issued_at: issuedAt,
         }
@@ -524,6 +525,7 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
           home_domain: null,
           multiple_issuers: false,
           issuer_count: 0,
+          issuer_count_capped: false,
           issuer_passport: {
             verified: false,
             username: null,
@@ -1480,34 +1482,51 @@ function extractHorizonAssetHomeDomain(rec) {
   return null;
 }
 
-async function lookupIssuerPassportForAsset(env, issuerKey, network) {
-  const empty = {
-    verified: false,
-    username: null,
-    passport_id: null,
-    trust_score: 0,
-    primary_app_host: null,
-  };
-  const keyUpper = normalizePiWalletKey(issuerKey);
-  if (!keyUpper || !hasValidDb(env) || network === "stellar") return empty;
+const ASSET_HORIZON_PAGE_LIMIT = 200;
+
+const CANONICAL_STELLAR_ISSUERS = Object.freeze({
+  USDC: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  EURC: "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2",
+  AQUA: "GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA",
+});
+
+async function lookupIssuerPassportsBatch(env, issuerKeys, network) {
+  const resultMap = new Map();
+  if (!hasValidDb(env) || network === "stellar") return resultMap;
+  const uniqueKeys = Array.from(new Set(
+    (Array.isArray(issuerKeys) ? issuerKeys : [])
+      .map((k) => normalizePiWalletKey(k))
+      .filter(Boolean)
+  ));
+  if (!uniqueKeys.length) return resultMap;
   try {
     await ensureSchema(env);
-    const pRow = await env.DB.prepare(
-      "SELECT * FROM passports WHERE UPPER(TRIM(bound_wallet)) = ? AND verified = 1 LIMIT 1"
-    ).bind(keyUpper).first();
-    if (!pRow || !pRow.passport_id) return empty;
-    const trustDetails = await getTrustScoreDetails(pRow, env);
-    const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, pRow.username, network);
-    return {
-      verified: true,
-      username: pRow.username,
-      passport_id: pRow.passport_id,
-      trust_score: trustDetails.total,
-      primary_app_host: primaryAppHost || null,
-    };
-  } catch (_) {
-    return empty;
-  }
+    const chunkSize = 80;
+    const matchedRows = [];
+    for (let i = 0; i < uniqueKeys.length; i += chunkSize) {
+      const chunk = uniqueKeys.slice(i, i + chunkSize);
+      const ph = chunk.map(() => "?").join(", ");
+      const res = await env.DB.prepare(
+        `SELECT * FROM passports WHERE UPPER(TRIM(bound_wallet)) IN (${ph}) AND verified = 1`
+      ).bind(...chunk).all();
+      const rows = (res && Array.isArray(res.results)) ? res.results : [];
+      for (const row of rows) matchedRows.push(row);
+    }
+    for (const pRow of matchedRows) {
+      const key = normalizePiWalletKey(pRow.bound_wallet);
+      if (!key || !pRow.passport_id || resultMap.has(key)) continue;
+      const trustDetails = await getTrustScoreDetails(pRow, env);
+      const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, pRow.username, network);
+      resultMap.set(key, {
+        verified: true,
+        username: pRow.username,
+        passport_id: pRow.passport_id,
+        trust_score: trustDetails.total,
+        primary_app_host: primaryAppHost || null,
+      });
+    }
+  } catch (_) {}
+  return resultMap;
 }
 
 async function lookupHorizonAssets(rawQ, rawNetwork, env) {
@@ -1517,20 +1536,49 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
   const net = resolveAssetNetwork(rawNetwork, env);
   const rawCode = parsed.assetCode;
   const upperCode = rawCode.toUpperCase();
-  const isAllLower = rawCode !== upperCode && rawCode === rawCode.toLowerCase();
-  const candidateCodes = rawCode === upperCode
-    ? [rawCode]
-    : (isAllLower ? [upperCode, rawCode] : [rawCode, upperCode]);
+  // Always try UPPERCASE first (e.g. Usdc -> USDC); only fall back to raw casing if uppercase returns 0 records
+  const candidateCodes = rawCode === upperCode ? [upperCode] : [upperCode, rawCode];
 
   let records = [];
   let resolvedCode = candidateCodes[0];
+  let issuerCountCapped = false;
 
   try {
+    const canonicalStellarIssuer = (net.isStellar && !parsed.assetIssuer && CANONICAL_STELLAR_ISSUERS[upperCode])
+      ? CANONICAL_STELLAR_ISSUERS[upperCode]
+      : null;
+
     for (const codeTry of candidateCodes) {
-      const qs = new URLSearchParams({ asset_code: codeTry, limit: "10" });
+      const qs = new URLSearchParams({ asset_code: codeTry, limit: String(ASSET_HORIZON_PAGE_LIMIT) });
       if (parsed.assetIssuer) qs.set("asset_issuer", parsed.assetIssuer);
       const endpoint = `${net.horizonBase}/assets?${qs.toString()}`;
-      const res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 5500);
+
+      let res;
+      let canonicalRec = null;
+
+      if (canonicalStellarIssuer && codeTry === upperCode) {
+        const canonQs = new URLSearchParams({
+          asset_code: upperCode,
+          asset_issuer: canonicalStellarIssuer,
+          limit: "1",
+        });
+        const canonEndpoint = `${net.horizonBase}/assets?${canonQs.toString()}`;
+        const [mainSettled, canonSettled] = await Promise.allSettled([
+          fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 5500),
+          fetchJsonWithTimeout(canonEndpoint, { headers: { Accept: "application/json" } }, 5500),
+        ]);
+        if (mainSettled.status === "rejected") throw mainSettled.reason;
+        res = mainSettled.value;
+        if (canonSettled.status === "fulfilled" && canonSettled.value?.ok && canonSettled.value.json) {
+          const canonList = Array.isArray(canonSettled.value.json?._embedded?.records)
+            ? canonSettled.value.json._embedded.records
+            : [];
+          if (canonList.length > 0) canonicalRec = canonList[0];
+        }
+      } else {
+        res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 5500);
+      }
+
       if (!res.ok || !res.json) {
         return {
           ok: false,
@@ -1544,8 +1592,19 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
         };
       }
       const list = Array.isArray(res.json?._embedded?.records) ? res.json._embedded.records : [];
-      if (list.length > 0) {
-        records = list;
+      if (list.length >= ASSET_HORIZON_PAGE_LIMIT) {
+        issuerCountCapped = true;
+      }
+      const merged = [...list];
+      if (canonicalRec) {
+        const canonIssuerUpper = String(canonicalRec.asset_issuer || "").trim().toUpperCase();
+        const alreadyPresent = merged.some(
+          (r) => String(r.asset_issuer || "").trim().toUpperCase() === canonIssuerUpper
+        );
+        if (!alreadyPresent) merged.push(canonicalRec);
+      }
+      if (merged.length > 0) {
+        records = merged;
         resolvedCode = codeTry;
         break;
       }
@@ -1564,9 +1623,12 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
     };
   }
 
-  const normalized = records.map((rec) => {
+  const dedupedByIssuer = new Map();
+  for (const rec of records) {
     const code = String(rec.asset_code || resolvedCode).trim();
     const issuerKey = normalizePiWalletKey(rec.asset_issuer) || String(rec.asset_issuer || "").trim().toUpperCase();
+    const dedupeKey = `${code}:${issuerKey}`;
+    if (dedupedByIssuer.has(dedupeKey)) continue;
     const authAccounts = rec.accounts && rec.accounts.authorized !== undefined
       ? Number(rec.accounts.authorized) + Number(rec.accounts.authorized_to_maintain_liabilities || 0)
       : Number(rec.num_accounts || 0);
@@ -1586,7 +1648,7 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
       ? `${net.explorerBase}/asset/${encodeURIComponent(code)}-${encodeURIComponent(issuerKey)}`
       : `${net.explorerBase}/accounts/${encodeURIComponent(issuerKey)}`;
 
-    return {
+    dedupedByIssuer.set(dedupeKey, {
       asset_code: code,
       asset_issuer: issuerKey,
       issuer_masked: maskWalletAddress(issuerKey) || issuerKey,
@@ -1602,38 +1664,41 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
         trust_score: 0,
         primary_app_host: null,
       },
-    };
-  });
+    });
+  }
+  const normalized = Array.from(dedupedByIssuer.values());
 
-  // Sort by holders descending, tie-breaking by numeric total_supply descending
+  // Batch ProofPass D1 bound_wallet cross-check BEFORE sorting so verified issuers always rank #1
+  const passportMap = await lookupIssuerPassportsBatch(
+    env,
+    normalized.map((item) => item.asset_issuer),
+    net.network
+  );
+  for (const item of normalized) {
+    const matchedPp = passportMap.get(item.asset_issuer);
+    if (matchedPp) item.issuer_passport = matchedPp;
+  }
+
+  // Sort by: (1) ProofPass verified issuer first, (2) highest holders_count descending, (3) total_supply descending
   normalized.sort((a, b) => {
+    const verDiff = (b.issuer_passport?.verified ? 1 : 0) - (a.issuer_passport?.verified ? 1 : 0);
+    if (verDiff !== 0) return verDiff;
     if (b.holders_count !== a.holders_count) return b.holders_count - a.holders_count;
     return (Number(b.total_supply) || 0) - (Number(a.total_supply) || 0);
   });
 
-  // ProofPass D1 cross-check on bound_wallet for each matched issuer
-  const issuerPassportCache = new Map();
-  for (const item of normalized) {
-    if (!item.asset_issuer) continue;
-    if (!issuerPassportCache.has(item.asset_issuer)) {
-      issuerPassportCache.set(
-        item.asset_issuer,
-        await lookupIssuerPassportForAsset(env, item.asset_issuer, net.network)
-      );
-    }
-    item.issuer_passport = issuerPassportCache.get(item.asset_issuer);
-  }
-
-  const issuerCount = normalized.length;
-  const multipleIssuers = issuerCount > 1;
-  for (const item of normalized) {
+  const issuerCount = issuerCountCapped ? ASSET_HORIZON_PAGE_LIMIT : normalized.length;
+  const multipleIssuers = issuerCountCapped || normalized.length > 1;
+  const topAssets = normalized.slice(0, 25);
+  for (const item of topAssets) {
     item.multiple_issuers = multipleIssuers;
     item.issuer_count = issuerCount;
+    item.issuer_count_capped = issuerCountCapped;
   }
 
   return {
     ok: true,
-    found: normalized.length > 0,
+    found: topAssets.length > 0,
     network: net.network,
     networkLabel: net.networkLabel,
     query: {
@@ -1643,8 +1708,9 @@ async function lookupHorizonAssets(rawQ, rawNetwork, env) {
     },
     multiple_issuers: multipleIssuers,
     issuer_count: issuerCount,
-    primary: normalized[0] || null,
-    assets: normalized,
+    issuer_count_capped: issuerCountCapped,
+    primary: topAssets[0] || null,
+    assets: topAssets,
   };
 }
 

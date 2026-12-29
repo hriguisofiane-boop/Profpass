@@ -2967,20 +2967,31 @@
           renderVerifyResult();
           return;
         }
-        // If user explicitly picked Tx / Wallet tile and hash wasn't a ProofPass hash, try Horizon Tx lookup
-        if (activeMode === "chain") {
-          const chainRes = await fetch(`/api/v1/blockchain/lookup?q=${encodeURIComponent(q)}&chain=${encodeURIComponent(state.chain)}`);
-          const chainData = await chainRes.json();
-          if (request !== state.verifyRequest) return;
-          if (chainRes.ok && chainData.ok) {
-            state.verifyResult = { mode: "chain", data: chainData };
-            renderVerifyResult();
-            return;
-          }
-          if (chainData && (chainData.errorCode === "horizon_timeout" || chainData.errorCode === "horizon_unavailable")) {
-            state.verifyResult = { message: backendErrorKey(chainRes.status, "horizonUnavailableError", chainData) };
-            renderVerifyResult();
-            return;
+        // Smart 64-char fallback: if not a ProofPass proof_hash, try live Horizon txid lookup
+        // (directly on Tx / Wallet tile, or auto-switching from Pioneer tile when a live tx matches)
+        if (activeMode === "chain" || activeMode === "pioneer") {
+          try {
+            const chainRes = await fetch(`/api/v1/blockchain/lookup?q=${encodeURIComponent(q)}&chain=${encodeURIComponent(state.chain)}`);
+            const chainData = await chainRes.json();
+            if (request !== state.verifyRequest) return;
+            if (chainRes.ok && chainData.ok) {
+              if (activeMode !== "chain") {
+                setVerifyMode("chain");
+                input.value = q;
+                syncVerifyClearButton();
+                showToast(t("autoSwitchChain"), 2600);
+              }
+              state.verifyResult = { mode: "chain", data: chainData };
+              renderVerifyResult();
+              return;
+            }
+            if (activeMode === "chain" && chainData && (chainData.errorCode === "horizon_timeout" || chainData.errorCode === "horizon_unavailable")) {
+              state.verifyResult = { message: backendErrorKey(chainRes.status, "horizonUnavailableError", chainData) };
+              renderVerifyResult();
+              return;
+            }
+          } catch (_) {
+            if (activeMode === "chain") throw _;
           }
         }
         state.verifyResult = {
@@ -3278,10 +3289,6 @@
       ? String(t("walletRecentTxCount")).replace("{n}", recentCountNum)
       : "—";
 
-    const balanceVal = data.balance !== undefined && data.balance !== null
-      ? `${numberText(Number(data.balance))}${data.asset ? ` ${data.asset}` : ""}`
-      : "—";
-
     const ppBadgeHtml = isLinked
       ? `<div class="chain-pp-match-box">
           <span class="pill pill-net chain-pp-match-pill">✓ ${escapeHtml(t("walletLinkedVerified"))}</span>
@@ -3302,7 +3309,6 @@
         </div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("chainAccount"))}</span><span class="kv-val mono chain-hash-val" dir="ltr">${escapeHtml(truncateMiddle(accountId, 10, 6))}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletActivationLabel"))}</span><span class="kv-val"><span class="pill ${isActive ? "pill-net" : "pill-warn"}">${escapeHtml(t(isActive ? "walletActiveOnChain" : "walletNotFoundInactive"))}</span></span></div>
-        ${isActive ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("chainBalance"))}</span><span class="kv-val mono ltr-num" dir="ltr">${escapeHtml(balanceVal)}</span></div>` : ""}
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletFirstActivityLabel"))}</span>${firstActivityHtml}</div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("walletRecentTxLabel"))}</span><span class="kv-val ltr-num">${escapeHtml(recentActivityStr)}</span></div>
         ${isActive && data.lastModifiedLedger ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">#${escapeHtml(String(data.lastModifiedLedger))}</span></div>` : ""}

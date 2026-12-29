@@ -4163,6 +4163,14 @@
     const verifiedDate = formatLocalDateTime(app.verifiedAt);
     const expiresDate = formatLocalDateTime(app.expiresAt);
     const primaryHost = resolveVerifiedAppDisplayHost(app) || app.domain || "";
+    const rawAppEnv = String(app.app_environment || app.appEnvironment || "").trim().toLowerCase();
+    const appEnv = rawAppEnv === "mainnet" ? "mainnet" : (rawAppEnv === "testnet" ? "testnet" : "dynamic");
+    const envPillClass = appEnv === "mainnet"
+      ? "env-mainnet"
+      : (appEnv === "testnet" ? "env-testnet" : "env-dynamic");
+    const envPillLabel = appEnv === "mainnet"
+      ? t("appEnvMainnet")
+      : (appEnv === "testnet" ? t("appEnvTestnet") : t("appEnvDynamic"));
     const bp = app.blockchain_proof || app.blockchainProof || null;
     const bpTxid = bp && bp.txid ? String(bp.txid).trim() : "";
     const bpExplorerUrl = bp && (bp.explorer_url || bp.explorerUrl)
@@ -4193,6 +4201,7 @@
       </div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="kv-val mono public-app-domain" dir="ltr">${escapeHtml(primaryHost)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("lblStatus"))}</span><span class="kv-val">${escapeHtml(formatAppStatusLabel(app.status))}</span></div>
+      <div class="kv-row app-env-row"><span class="kv-key">${escapeHtml(t("lblAppEnvironment"))}</span><span class="kv-val"><span class="pill app-env-pill ${envPillClass}" data-app-env="${escapeHtml(appEnv)}">${escapeHtml(envPillLabel)}</span></span></div>
       <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblVerifiedDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(verifiedDate)}</span></div>
       <div class="kv-row cred-date-row"><span class="kv-key">${escapeHtml(t("lblExpiresDate"))}</span><span class="kv-val pp-timestamp" dir="ltr">${escapeHtml(expiresDate)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(app.checks && app.checks.httpsOk)}</span></div>

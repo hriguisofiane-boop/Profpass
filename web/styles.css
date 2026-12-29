@@ -2474,6 +2474,44 @@ html, body {
   box-sizing: border-box;
 }
 
+/* Transparent App Environment Pill (v6.9.1) */
+.app-env-row {
+  align-items: center;
+  gap: 8px;
+}
+
+.app-env-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-env-pill.env-mainnet {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.44);
+  color: #6ee7b7;
+}
+
+.app-env-pill.env-testnet {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  color: #fcd34d;
+}
+
+.app-env-pill.env-dynamic {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  color: #cbd5e1;
+}
+
 .verify-input-wrap {
   position: relative;
   flex: 1;

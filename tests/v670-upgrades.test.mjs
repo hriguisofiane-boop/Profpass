@@ -3542,7 +3542,143 @@ try {
   }
   console.log("PASS V690-29: Public Signed Trust API (/api/v1/trust for username/wallet/domain + 400 validation) & Ed25519 Key Discovery (/.well-known/proofpass-keys.json + offline crypto verification) verified");
 
-  console.log("\nALL V6.9.0 UPGRADE, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V691-30: Transparent App Environment Detection (Mainnet / Testnet / Dynamic)
+  // =========================================================================
+  {
+    const prevFetch = globalThis.fetch;
+    const validKey = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    const mockPages = {
+      "https://env-sandbox.example.app": `<!doctype html><html><head><title>Sandbox Pi App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><script>Pi.init({ version: "2.0", sandbox: true });</script></head><body>OK</body></html>`,
+      "https://env-mainnet.example.app": `<!doctype html><html><head><title>Mainnet Pi App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><script>Pi.init({ version: "2.0", sandbox: false });</script></head><body>OK</body></html>`,
+      "https://env-dynamic.example.app": `<!doctype html><html><head><title>Dynamic Pi App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><script>const isTestnet = location.host.includes("test"); Pi.init({ version: "2.0", sandbox: isTestnet });</script></head><body>OK</body></html>`,
+      "https://my-demo-testnet.example.app": `<!doctype html><html><head><title>Testnet Host App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><script>Pi.init({ version: "2.0", sandbox: false });</script></head><body>OK</body></html>`,
+      "https://testlive.example.app": `<!doctype html><html><head><title>Testlive Host App</title><script src="https://sdk.minepi.com/pi-sdk.js"></script><script>Pi.init({ version: "2.0" });</script></head><body>OK</body></html>`,
+    };
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      for (const [origin, html] of Object.entries(mockPages)) {
+        if (s === origin || s === `${origin}/`) {
+          return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+        }
+        if (s === `${origin}/validation-key.txt`) {
+          return new Response(validKey, { status: 200, headers: { "Content-Type": "text/plain" } });
+        }
+      }
+      return prevFetch(url, init);
+    };
+
+    try {
+      // 30a. Audit & Technical Scan detect all 4 environment cases accurately and NEVER block Testnet apps
+      const scanSandbox = await req("/api/v1/apps/scan", { body: { url: "https://env-sandbox.example.app" } });
+      assert.equal(scanSandbox.status, 200);
+      assert.equal(scanSandbox.data.allChecksPassed, true, "Testnet/sandbox app MUST NEVER be blocked from verification");
+      assert.equal(scanSandbox.data.canProveOwnership, true);
+      assert.equal(scanSandbox.data.app_environment, "testnet");
+
+      const scanMainnet = await req("/api/v1/apps/scan", { body: { url: "https://env-mainnet.example.app" } });
+      assert.equal(scanMainnet.status, 200);
+      assert.equal(scanMainnet.data.allChecksPassed, true);
+      assert.equal(scanMainnet.data.app_environment, "mainnet");
+
+      const scanDynamic = await req("/api/v1/apps/scan", { body: { url: "https://env-dynamic.example.app" } });
+      assert.equal(scanDynamic.status, 200);
+      assert.equal(scanDynamic.data.allChecksPassed, true);
+      assert.equal(scanDynamic.data.app_environment, "dynamic");
+
+      const scanTestnetHost = await req("/api/v1/apps/scan", { body: { url: "https://my-demo-testnet.example.app" } });
+      assert.equal(scanTestnetHost.status, 200);
+      assert.equal(scanTestnetHost.data.allChecksPassed, true);
+      assert.equal(scanTestnetHost.data.app_environment, "testnet");
+
+      const auditTestlive = await req("/api/v1/audit-app", { body: { url: "https://testlive.example.app" } });
+      assert.equal(auditTestlive.status, 200);
+      assert.equal(auditTestlive.data.app_environment, "testnet");
+
+      // 30b. Persist in connected_apps & expose in Public App Verification API (/api/v1/apps/:domain) + Signed Trust API (/api/v1/trust?domain=...)
+      const nowIso = new Date().toISOString();
+      const expIso = new Date(Date.now() + 90 * 86400 * 1000).toISOString();
+      sqlite.prepare(`
+        INSERT OR REPLACE INTO connected_apps (
+          id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
+          status, verification_token, token_expires_at, verified_at, expires_at,
+          https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, app_environment, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'verified', NULL, NULL, ?, ?, 1, 1, 1, 3, 100, ?, ?, ?)
+      `).run("app_env_mn_1", "env-mainnet.example.app", "pi-testnet", "Mainnet Pi App", "https://env-mainnet.example.app", "PioneerAlpha", "uid-alpha", nowIso, expIso, "mainnet", nowIso, nowIso);
+
+      sqlite.prepare(`
+        INSERT OR REPLACE INTO connected_apps (
+          id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
+          status, verification_token, token_expires_at, verified_at, expires_at,
+          https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, app_environment, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'verified', NULL, NULL, ?, ?, 1, 1, 1, 3, 100, NULL, ?, ?)
+      `).run("app_env_leg_1", "legacy-null-env.example.app", "pi-testnet", "Legacy App", "https://legacy-null-env.example.app", "PioneerAlpha", "uid-alpha", nowIso, expIso, nowIso, nowIso);
+
+      const pubMain = await req("/api/v1/apps/env-mainnet.example.app");
+      assert.equal(pubMain.status, 200);
+      assert.equal(pubMain.data.found, true);
+      assert.equal(pubMain.data.app.app_environment, "mainnet");
+      assert.equal(pubMain.data.app_environment, "mainnet");
+
+      const pubLegacy = await req("/api/v1/apps/legacy-null-env.example.app");
+      assert.equal(pubLegacy.status, 200);
+      assert.equal(pubLegacy.data.app.app_environment, "dynamic", "Legacy D1 row with NULL app_environment must safely default to dynamic");
+
+      // Ed25519 Signed Trust API includes app_environment inside the signed payload
+      const jwksR = await req("/.well-known/proofpass-keys.json");
+      const pubJwk30 = jwksR.data.keys[0];
+      const pubKey30 = await crypto.subtle.importKey("jwk", pubJwk30, { name: "Ed25519" }, false, ["verify"]);
+      const trustMainDom = await req("/api/v1/trust?domain=env-mainnet.example.app");
+      assert.equal(trustMainDom.status, 200);
+      assert.equal(trustMainDom.data.app_environment, "mainnet");
+      assert.equal(trustMainDom.data.payload.app_environment, "mainnet");
+      const canon30 = (function c(v) {
+        if (v === null || typeof v !== "object") return JSON.stringify(v);
+        if (Array.isArray(v)) return `[${v.map(c).join(",")}]`;
+        return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${c(v[k])}`).join(",")}}`;
+      })(trustMainDom.data.payload);
+      const b64u = trustMainDom.data.attestation.signature;
+      const sigBytes30 = Uint8Array.from(Buffer.from(b64u.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64u.length % 4)) % 4), "base64"));
+      const sigOk30 = await crypto.subtle.verify("Ed25519", pubKey30, sigBytes30, new TextEncoder().encode(canon30));
+      assert.equal(sigOk30, true, "Ed25519 domain trust payload containing app_environment must verify");
+
+      // 30c. UI i18n coverage across all 8 languages + renderPublicAppVerification pills
+      const envUiSb = makeSandbox({ navLang: "en-US" });
+      for (const lang of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+        const dict = envUiSb.sb.window.PROOFPASS_I18N[lang];
+        assert.ok(dict && dict.lblAppEnvironment && dict.appEnvMainnet && dict.appEnvTestnet && dict.appEnvDynamic, `Missing v6.9.1 app environment i18n keys in ${lang}`);
+      }
+      for (const [envVal, expectedClass, expectedEn] of [
+        ["mainnet", "env-mainnet", "Mainnet"],
+        ["testnet", "env-testnet", "Testnet (Sandbox)"],
+        ["dynamic", "env-dynamic", "Auto (Dynamic)"],
+      ]) {
+        envUiSb.hooks.setLanguage("en");
+        envUiSb.hooks.renderPublicAppVerification({
+          domain: "demo.example.app",
+          appName: "Demo App",
+          status: "verified",
+          app_environment: envVal,
+          verifiedAt: nowIso,
+          expiresAt: expIso,
+          badgeUrl: "/api/v1/badge/demo.example.app.svg",
+          checks: { httpsOk: true, validationKeyOk: true, piSdkOk: true },
+        });
+        const htmlOut = envUiSb.nodes.publicAppVerifyBody.innerHTML;
+        assert.ok(htmlOut.includes("App Environment"), "Must render App Environment label");
+        assert.ok(htmlOut.includes(`app-env-pill ${expectedClass}`), `Must render pill class ${expectedClass}`);
+        assert.ok(htmlOut.includes(expectedEn), `Must render localized pill text ${expectedEn}`);
+      }
+      assert.ok(indexHtml.includes("/app.js?v=6.9.1-testnet"), "index.html must bump app.js cache buster to 6.9.1-testnet");
+      assert.ok(indexHtml.includes("/i18n.js?v=6.9.1-testnet"), "index.html must bump i18n.js cache buster to 6.9.1-testnet");
+      assert.ok(indexHtml.includes("/styles.css?v=6.9.1-testnet"), "index.html must bump styles.css cache buster to 6.9.1-testnet");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+  console.log("PASS V691-30: Transparent App Environment Detection (sandbox:true/false/dynamic/testnet-host), non-blocking verification, legacy D1 fallback, Ed25519 domain trust payload & 8-language i18n verified");
+
+  console.log("\nALL V6.9.1 UPGRADE, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

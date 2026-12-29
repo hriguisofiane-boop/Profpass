@@ -476,6 +476,7 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
     ? appRow.pinet_domain
     : (/(^|\.)pinet\.com$/i.test(norm.domain) ? norm.domain : null);
   const primaryHost = pinetHost || canonicalHost;
+  const appEnvironment = normalizeAppEnvironment(appRow?.app_environment, canonicalHost);
   const payload = {
     issuer,
     network: cfg.piNetwork,
@@ -484,6 +485,7 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
     verified: isVerified,
     stamped: Boolean(blockchainProof && blockchainProof.txid),
     status: effectiveStatus,
+    app_environment: appEnvironment,
     primary_host: primaryHost,
     canonical_host: canonicalHost,
     pinet_host: pinetHost,
@@ -644,7 +646,8 @@ async function ensureSchema(env) {
         pi_sdk_ok INTEGER NOT NULL DEFAULT 0,
         trust_score INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL,
-        checked_at TEXT NOT NULL
+        checked_at TEXT NOT NULL,
+        app_environment TEXT DEFAULT 'dynamic'
       )
     `),
     env.DB.prepare(`
@@ -667,6 +670,7 @@ async function ensureSchema(env) {
         checks_passed INTEGER NOT NULL DEFAULT 0,
         trust_score INTEGER NOT NULL DEFAULT 0,
         pinet_domain TEXT,
+        app_environment TEXT DEFAULT 'dynamic',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         UNIQUE(domain, network)
@@ -688,6 +692,8 @@ async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN trust_score INTEGER").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN score_refreshed_at TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE connected_apps ADD COLUMN pinet_domain TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE connected_apps ADD COLUMN app_environment TEXT DEFAULT 'dynamic'").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE app_audits ADD COLUMN app_environment TEXT DEFAULT 'dynamic'").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_connected_apps_pinet ON connected_apps(pinet_domain, network)").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_user_type_domain ON credentials(username, type, domain)").run(); } catch (_) {}
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credentials_proof_hash ON credentials(proof_hash)").run(); } catch (_) {}
@@ -2463,6 +2469,49 @@ function hasPiSdkSignature(text) {
   return hasOfficialPiSdkUrl(text) || /\bPi\.(init|authenticate)\s*\(/i.test(text);
 }
 
+function isExplicitTestnetHost(hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  if (!h) return false;
+  return /(?:testnet|testlive)/i.test(h);
+}
+
+function normalizeAppEnvironment(raw, host = "") {
+  const v = String(raw || "").trim().toLowerCase();
+  if (isExplicitTestnetHost(host)) return "testnet";
+  if (v === "mainnet" || v === "testnet" || v === "dynamic") return v;
+  return "dynamic";
+}
+
+function detectAppEnvironment({ host = "", texts = [] } = {}) {
+  if (isExplicitTestnetHost(host)) return "testnet";
+  let hasExplicitTrue = false;
+  let hasExplicitFalse = false;
+  let hasDynamicSandbox = false;
+  const initCallRe = /\bPi\.init\s*\(\s*\{([\s\S]{0,400}?)\}\s*\)/gi;
+  for (const rawText of texts) {
+    if (!rawText) continue;
+    const text = String(rawText);
+    let match;
+    initCallRe.lastIndex = 0;
+    while ((match = initCallRe.exec(text)) !== null) {
+      const body = match[1] || "";
+      const sandboxMatch = body.match(/(?:^|[,{\s])["']?\bsandbox\b["']?\s*:\s*([^,}\n]+)/i);
+      if (!sandboxMatch) continue;
+      const expr = String(sandboxMatch[1] || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").trim();
+      if (/^true$/i.test(expr)) {
+        hasExplicitTrue = true;
+      } else if (/^false$/i.test(expr)) {
+        hasExplicitFalse = true;
+      } else if (expr) {
+        hasDynamicSandbox = true;
+      }
+    }
+  }
+  if (hasExplicitTrue && !hasExplicitFalse && !hasDynamicSandbox) return "testnet";
+  if (hasExplicitFalse && !hasExplicitTrue && !hasDynamicSandbox) return "mainnet";
+  return "dynamic";
+}
+
 function extractSameOriginScriptUrls(html, baseUrl, origin, limit = SCRIPT_FALLBACK_MAX_CANDIDATES) {
   if (!html || !baseUrl || !origin) return [];
   let originUrl;
@@ -2507,8 +2556,9 @@ function extractSameOriginScriptUrls(html, baseUrl, origin, limit = SCRIPT_FALLB
   return [...priorityUrls, ...otherUrls].slice(0, limit);
 }
 
-async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limit = SCRIPT_FALLBACK_MAX_CANDIDATES) {
+async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limit = SCRIPT_FALLBACK_MAX_CANDIDATES, outScriptTexts = null) {
   const scriptUrls = extractSameOriginScriptUrls(html, baseUrl, origin, limit);
+  let foundSdk = false;
   for (const scriptUrl of scriptUrls) {
     const res = await safePublicHttpsFetch(scriptUrl, {
       env,
@@ -2517,11 +2567,14 @@ async function inspectSameOriginScriptsForPiSdk(html, baseUrl, origin, env, limi
       truncateBody: true,
       headers: { Accept: "application/javascript,text/javascript,*/*" },
     }, SCRIPT_FALLBACK_TIMEOUT_MS);
-    if (res.ok && res.text && hasPiSdkSignature(res.text)) {
-      return true;
+    if (res.ok && res.text) {
+      if (Array.isArray(outScriptTexts)) outScriptTexts.push(res.text);
+      if (hasPiSdkSignature(res.text)) {
+        return true;
+      }
     }
   }
-  return false;
+  return foundSdk;
 }
 
 const OFFICIAL_PINET_APPS = Object.freeze({
@@ -2847,8 +2900,10 @@ async function runAppAudit(rawUrlInput, env) {
     }
   } catch (_) {}
 
-  // Same-Origin Script Fallback Scan: ONLY when not flagged as phishing/danger and Pi SDK was not already detected in HTML
-  if (!piSdkOk && httpsOk && reachable && fetchedHtmlText) {
+  // Same-Origin Script Fallback Scan: when not flagged as phishing/danger and either Pi SDK is missing or environment is not yet resolved
+  const inspectedScriptTexts = [];
+  let appEnvironment = detectAppEnvironment({ host, texts: fetchedHtmlText ? [fetchedHtmlText] : [] });
+  if ((!piSdkOk || appEnvironment === "dynamic") && httpsOk && reachable && fetchedHtmlText) {
     const prelimPhishing = evaluatePiPhishingRisk({
       host,
       pathname: parsed.pathname || "",
@@ -2859,13 +2914,21 @@ async function runAppAudit(rawUrlInput, env) {
     });
     if (prelimPhishing.phishingRisk === "none") {
       try {
-        piSdkOk = await inspectSameOriginScriptsForPiSdk(
+        const scriptFoundSdk = await inspectSameOriginScriptsForPiSdk(
           fetchedHtmlText,
           fetchedHtmlFinalUrl || targetUrl,
           origin,
           env,
-          SCRIPT_FALLBACK_MAX_CANDIDATES
+          SCRIPT_FALLBACK_MAX_CANDIDATES,
+          inspectedScriptTexts
         );
+        if (!piSdkOk && scriptFoundSdk) piSdkOk = true;
+        if (inspectedScriptTexts.length) {
+          appEnvironment = detectAppEnvironment({
+            host,
+            texts: [fetchedHtmlText, ...inspectedScriptTexts],
+          });
+        }
       } catch (_) {}
     }
   }
@@ -2941,11 +3004,18 @@ async function runAppAudit(rawUrlInput, env) {
     await ensureSchema(env);
     await env.DB.prepare(`
       INSERT OR REPLACE INTO app_audits (
-        url, app_name, https_ok, validation_key_ok, pi_sdk_ok, trust_score, status, checked_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        url, app_name, https_ok, validation_key_ok, pi_sdk_ok, trust_score, status, checked_at, app_environment
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      origin, appName, httpsOk ? 1 : 0, validationKeyOk ? 1 : 0, piSdkOk ? 1 : 0, trustScore, status, now
+      origin, appName, httpsOk ? 1 : 0, validationKeyOk ? 1 : 0, piSdkOk ? 1 : 0, trustScore, status, now, appEnvironment
     ).run();
+    if (httpsOk && !/(^|\.)pinet\.com$/i.test(host) && (appEnvironment !== "dynamic" || isExplicitTestnetHost(host))) {
+      try {
+        await env.DB.prepare(
+          "UPDATE connected_apps SET app_environment = ? WHERE domain = ? AND network = ?"
+        ).bind(appEnvironment, host, cfg.network).run();
+      } catch (_) {}
+    }
   }
 
   const pinetWrapperLimited = Boolean(
@@ -2986,6 +3056,8 @@ async function runAppAudit(rawUrlInput, env) {
     reachable,
     piSdkOk,
     pi_sdk_detected: piSdkOk,
+    app_environment: appEnvironment,
+    appEnvironment,
     validationKeyOk,
     securityHeadersOk,
     registryVerified: Boolean(registryHit || linkedVerifiedApp),
@@ -3425,6 +3497,8 @@ function formatConnectedAppRow(row, env) {
     appName: row.app_name,
     appUrl: row.app_url,
     pinetDomain: row.pinet_domain || null,
+    app_environment: normalizeAppEnvironment(row.app_environment, row.domain),
+    appEnvironment: normalizeAppEnvironment(row.app_environment, row.domain),
     ownerUsername: row.owner_username || null,
     status: effectiveStatus,
     storedStatus: row.status,
@@ -3490,7 +3564,9 @@ async function performTechnicalAppScan(rawUrl, env) {
     validationKeyOk = true;
   }
 
-  if (!piSdkOk && pageRes.ok && pageRes.text) {
+  const inspectedScriptTexts = [];
+  let appEnvironment = detectAppEnvironment({ host: domain, texts: pageRes.ok && pageRes.text ? [pageRes.text] : [] });
+  if ((!piSdkOk || appEnvironment === "dynamic") && pageRes.ok && pageRes.text) {
     const prelimPhishing = evaluatePiPhishingRisk({
       host: domain,
       pathname: parsed.pathname || "",
@@ -3500,13 +3576,21 @@ async function performTechnicalAppScan(rawUrl, env) {
       piSdkOk,
     });
     if (prelimPhishing.phishingRisk === "none") {
-      piSdkOk = await inspectSameOriginScriptsForPiSdk(
+      const scriptFoundSdk = await inspectSameOriginScriptsForPiSdk(
         pageRes.text,
         pageRes.finalUrl || targetUrl,
         origin,
         env,
-        SCRIPT_FALLBACK_MAX_CANDIDATES
+        SCRIPT_FALLBACK_MAX_CANDIDATES,
+        inspectedScriptTexts
       );
+      if (!piSdkOk && scriptFoundSdk) piSdkOk = true;
+      if (inspectedScriptTexts.length) {
+        appEnvironment = detectAppEnvironment({
+          host: domain,
+          texts: [pageRes.text, ...inspectedScriptTexts],
+        });
+      }
     }
   }
 
@@ -3527,6 +3611,8 @@ async function performTechnicalAppScan(rawUrl, env) {
     validationKeyOk,
     piSdkOk,
     pi_sdk_detected: piSdkOk,
+    app_environment: appEnvironment,
+    appEnvironment,
     checksPassed,
     checksTotal: 3,
     allChecksPassed,
@@ -3712,29 +3798,30 @@ async function handleAppConnectChallenge(request, env, rlHeaders) {
   const token = generateVerificationToken();
   const tokenExpiresAt = new Date(now.getTime() + VERIFICATION_TOKEN_TTL_MS).toISOString();
   const appId = `app_${(await sha256Hex(`${cfg.network}|${scan.domain}`)).slice(0, 16)}`;
+  const appEnvToStore = normalizeAppEnvironment(scan.app_environment, scan.domain);
   const result = renew ? await env.DB.prepare(`
-    UPDATE connected_apps SET verification_token = ?, token_expires_at = ?, updated_at = ?
+    UPDATE connected_apps SET verification_token = ?, token_expires_at = ?, app_environment = ?, updated_at = ?
     WHERE id = ? AND domain = ? AND network = ? AND app_url = ? AND owner_pi_uid = ?
-  `).bind(token, tokenExpiresAt, nowIso, existing.id, norm.domain, cfg.network, existing.app_url, session.uid).run()
+  `).bind(token, tokenExpiresAt, appEnvToStore, nowIso, existing.id, norm.domain, cfg.network, existing.app_url, session.uid).run()
   : await env.DB.prepare(`
     INSERT INTO connected_apps (
       id, domain, network, app_name, app_url, owner_username, owner_pi_uid,
       status, verification_token, token_expires_at, verified_at, expires_at,
-      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_ownership', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
+      https_ok, validation_key_ok, pi_sdk_ok, checks_passed, trust_score, app_environment, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_ownership', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(domain, network) DO UPDATE SET
       app_name = excluded.app_name, app_url = excluded.app_url, owner_username = excluded.owner_username,
       owner_pi_uid = excluded.owner_pi_uid, status = 'pending_ownership', verification_token = excluded.verification_token,
       token_expires_at = excluded.token_expires_at, verified_at = NULL, expires_at = NULL,
       https_ok = excluded.https_ok, validation_key_ok = excluded.validation_key_ok,
       pi_sdk_ok = excluded.pi_sdk_ok, checks_passed = excluded.checks_passed,
-      trust_score = excluded.trust_score, updated_at = excluded.updated_at
+      trust_score = excluded.trust_score, app_environment = excluded.app_environment, updated_at = excluded.updated_at
     WHERE connected_apps.status != 'verified'
       OR COALESCE(julianday(connected_apps.expires_at), 0) <= julianday(excluded.updated_at)
   `).bind(
     appId, scan.domain, cfg.network, scan.appName, scan.appUrl, session.username, session.uid,
     token, tokenExpiresAt, Number(scan.httpsOk), Number(scan.validationKeyOk), Number(scan.piSdkOk),
-    scan.checksPassed, scan.trustScore, nowIso, nowIso
+    scan.checksPassed, scan.trustScore, appEnvToStore, nowIso, nowIso
   ).run();
   if (Number(result.meta?.changes) !== 1) {
     return jsonResponse({ ok: false, retryRequired: true, error: "The app changed while preparing the challenge. Refresh and try again." }, 409, rlHeaders);
@@ -4172,6 +4259,7 @@ async function handleGetConnectedApp(rawDomain, env, rlHeaders) {
       blockchain_proof: blockchainProof,
       blockchainProof,
     },
+    app_environment: formatted.app_environment,
     blockchain_proof: blockchainProof,
   }, 200, rlHeaders);
 }

@@ -2629,6 +2629,80 @@ html[dir="rtl"] .verify-clear-btn {
   font-size: 0.8rem;
 }
 
+/* On-Chain Cryptographic Wallet-to-Passport Binding (v6.9.2) */
+.passport-bound-wallet-row {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.passport-bound-wallet-row.hidden {
+  display: none;
+}
+
+.passport-bound-wallet-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #a7f3d0;
+  line-height: 1.3;
+}
+
+.passport-bound-wallet-val {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  background: rgba(6, 11, 24, 0.56);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.bound-wallet-kv-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bound-wallet-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wallet-crypto-bound-banner {
+  margin: 10px 0 6px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(5, 150, 105, 0.12) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.52);
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.14);
+}
+
+.wallet-crypto-bound-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #6ee7b7;
+  line-height: 1.45;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
 .chain-hash-val,
 .chain-domain-val {
   max-width: 100%;

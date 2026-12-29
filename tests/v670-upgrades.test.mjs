@@ -175,6 +175,8 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
     ppUsername: makeEl("ppUsername"),
     ppBadge: makeEl("ppBadge"),
     ppAttestationSub: makeEl("ppAttestationSub"),
+    ppBoundWalletRow: makeEl("ppBoundWalletRow"),
+    ppBoundWalletVal: makeEl("ppBoundWalletVal"),
     ppPassportId: makeEl("ppPassportId"),
     ppScore: makeEl("ppScore"),
     ppScoreBar: makeEl("ppScoreBar"),
@@ -283,7 +285,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderAppAuditResult, renderChainLookupResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderPioneerLookupResult, renderAppAuditResult, renderChainLookupResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -3346,7 +3348,7 @@ try {
 
       uiAr.hooks.renderChainLookupResult(wInactiveRes.data, uiAr.nodes.verifyResultArea);
       assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("غير موجودة / غير مفعّلة"));
-      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("محفظة غير مرتبطة ببروف باس"));
+      assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("غير مرتبطة بجواز بروف باس"));
 
       uiAr.hooks.setLanguage("en");
       uiAr.hooks.renderChainLookupResult(txMatchedRes.data, uiAr.nodes.verifyResultArea);
@@ -3669,16 +3671,272 @@ try {
         assert.ok(htmlOut.includes(`app-env-pill ${expectedClass}`), `Must render pill class ${expectedClass}`);
         assert.ok(htmlOut.includes(expectedEn), `Must render localized pill text ${expectedEn}`);
       }
-      assert.ok(indexHtml.includes("/app.js?v=6.9.1-testnet"), "index.html must bump app.js cache buster to 6.9.1-testnet");
-      assert.ok(indexHtml.includes("/i18n.js?v=6.9.1-testnet"), "index.html must bump i18n.js cache buster to 6.9.1-testnet");
-      assert.ok(indexHtml.includes("/styles.css?v=6.9.1-testnet"), "index.html must bump styles.css cache buster to 6.9.1-testnet");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
   }
   console.log("PASS V691-30: Transparent App Environment Detection (sandbox:true/false/dynamic/testnet-host), non-blocking verification, legacy D1 fallback, Ed25519 domain trust payload & 8-language i18n verified");
 
-  console.log("\nALL V6.9.1 UPGRADE, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V692-31: On-Chain Cryptographic Wallet-to-Passport Binding (Horizon source_account)
+  // =========================================================================
+  {
+    const prevFetch = globalThis.fetch;
+    const boundWalletA = "GBOUND2A22222222222222222222222222222222222222222222W4A7";
+    const boundWalletB = "GBOUND2B33333333333333333333333333333333333333333333X7B2";
+    const unboundWalletC = "GUNBND2C44444444444444444444444444444444444444444444Z7C5";
+    const txStampA = makeTx(9201);
+    const txLegacyB = makeTx(9202);
+    let legacyHorizonTxHits = 0;
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("/v2/me")) {
+        const authHdr = String(init?.headers?.Authorization || "");
+        if (authHdr.includes("tok-bind-a")) {
+          return new Response(JSON.stringify({ uid: "uid-bind-a", username: "BindPioneerA" }), { status: 200 });
+        }
+      }
+      if (s.includes("/v2/payments/pay_bind_a/complete")) {
+        return new Response(JSON.stringify({
+          identifier: "pay_bind_a",
+          user_uid: "uid-bind-a",
+          amount: 0.1,
+          direction: "user_to_app",
+          network: "Pi Testnet",
+          metadata: { type: "identity_verify" },
+          status: { developer_approved: true, developer_completed: true, transaction_verified: true },
+          transaction: { txid: txStampA },
+        }), { status: 200 });
+      }
+      if (s.includes("/v2/payments/pay_bind_a")) {
+        return new Response(JSON.stringify({
+          identifier: "pay_bind_a",
+          user_uid: "uid-bind-a",
+          amount: 0.1,
+          direction: "user_to_app",
+          network: "Pi Testnet",
+          metadata: { type: "identity_verify" },
+          status: { developer_approved: true, developer_completed: false, transaction_verified: true },
+          transaction: { txid: txStampA },
+        }), { status: 200 });
+      }
+      if (s.includes(`/transactions/${txStampA}`)) {
+        return new Response(JSON.stringify({
+          hash: txStampA,
+          ledger: 88201,
+          successful: true,
+          created_at: "2026-04-01T10:00:00Z",
+          source_account: boundWalletA,
+          operation_count: 1,
+          memo: "ProofPass Identity",
+          memo_type: "text",
+        }), { status: 200 });
+      }
+      if (s.includes(`/transactions/${txLegacyB}`)) {
+        legacyHorizonTxHits += 1;
+        return new Response(JSON.stringify({
+          hash: txLegacyB,
+          ledger: 88202,
+          successful: true,
+          created_at: "2026-03-15T09:00:00Z",
+          source_account: boundWalletB,
+          operation_count: 1,
+        }), { status: 200 });
+      }
+      if (s.includes(`/accounts/${boundWalletA}/transactions`)) {
+        return new Response(JSON.stringify({ _embedded: { records: [{ hash: txStampA, created_at: "2026-01-10T00:00:00Z" }] } }), { status: 200 });
+      }
+      if (s.includes(`/accounts/${boundWalletA}`)) {
+        return new Response(JSON.stringify({
+          id: boundWalletA,
+          balances: [{ asset_type: "native", balance: "9876.5432100" }],
+          subentry_count: 2,
+          last_modified_ledger: 88250,
+        }), { status: 200 });
+      }
+      if (s.includes(`/accounts/${unboundWalletC}/transactions`)) {
+        return new Response(JSON.stringify({ _embedded: { records: [] } }), { status: 200 });
+      }
+      if (s.includes(`/accounts/${unboundWalletC}`)) {
+        return new Response(JSON.stringify({
+          id: unboundWalletC,
+          balances: [{ asset_type: "native", balance: "12.0000000" }],
+          subentry_count: 0,
+          last_modified_ledger: 88260,
+        }), { status: 200 });
+      }
+      return prevFetch(url, init);
+    };
+
+    try {
+      // 31a. New passport stamp completion extracts & persists source_account in D1
+      const authA = await req("/api/auth/pi", {
+        body: { accessToken: "tok-bind-a" },
+      });
+      assert.equal(authA.status, 200);
+      const tokenA = authA.data.sessionToken;
+
+      const compA = await req("/api/payments/complete", {
+        token: tokenA,
+        body: { paymentId: "pay_bind_a", txid: txStampA },
+      });
+      assert.equal(compA.status, 200);
+      assert.equal(compA.data.ok, true);
+      assert.equal(compA.data.passport.wallet_bound, true);
+      assert.equal(compA.data.passport.wallet_masked, "GBOU...W4A7");
+      assert.equal(compA.data.passport.bound_ledger, 88201);
+      // Privacy check: raw 56-char wallet must NEVER appear inside formatted passport object
+      assert.equal(JSON.stringify(compA.data.passport).includes(boundWalletA), false, "Passport payload must NEVER leak full 56-char bound wallet");
+
+      const d1RowA = sqlite.prepare("SELECT bound_wallet, bound_ledger, bound_txid FROM passports WHERE username = ?").get("BindPioneerA");
+      assert.equal(d1RowA.bound_wallet, boundWalletA);
+      assert.equal(Number(d1RowA.bound_ledger), 88201);
+      assert.equal(d1RowA.bound_txid, txStampA);
+
+      // 31b. Lazy one-time backfill for existing verified passport with NULL bound_wallet
+      const nowIso = new Date().toISOString();
+      sqlite.prepare(`
+        INSERT OR REPLACE INTO passports (
+          username, pi_uid, passport_id, verified, trust_score, txid, ledger_number,
+          amount_pi, proof_hash, bound_wallet, bound_ledger, bound_txid, created_at, updated_at
+        ) VALUES (?, ?, ?, 1, 85, ?, 88202, 0.1, ?, NULL, NULL, NULL, ?, ?)
+      `).run("LegacyBoundB", "uid-legacy-b", "PP-9202-PI", txLegacyB, makeTx(9299), nowIso, nowIso);
+
+      const verB1 = await req("/api/v1/verify/LegacyBoundB");
+      assert.equal(verB1.status, 200);
+      assert.equal(verB1.data.wallet_bound, true);
+      assert.equal(verB1.data.wallet_masked, "GBOU...X7B2");
+      assert.equal(JSON.stringify(verB1.data).includes(boundWalletB), false, "Public Pioneer Verify must NEVER expose raw 56-char wallet");
+      assert.equal(legacyHorizonTxHits, 1, "Lazy backfill should query Horizon once");
+
+      const verB2 = await req("/api/v1/verify/LegacyBoundB");
+      assert.equal(verB2.status, 200);
+      assert.equal(verB2.data.wallet_bound, true);
+      assert.equal(verB2.data.wallet_masked, "GBOU...X7B2");
+      assert.equal(legacyHorizonTxHits, 1, "Second lookup must read bound_wallet from D1 without re-hitting Horizon");
+
+      // 31c. On-Chain Wallet Trust Profile lookup returns cryptographic passport_binding
+      const scanBoundA = await req(`/api/v1/blockchain/lookup?q=${boundWalletA}&chain=pi`);
+      assert.equal(scanBoundA.status, 200);
+      assert.equal(scanBoundA.data.ok, true);
+      assert.equal(scanBoundA.data.trustSummary, "verified_active");
+      assert.equal(scanBoundA.data.passport_binding?.bound, true);
+      assert.equal(scanBoundA.data.passport_binding?.username, "BindPioneerA");
+      assert.equal(scanBoundA.data.passport_binding?.passport_id, compA.data.passport.passportId);
+      assert.equal(scanBoundA.data.passport_binding?.trust_score, 85);
+      assert.equal(scanBoundA.data.passport_binding?.ledger, 88201);
+      assert.equal(scanBoundA.data.passport_binding?.txid_prefix, txStampA.slice(0, 12));
+
+      const scanUnboundC = await req(`/api/v1/blockchain/lookup?q=${unboundWalletC}&chain=pi`);
+      assert.equal(scanUnboundC.status, 200);
+      assert.equal(scanUnboundC.data.passport_binding?.bound, false);
+
+      // 31d. Public Signed Trust API (/api/v1/trust) Ed25519 verification for ?username= and ?wallet=
+      const jwks31 = await req("/.well-known/proofpass-keys.json");
+      const pubJwk31 = jwks31.data.keys[0];
+      const pubKey31 = await crypto.subtle.importKey("jwk", pubJwk31, { name: "Ed25519" }, false, ["verify"]);
+      const verifySig31 = async (respData) => {
+        const canon = (function c(v) {
+          if (v === null || typeof v !== "object") return JSON.stringify(v);
+          if (Array.isArray(v)) return `[${v.map(c).join(",")}]`;
+          return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${c(v[k])}`).join(",")}}`;
+        })(respData.payload);
+        const b64u = respData.attestation.signature;
+        const sigBytes = Uint8Array.from(Buffer.from(b64u.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64u.length % 4)) % 4), "base64"));
+        const ok = await crypto.subtle.verify("Ed25519", pubKey31, sigBytes, new TextEncoder().encode(canon));
+        assert.equal(ok, true, "Ed25519 Trust API signature must verify");
+      };
+
+      const trustUserA = await req("/api/v1/trust?username=BindPioneerA");
+      assert.equal(trustUserA.status, 200);
+      assert.equal(trustUserA.data.wallet_bound, true);
+      assert.equal(trustUserA.data.wallet_masked, "GBOU...W4A7");
+      assert.equal(trustUserA.data.payload.wallet_bound, true);
+      assert.equal(trustUserA.data.payload.wallet_masked, "GBOU...W4A7");
+      assert.equal(JSON.stringify(trustUserA.data).includes(boundWalletA), false, "/api/v1/trust?username= must NEVER expose full raw wallet");
+      await verifySig31(trustUserA.data);
+
+      const trustWalletA = await req(`/api/v1/trust?wallet=${boundWalletA}`);
+      assert.equal(trustWalletA.status, 200);
+      assert.equal(trustWalletA.data.found, true);
+      assert.equal(trustWalletA.data.verified, true);
+      assert.equal(trustWalletA.data.wallet_bound, true);
+      assert.equal(trustWalletA.data.username, "BindPioneerA");
+      assert.equal(trustWalletA.data.passport_id, compA.data.passport.passportId);
+      assert.equal(trustWalletA.data.trust_score, 85);
+      assert.equal(trustWalletA.data.ledger, 88201);
+      assert.equal(Object.hasOwn(trustWalletA.data, "balance"), false, "Wallet Trust API must NEVER expose balance");
+      assert.equal(Object.hasOwn(trustWalletA.data, "pi_uid"), false);
+      await verifySig31(trustWalletA.data);
+
+      const trustWalletUnbound = await req(`/api/v1/trust?wallet=${unboundWalletC}`);
+      assert.equal(trustWalletUnbound.status, 200);
+      assert.equal(trustWalletUnbound.data.found, false);
+      assert.equal(trustWalletUnbound.data.verified, false);
+      assert.equal(trustWalletUnbound.data.wallet_bound, false);
+      assert.equal(trustWalletUnbound.data.username, null);
+      assert.equal(trustWalletUnbound.data.passport_id, null);
+      assert.equal(trustWalletUnbound.data.ledger, null);
+      await verifySig31(trustWalletUnbound.data);
+
+      // 31e. 8-language i18n coverage + Passport / Public Verify / Wallet Trust UI rendering (privacy-first)
+      const uiSb31 = makeSandbox({ navLang: "en-US" });
+      for (const lang of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+        const d = uiSb31.sb.window.PROOFPASS_I18N[lang];
+        assert.ok(d && d.lblBoundWallet && d.walletBoundBanner && d.walletNotBoundNote, `Missing v6.9.2 i18n keys in ${lang}`);
+      }
+
+      // Passport card shows masked wallet row when bound, hides when unbound
+      uiSb31.hooks.setLanguage("en");
+      uiSb31.hooks.state.authenticated = true;
+      uiSb31.hooks.state.passport = { ...compA.data.passport, credentials: [] };
+      uiSb31.hooks.renderPassport();
+      assert.equal(uiSb31.nodes.ppBoundWalletRow.classList.contains("hidden"), false, "#ppBoundWalletRow must be visible when wallet_bound is true");
+      assert.equal(uiSb31.nodes.ppBoundWalletVal.textContent, "GBOU...W4A7 ✓");
+      assert.equal(uiSb31.nodes.ppBoundWalletVal.textContent.includes(boundWalletA), false);
+
+      uiSb31.hooks.state.passport = { ...compA.data.passport, wallet_bound: false, walletBound: false, wallet_masked: null, walletMasked: null, credentials: [] };
+      uiSb31.hooks.renderPassport();
+      assert.equal(uiSb31.nodes.ppBoundWalletRow.classList.contains("hidden"), true, "#ppBoundWalletRow must hide when unbound");
+
+      // Public Pioneer Verify renders masked wallet row without leaking full address
+      uiSb31.hooks.renderPioneerLookupResult(verB1.data, uiSb31.nodes.verifyResultArea);
+      const pioHtml = uiSb31.nodes.verifyResultArea.innerHTML;
+      assert.ok(pioHtml.includes("On-Chain Bound Wallet"));
+      assert.ok(pioHtml.includes("GBOU...X7B2 ✓"));
+      assert.equal(pioHtml.includes(boundWalletB), false, "Public Pioneer Verify DOM must NEVER leak raw 56-char wallet");
+
+      // Verify Wallet card renders prominent emerald crypto-bound banner & hides balance
+      uiSb31.hooks.renderChainLookupResult(scanBoundA.data, uiSb31.nodes.verifyResultArea);
+      const walBoundHtml = uiSb31.nodes.verifyResultArea.innerHTML;
+      assert.ok(walBoundHtml.includes("wallet-crypto-bound-banner"), "Bound wallet must render emerald banner");
+      assert.ok(walBoundHtml.includes("@BindPioneerA"), "Bound wallet banner must show @username");
+      assert.ok(walBoundHtml.includes(compA.data.passport.passportId), "Bound wallet banner must show passport_id");
+      assert.ok(walBoundHtml.includes("85 / 100"), "Bound wallet banner must show trust score");
+      assert.ok(walBoundHtml.includes("#88201"), "Bound wallet banner must show ledger #");
+      assert.equal(walBoundHtml.includes("9876.5432100"), false, "Wallet card must NEVER expose Pi coin balance");
+
+      // Unbound wallet shows neutral status
+      uiSb31.hooks.renderChainLookupResult(scanUnboundC.data, uiSb31.nodes.verifyResultArea);
+      const walUnboundHtml = uiSb31.nodes.verifyResultArea.innerHTML;
+      assert.equal(walUnboundHtml.includes("wallet-crypto-bound-banner"), false);
+      assert.ok(walUnboundHtml.includes("Not bound to a ProofPass Passport"));
+
+      // Cache-busting bump verified
+      assert.ok(indexHtml.includes("/app.js?v=6.9.2-testnet"), "index.html must bump app.js cache buster to 6.9.2-testnet");
+      assert.ok(indexHtml.includes("/i18n.js?v=6.9.2-testnet"), "index.html must bump i18n.js cache buster to 6.9.2-testnet");
+      assert.ok(indexHtml.includes("/styles.css?v=6.9.2-testnet"), "index.html must bump styles.css cache buster to 6.9.2-testnet");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+  console.log("PASS V692-31: On-Chain Cryptographic Wallet-to-Passport Binding (source_account persist, lazy one-time backfill, privacy masking, wallet passport_binding, Ed25519 Trust API & 8-language UI) verified");
+
+  console.log("\nALL V6.9.2 UPGRADE, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

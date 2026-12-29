@@ -352,11 +352,15 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
       row = await env.DB.prepare(
         "SELECT * FROM passports WHERE username = ? COLLATE NOCASE LIMIT 1"
       ).bind(cleanUser).first();
+      if (row) {
+        row = await ensurePassportBoundWallet(env, row, cfg);
+      }
     }
     let payload;
     if (row) {
       const trustDetails = await getTrustScoreDetails(row, env);
       const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, row.username, cfg.network);
+      const boundWalletNorm = Number(row.verified) === 1 ? normalizePiWalletKey(row.bound_wallet) : null;
       payload = {
         issuer,
         network: cfg.piNetwork,
@@ -371,6 +375,8 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
         primary_app_host: primaryAppHost,
         txid: row.txid || null,
         ledger: row.ledger_number ? Number(row.ledger_number) : null,
+        wallet_bound: Boolean(boundWalletNorm),
+        wallet_masked: boundWalletNorm ? maskWalletAddress(boundWalletNorm) : null,
         issued_at: issuedAt,
       };
     } else {
@@ -388,6 +394,8 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
         primary_app_host: null,
         txid: null,
         ledger: null,
+        wallet_bound: false,
+        wallet_masked: null,
         issued_at: issuedAt,
       };
     }
@@ -405,25 +413,43 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
       }, 400, headers);
     }
     let pRow = null;
+    let isCryptoBound = false;
     if (hasValidDb(env)) {
       pRow = await env.DB.prepare(
-        "SELECT * FROM passports WHERE UPPER(TRIM(node_public_key)) = ? AND verified = 1 LIMIT 1"
+        "SELECT * FROM passports WHERE UPPER(TRIM(bound_wallet)) = ? AND verified = 1 LIMIT 1"
       ).bind(walletUpper).first();
+      if (!pRow) {
+        pRow = await backfillUnboundPassportsForWalletLookup(env, walletUpper, cfg, 3);
+      }
+      if (pRow) {
+        isCryptoBound = true;
+      } else {
+        pRow = await env.DB.prepare(
+          "SELECT * FROM passports WHERE UPPER(TRIM(node_public_key)) = ? AND verified = 1 LIMIT 1"
+        ).bind(walletUpper).first();
+      }
     }
     let payload;
     if (pRow) {
       const trustDetails = await getTrustScoreDetails(pRow, env);
       const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, pRow.username, cfg.network);
+      const resolvedLedger = pRow.bound_ledger
+        ? Number(pRow.bound_ledger)
+        : (pRow.ledger_number ? Number(pRow.ledger_number) : null);
       payload = {
         issuer,
         network: cfg.piNetwork,
         subject_type: "wallet",
         wallet: walletUpper,
+        found: true,
         linked: true,
         verified: true,
+        wallet_bound: isCryptoBound,
+        username: pRow.username,
         passport_id: pRow.passport_id,
         trust_score: trustDetails.total,
         badge_tier: trustDetails.reputationTier.tier,
+        ledger: resolvedLedger,
         primary_app_host: primaryAppHost,
         issued_at: issuedAt,
       };
@@ -433,11 +459,15 @@ async function handlePublicTrustApi(url, env, rlHeaders) {
         network: cfg.piNetwork,
         subject_type: "wallet",
         wallet: walletUpper,
+        found: false,
         linked: false,
         verified: false,
+        wallet_bound: false,
+        username: null,
         passport_id: null,
         trust_score: 0,
         badge_tier: "unverified",
+        ledger: null,
         primary_app_host: null,
         issued_at: issuedAt,
       };
@@ -590,6 +620,9 @@ async function ensureSchema(env) {
         amount_pi REAL DEFAULT 0,
         proof_hash TEXT,
         pq_hash_sha512 TEXT,
+        bound_wallet TEXT,
+        bound_ledger INTEGER,
+        bound_txid TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
@@ -685,6 +718,10 @@ async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN pq_hash_sha512 TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN node_verified INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN node_public_key TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN bound_wallet TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN bound_ledger INTEGER").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE passports ADD COLUMN bound_txid TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_passports_bound_wallet ON passports(bound_wallet)").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN pq_hash_sha512 TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_id TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE credentials ADD COLUMN payment_network TEXT").run(); } catch (_) {}
@@ -822,11 +859,144 @@ async function findProofPassMatchByTxid(env, rawTxid, cfg) {
   return { matched: false };
 }
 
+function normalizePiWalletKey(val) {
+  const s = String(val || "").trim().toUpperCase();
+  return /^G[A-Z2-7]{55}$/.test(s) ? s : null;
+}
+
+function maskWalletAddress(val) {
+  const key = normalizePiWalletKey(val);
+  if (!key) return null;
+  return `${key.slice(0, 4)}...${key.slice(-4)}`;
+}
+
+function getPiHorizonBaseUrl(env, cfg) {
+  const resolvedCfg = cfg || getNetworkConfig(env);
+  return (env && env.PI_HORIZON_URL)
+    || (resolvedCfg.isMainnet ? "https://api.mainnet.minepi.com" : "https://api.testnet.minepi.com");
+}
+
+async function ensurePassportBoundWallet(env, row, cfg) {
+  if (!row || Number(row.verified) !== 1) return row;
+  if (normalizePiWalletKey(row.bound_wallet)) return row;
+  const candidateTxid = String(row.bound_txid || row.txid || "").trim();
+  if (!/^[a-fA-F0-9]{64}$/.test(candidateTxid)) return row;
+  const resolvedCfg = cfg || getNetworkConfig(env);
+  const baseUrl = getPiHorizonBaseUrl(env, resolvedCfg);
+  try {
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/transactions/${encodeURIComponent(candidateTxid)}`,
+      { headers: { Accept: "application/json" } },
+      2500
+    );
+    if (!res || !res.ok || !res.json || res.json.successful === false) return row;
+    const sourceAccount = normalizePiWalletKey(res.json.source_account);
+    if (!sourceAccount) return row;
+    const resolvedLedger = res.json.ledger
+      ? Number(res.json.ledger)
+      : (row.bound_ledger ? Number(row.bound_ledger) : (row.ledger_number ? Number(row.ledger_number) : null));
+    if (hasValidDb(env) && row.username) {
+      try {
+        await env.DB.prepare(`
+          UPDATE passports
+          SET bound_wallet = ?,
+              bound_ledger = COALESCE(bound_ledger, ?),
+              bound_txid = COALESCE(bound_txid, ?)
+          WHERE username = ? COLLATE NOCASE
+            AND (bound_wallet IS NULL OR TRIM(bound_wallet) = '')
+        `).bind(sourceAccount, resolvedLedger, candidateTxid, row.username).run();
+      } catch (_) {}
+    }
+    return {
+      ...row,
+      bound_wallet: sourceAccount,
+      bound_ledger: row.bound_ledger || resolvedLedger,
+      bound_txid: row.bound_txid || candidateTxid,
+    };
+  } catch (_) {
+    return row;
+  }
+}
+
+async function backfillUnboundPassportsForWalletLookup(env, targetWalletUpper, cfg, maxRows = 3) {
+  if (!hasValidDb(env) || !targetWalletUpper) return null;
+  try {
+    const res = await env.DB.prepare(`
+      SELECT *
+      FROM passports
+      WHERE verified = 1
+        AND (bound_wallet IS NULL OR TRIM(bound_wallet) = '')
+        AND txid IS NOT NULL
+        AND TRIM(txid) != ''
+      ORDER BY updated_at DESC
+      LIMIT ?
+    `).bind(Math.max(1, Math.min(5, Number(maxRows) || 3))).all();
+    const candidates = (res && Array.isArray(res.results)) ? res.results : [];
+    if (!candidates.length) return null;
+    const updatedRows = await Promise.all(
+      candidates.map((cand) => ensurePassportBoundWallet(env, cand, cfg))
+    );
+    for (const u of updatedRows) {
+      if (u && normalizePiWalletKey(u.bound_wallet) === targetWalletUpper) {
+        return u;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function buildPassportBindingForRow(env, pRow) {
+  if (!pRow || !pRow.username || !pRow.passport_id) {
+    return { bound: false };
+  }
+  const trustDetails = await getTrustScoreDetails(pRow, env);
+  const ledger = pRow.bound_ledger
+    ? Number(pRow.bound_ledger)
+    : (pRow.ledger_number ? Number(pRow.ledger_number) : null);
+  const rawTx = String(pRow.bound_txid || pRow.txid || "").trim();
+  return {
+    bound: true,
+    username: pRow.username,
+    passport_id: pRow.passport_id,
+    trust_score: trustDetails.total,
+    badge_tier: trustDetails.reputationTier.tier,
+    ledger,
+    txid_prefix: rawTx ? rawTx.slice(0, 12) : null,
+  };
+}
+
 async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
-  if (!hasValidDb(env) || !accountId) return { linked: false };
+  if (!hasValidDb(env) || !accountId) return { linked: false, passport_binding: { bound: false } };
   try {
     await ensureSchema(env);
     const keyUpper = String(accountId).trim().toUpperCase();
+
+    // 1. Direct cryptographic on-chain bound_wallet match (with bounded one-time lazy backfill)
+    let boundRow = await env.DB.prepare(`
+      SELECT *
+      FROM passports
+      WHERE UPPER(TRIM(bound_wallet)) = ? AND verified = 1
+      LIMIT 1
+    `).bind(keyUpper).first();
+    if (!boundRow) {
+      boundRow = await backfillUnboundPassportsForWalletLookup(env, keyUpper, cfg, 3);
+    }
+    if (boundRow && boundRow.passport_id) {
+      const passportBinding = await buildPassportBindingForRow(env, boundRow);
+      const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, boundRow.username, cfg.network);
+      return {
+        linked: true,
+        kind: "pioneer_passport",
+        passportId: boundRow.passport_id,
+        username: boundRow.username,
+        domain: null,
+        pinetDomain: primaryAppHost && primaryAppHost.endsWith(".pinet.com") ? primaryAppHost : null,
+        displayDomain: primaryAppHost || null,
+        passport_binding: passportBinding,
+      };
+    }
+
+    // 2. Fallback: node_public_key match (legacy/node verification)
     const byKey = await env.DB.prepare(`
       SELECT passport_id, username, verified
       FROM passports
@@ -841,6 +1011,7 @@ async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
         domain: null,
         pinetDomain: null,
         displayDomain: null,
+        passport_binding: { bound: false },
       };
     }
 
@@ -866,11 +1037,18 @@ async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
         const appCred = rows.find((r) => r.type === "credential_stamp" && r.domain) || null;
         const chosen = passportCred || appCred || rows[0];
         let passportId = null;
+        let passportBinding = { bound: false };
         if (chosen.username) {
-          const pRow = await env.DB.prepare(
-            "SELECT passport_id, verified FROM passports WHERE username = ? COLLATE NOCASE AND verified = 1 LIMIT 1"
+          let pRow = await env.DB.prepare(
+            "SELECT * FROM passports WHERE username = ? COLLATE NOCASE AND verified = 1 LIMIT 1"
           ).bind(chosen.username).first();
-          if (pRow && pRow.passport_id) passportId = pRow.passport_id;
+          if (pRow && pRow.passport_id) {
+            passportId = pRow.passport_id;
+            pRow = await ensurePassportBoundWallet(env, pRow, cfg);
+            if (normalizePiWalletKey(pRow.bound_wallet) === keyUpper) {
+              passportBinding = await buildPassportBindingForRow(env, pRow);
+            }
+          }
         }
         let domain = null;
         let pinetDomain = null;
@@ -889,17 +1067,22 @@ async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
             domain,
             pinetDomain,
             displayDomain,
+            passport_binding: passportBinding,
           };
         }
       }
 
-      const passRes = await env.DB.prepare(`
-        SELECT passport_id, verified
+      let passRes = await env.DB.prepare(`
+        SELECT *
         FROM passports
         WHERE LOWER(TRIM(txid)) IN (${ph}) AND verified = 1
         LIMIT 1
       `).bind(...uniqueHashes).first();
       if (passRes && passRes.passport_id) {
+        passRes = await ensurePassportBoundWallet(env, passRes, cfg);
+        const passportBinding = normalizePiWalletKey(passRes.bound_wallet) === keyUpper
+          ? await buildPassportBindingForRow(env, passRes)
+          : { bound: false };
         return {
           linked: true,
           kind: "pioneer_passport",
@@ -907,11 +1090,12 @@ async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
           domain: null,
           pinetDomain: null,
           displayDomain: null,
+          passport_binding: passportBinding,
         };
       }
     }
   } catch (_) {}
-  return { linked: false };
+  return { linked: false, passport_binding: { bound: false } };
 }
 
 async function lookupHorizon(query, chain, env) {
@@ -948,7 +1132,10 @@ async function lookupHorizon(query, chain, env) {
           : `${cfg.explorerBase}/accounts/${q}`;
         const proofpassLink = !isStellar
           ? await findProofPassMatchForWallet(env, q, [], cfg)
-          : { linked: false };
+          : { linked: false, passport_binding: { bound: false } };
+        const passportBinding = (proofpassLink && proofpassLink.passport_binding && proofpassLink.passport_binding.bound)
+          ? proofpassLink.passport_binding
+          : { bound: false };
         return {
           ok: true,
           kind: "account",
@@ -966,6 +1153,8 @@ async function lookupHorizon(query, chain, env) {
           recentTxCount: 0,
           recentTxCapped: false,
           proofpassLink,
+          passport_binding: passportBinding,
+          passportBinding,
           trustSummary: "inactive",
           explorerUrl,
         };
@@ -1062,10 +1251,13 @@ async function lookupHorizon(query, chain, env) {
 
     const proofpassLink = !isStellar
       ? await findProofPassMatchForWallet(env, accountId, collectedHashes, cfg)
-      : { linked: false };
+      : { linked: false, passport_binding: { bound: false } };
+    const passportBinding = (proofpassLink && proofpassLink.passport_binding && proofpassLink.passport_binding.bound)
+      ? proofpassLink.passport_binding
+      : { bound: false };
 
     let trustSummary = "new_or_unlinked";
-    if (proofpassLink.linked) {
+    if (passportBinding.bound || proofpassLink.linked) {
       trustSummary = "verified_active";
     } else if ((recentTxCount !== null && recentTxCount >= 3) || (walletAgeDays !== null && walletAgeDays >= 30)) {
       trustSummary = "active_on_chain";
@@ -1088,6 +1280,8 @@ async function lookupHorizon(query, chain, env) {
       recentTxCount,
       recentTxCapped,
       proofpassLink,
+      passport_binding: passportBinding,
+      passportBinding,
       trustSummary,
       explorerUrl,
     };
@@ -1278,6 +1472,12 @@ async function formatPassportRow(row, credentials = [], env = null) {
   const hasAttestationSecret = Boolean(getAttestationSecret(env));
   const trustScoreDetails = await getTrustScoreDetails(row, env);
   const tierInfo = trustScoreDetails.reputationTier;
+  const boundWalletNorm = verified ? normalizePiWalletKey(row.bound_wallet) : null;
+  const walletBound = Boolean(boundWalletNorm);
+  const walletMasked = walletBound ? maskWalletAddress(boundWalletNorm) : null;
+  const boundLedger = walletBound
+    ? (row.bound_ledger ? Number(row.bound_ledger) : (row.ledger_number ? Number(row.ledger_number) : null))
+    : null;
 
   return {
     username: row.username,
@@ -1292,6 +1492,12 @@ async function formatPassportRow(row, credentials = [], env = null) {
     trustScoreDetails,
     txid,
     ledger: row.ledger_number || null,
+    wallet_bound: walletBound,
+    walletBound,
+    wallet_masked: walletMasked,
+    walletMasked,
+    bound_ledger: boundLedger,
+    boundLedger,
     amountPi: Number(Number(row.amount_pi || 0).toFixed(7)),
     proofHash,
     pqHashSha512,
@@ -1373,9 +1579,12 @@ async function handlePiAuth(request, env, rlHeaders) {
       ).bind(piUid, now, username).run();
     }
 
-    const row = await env.DB.prepare(
+    let row = await env.DB.prepare(
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
+    if (row) {
+      row = await ensurePassportBoundWallet(env, row, cfg);
+    }
     const creds = await env.DB.prepare(
       "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
@@ -1842,9 +2051,12 @@ async function handlePaymentComplete(request, env, rlHeaders) {
     if (String(existingSettlement.pi_uid) !== String(piUid)) {
       return jsonResponse({ ok: false, error: "Payment already settled for another account." }, 409, rlHeaders);
     }
-    const row = await env.DB.prepare(
+    let row = await env.DB.prepare(
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
+    if (row) {
+      row = await ensurePassportBoundWallet(env, row, cfg);
+    }
     const creds = await env.DB.prepare(
       "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
@@ -1869,9 +2081,12 @@ async function handlePaymentComplete(request, env, rlHeaders) {
     if (normalizeUsername(existingLegacyCred.username).toLowerCase() !== username.toLowerCase()) {
       return jsonResponse({ ok: false, error: "Transaction already linked to another Pioneer account." }, 409, rlHeaders);
     }
-    const row = await env.DB.prepare(
+    let row = await env.DB.prepare(
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
+    if (row) {
+      row = await ensurePassportBoundWallet(env, row, cfg);
+    }
     const creds = await env.DB.prepare(
       "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
     ).bind(username).all();
@@ -1974,6 +2189,7 @@ async function handlePaymentComplete(request, env, rlHeaders) {
   }
 
   let ledgerNumber = null;
+  let boundWalletFromTx = null;
   const horizonCheck = await lookupHorizon(txid, "pi", env);
   if (horizonCheck.ok) {
     if (horizonCheck.successful === false) {
@@ -1990,7 +2206,12 @@ async function handlePaymentComplete(request, env, rlHeaders) {
     if (horizonCheck.ledger) {
       ledgerNumber = Number(horizonCheck.ledger);
     }
+    if (horizonCheck.sourceAccount) {
+      boundWalletFromTx = normalizePiWalletKey(horizonCheck.sourceAccount);
+    }
   }
+  const boundLedgerFromTx = boundWalletFromTx ? ledgerNumber : null;
+  const boundTxidFromTx = boundWalletFromTx ? txid : null;
 
   const now = new Date().toISOString();
   const amountPi = check.amount;
@@ -2064,8 +2285,21 @@ async function handlePaymentComplete(request, env, rlHeaders) {
       "UPDATE pending_payments SET status = 'settled', updated_at = ? WHERE payment_id = ? OR txid = ?"
     ).bind(now, paymentId, txid);
 
+    const batchStmts = [settlementStmt, credStmt, passportStmt, pendingDoneStmt];
+    if (boundWalletFromTx) {
+      batchStmts.push(
+        env.DB.prepare(`
+          UPDATE passports
+          SET bound_wallet = CASE WHEN bound_wallet IS NULL OR TRIM(bound_wallet) = '' THEN ? ELSE bound_wallet END,
+              bound_ledger = COALESCE(bound_ledger, ?),
+              bound_txid = COALESCE(bound_txid, ?)
+          WHERE username = ? COLLATE NOCASE
+        `).bind(boundWalletFromTx, boundLedgerFromTx, boundTxidFromTx, username)
+      );
+    }
+
     try {
-      await env.DB.batch([settlementStmt, credStmt, passportStmt, pendingDoneStmt]);
+      await env.DB.batch(batchStmts);
     } catch (err) {
       // Handle concurrent duplicate race cleanly via idempotency lookup
       const raceSettlement = await env.DB.prepare(
@@ -2136,6 +2370,9 @@ async function handlePaymentComplete(request, env, rlHeaders) {
       trust_score: 85,
       txid,
       ledger_number: ledgerNumber,
+      bound_wallet: boundWalletFromTx,
+      bound_ledger: boundLedgerFromTx,
+      bound_txid: boundTxidFromTx,
       amount_pi: amountPi,
       proof_hash: proofHash,
       pq_hash_sha512: pqHashSha512,
@@ -2164,10 +2401,11 @@ async function handleMyPassport(request, env, rlHeaders) {
   if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, headers);
   if (!hasValidDb(env)) return jsonResponse({ ok: false, error: "Database unavailable." }, 503, headers);
   await ensureSchema(env);
-  const row = await env.DB.prepare(
+  let row = await env.DB.prepare(
     "SELECT * FROM passports WHERE username = ? COLLATE NOCASE AND pi_uid = ?"
   ).bind(auth.session.username, auth.session.uid).first();
   if (!row) return jsonResponse({ ok: false, error: "Passport not found for this account." }, 404, headers);
+  row = await ensurePassportBoundWallet(env, row, getNetworkConfig(env));
   const creds = await env.DB.prepare(
     "SELECT * FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
   ).bind(row.username).all();
@@ -2333,11 +2571,12 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
   let payload;
   if (hasValidDb(env)) {
     await ensureSchema(env);
-    const row = await env.DB.prepare(
+    let row = await env.DB.prepare(
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
 
     if (row) {
+      row = await ensurePassportBoundWallet(env, row, cfg);
       const creds = await env.DB.prepare(
         "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
       ).bind(username).all();
@@ -2364,6 +2603,12 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
       trustScore: 0,
       txid: null,
       ledger: null,
+      wallet_bound: false,
+      walletBound: false,
+      wallet_masked: null,
+      walletMasked: null,
+      bound_ledger: null,
+      boundLedger: null,
       proofHash: null,
       pqHashSha512: null,
       security: {

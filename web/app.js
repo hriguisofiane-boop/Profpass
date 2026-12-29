@@ -2403,6 +2403,8 @@
     const connectBtn = document.getElementById("btnConnectPi");
     const badgeEl = document.getElementById("ppBadge");
     const attSubEl = document.getElementById("ppAttestationSub");
+    const boundRowEl = document.getElementById("ppBoundWalletRow");
+    const boundValEl = document.getElementById("ppBoundWalletVal");
     const verifyBtn = document.getElementById("btnVerifyPi");
     const copyBtn = document.getElementById("btnCopyVerifyLink");
     const qrBox = document.getElementById("ppQrContainer");
@@ -2426,6 +2428,8 @@
       badgeEl.className = "status-chip guest";
       badgeEl.textContent = t("guestBadge");
       if (attSubEl && attSubEl.classList) attSubEl.classList.add("hidden");
+      if (boundRowEl && boundRowEl.classList) boundRowEl.classList.add("hidden");
+      if (boundValEl) boundValEl.textContent = "";
       verifyBtn.className = "btn btn-primary";
       if (isConnecting) {
         setButtonBusy(verifyBtn, true, t("authConnecting"));
@@ -2487,6 +2491,15 @@
     if (attSubEl) {
       attSubEl.textContent = t("verifiedAttestationSub");
       if (attSubEl.classList) attSubEl.classList.toggle("hidden", !p.verified);
+    }
+    const walletMaskedStr = (p.wallet_bound || p.walletBound)
+      ? String(p.wallet_masked || p.walletMasked || "").trim()
+      : "";
+    if (boundRowEl && boundRowEl.classList) {
+      boundRowEl.classList.toggle("hidden", !walletMaskedStr);
+    }
+    if (boundValEl) {
+      boundValEl.textContent = walletMaskedStr ? `${walletMaskedStr} ✓` : "";
     }
     renderGoldPartnerCard(p, tierInfo);
 
@@ -3176,6 +3189,12 @@
     const explorerBtn = data.explorerUrl
       ? `<a href="${escapeHtml(data.explorerUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass" style="margin-top:10px;text-decoration:none;">${escapeHtml(t("btnOpenExplorer"))}</a>`
       : "";
+    const boundWalletMasked = (data.wallet_bound || data.walletBound)
+      ? String(data.wallet_masked || data.walletMasked || "").trim()
+      : "";
+    const boundWalletRowHtml = boundWalletMasked
+      ? `<div class="kv-row bound-wallet-kv-row"><span class="kv-key">${escapeHtml(t("lblBoundWallet"))}</span><span class="kv-val mono bound-wallet-chip" dir="ltr">${escapeHtml(boundWalletMasked)} ✓</span></div>`
+      : "";
 
     area.innerHTML = `
       <div class="glass-card">
@@ -3185,6 +3204,7 @@
         </div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono">${escapeHtml(data.passportId)}</span></div>
         <div class="kv-row"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num">${numberText(data.trustScore)} / ${numberText(100)}</span></div>
+        ${boundWalletRowHtml}
         ${data.attestation && data.attestation.signed === false ? `<div class="kv-row"><span class="kv-key">${escapeHtml(t("attestationLabel"))}</span><span class="kv-val"><span class="status-chip guest">${escapeHtml(t("attestationUnsigned"))}</span></span></div>` : ""}
         ${!data.found ? `<p class="muted-note" style="margin-top:8px;">${escapeHtml(t("notFoundPioneer"))}</p>` : ""}
       </div>
@@ -3266,7 +3286,9 @@
     const accountId = data.accountId || data.id || "";
     const isActive = data.activeOnChain !== undefined ? Boolean(data.activeOnChain) : (data.activationStatus !== "inactive");
     const ppLink = data.proofpassLink || data.proofpass_link || null;
-    const isLinked = Boolean(ppLink && ppLink.linked);
+    const binding = data.passport_binding || data.passportBinding || (ppLink && ppLink.passport_binding) || null;
+    const isCryptoBound = Boolean(binding && binding.bound && binding.username && binding.passport_id);
+    const isLinked = Boolean(isCryptoBound || (ppLink && ppLink.linked));
     const trustSummary = data.trustSummary || (
       !isActive ? "inactive" : (isLinked ? "verified_active" : "new_or_unlinked")
     );
@@ -3289,13 +3311,31 @@
       ? String(t("walletRecentTxCount")).replace("{n}", recentCountNum)
       : "—";
 
-    const ppBadgeHtml = isLinked
-      ? `<div class="chain-pp-match-box">
+    let ppBadgeHtml = "";
+    if (isCryptoBound) {
+      const boundBannerText = String(t("walletBoundBanner"))
+        .replace("{username}", binding.username)
+        .replace("{passportId}", binding.passport_id);
+      const boundScoreNum = binding.trust_score !== undefined && binding.trust_score !== null && Number.isFinite(Number(binding.trust_score))
+        ? Number(binding.trust_score)
+        : null;
+      const boundLedgerNum = binding.ledger ? String(binding.ledger) : null;
+      const linkedDomain = ppLink ? (ppLink.displayDomain || ppLink.pinetDomain || ppLink.domain || "") : "";
+      ppBadgeHtml = `<div class="wallet-crypto-bound-banner">
+          <div class="wallet-crypto-bound-title">${escapeHtml(boundBannerText)}</div>
+          ${boundScoreNum !== null ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("trustScoreLabel"))}</span><span class="kv-val ltr-num" dir="ltr">${numberText(boundScoreNum)} / ${numberText(100)}</span></div>` : ""}
+          ${boundLedgerNum ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">#${escapeHtml(boundLedgerNum)}</span></div>` : ""}
+          ${linkedDomain ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(linkedDomain)}</span></div>` : ""}
+        </div>`;
+    } else if (isLinked && ppLink) {
+      ppBadgeHtml = `<div class="chain-pp-match-box">
           <span class="pill pill-net chain-pp-match-pill">✓ ${escapeHtml(t("walletLinkedVerified"))}</span>
           ${ppLink.passportId ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("passportIdLabel"))}</span><span class="kv-val mono" dir="ltr">${escapeHtml(ppLink.passportId)}</span></div>` : ""}
           ${(ppLink.displayDomain || ppLink.pinetDomain || ppLink.domain) ? `<div class="kv-row chain-pp-subrow"><span class="kv-key">${escapeHtml(t("credentialDomainLabel"))}</span><span class="kv-val mono chain-domain-val" dir="ltr">${escapeHtml(ppLink.displayDomain || ppLink.pinetDomain || ppLink.domain)}</span></div>` : ""}
-        </div>`
-      : `<div class="kv-row"><span class="kv-key">${escapeHtml(t("walletProofPassLabel"))}</span><span class="kv-val wallet-unlinked-val">${escapeHtml(t("walletUnlinkedNote"))}</span></div>`;
+        </div>`;
+    } else {
+      ppBadgeHtml = `<div class="kv-row"><span class="kv-key">${escapeHtml(t("walletProofPassLabel"))}</span><span class="kv-val wallet-unlinked-val">${escapeHtml(t("walletNotBoundNote"))}</span></div>`;
+    }
 
     area.innerHTML = `
       <div class="glass-card chain-result-card">

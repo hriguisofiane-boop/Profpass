@@ -285,7 +285,7 @@ function makeSandbox({ navLang, savedLang = null, fetchImpl } = {}) {
   vm.runInContext(i18nCode, sb);
   const hooked = appCode.replace(
     /boot\(\);\s*\}\)\(\);\s*$/,
-    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderPioneerLookupResult, renderAppAuditResult, renderChainLookupResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
+    "window.__t = { state, t, setLanguage, applyLanguage, switchTab, restoreSavedActiveTabIfNoDeepLink, resolveCredentialDisplayHost, syncVerifyClearButton, clearVerifyInput, renderPassport, renderPioneerLookupResult, renderAppAuditResult, renderAssetLookupResult, renderChainLookupResult, renderConnectScanResult, renderHashVerifyResult, setVerifyMode, runVerifyLookup, runConnectAppScan, startDomainOwnershipChallenge, verifyDomainOwnershipNow, renderConnectedAppsList, renderPublicAppVerification, renderMyApps, toggleMyAppCard, removePendingApp, syncGuideBadgeExample, badgeMarkup, renderLegalModalContent, openAttestationModal, renderAttestationModal, selectPassportAttestationCredential, getPassportAttestationInfo, formatDisplayAppName, startVerificationPayment, refreshDomainCertificateScore, authenticatePi, setButtonBusy, triggerPassportUnlockFeedback, computeClientReputationTier, formatLocalDateTime, displayDate, numberText, getPublicShareOrigin, defangDomain, buildPhishingSharePayload, getVerifyUrl, credentialLink, generatePassportCardPng, openPassportCardPreviewModal, selectPassportCardApp, getUserVerifiedAppsForCard, formatVerifiedAppShortName, resolveVerifiedAppDisplayHost, buildPassportCardSharePayload, sharePassportCardLink, userHasVerifiedOwnershipOfApp, openEcosystemVerifyOwnership, rescanSecureHttpsUrl }; })();"
   );
   vm.runInContext(hooked, sb);
   return { sb, nodes, storage, vibrateCalls, hooks: sb.window.__t };
@@ -3927,16 +3927,243 @@ try {
       assert.ok(walUnboundHtml.includes("Not bound to a ProofPass Passport"));
 
       // Cache-busting bump verified
-      assert.ok(indexHtml.includes("/app.js?v=6.9.2-testnet"), "index.html must bump app.js cache buster to 6.9.2-testnet");
-      assert.ok(indexHtml.includes("/i18n.js?v=6.9.2-testnet"), "index.html must bump i18n.js cache buster to 6.9.2-testnet");
-      assert.ok(indexHtml.includes("/styles.css?v=6.9.2-testnet"), "index.html must bump styles.css cache buster to 6.9.2-testnet");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
   }
   console.log("PASS V692-31: On-Chain Cryptographic Wallet-to-Passport Binding (source_account persist, lazy one-time backfill, privacy masking, wallet passport_binding, Ed25519 Trust API & 8-language UI) verified");
 
-  console.log("\nALL V6.9.2 UPGRADE, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V693-32: On-Chain Token & Pi Launchpad Asset Trust Scanner
+  // =========================================================================
+  {
+    const prevFetch = globalThis.fetch;
+    const issuerVerified = "GBOUND2A22222222222222222222222222222222222222222222W4A7"; // BindPioneerA bound_wallet from V692-31
+    const issuerCopycat = "GCOPYC2T55555555555555555555555555555555555555555555K3M4";
+    const issuerSlice = "GSLICE2M66666666666666666666666666666666666666666666P6N7";
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes("/assets?")) {
+        const u = new URL(s);
+        const code = u.searchParams.get("asset_code");
+        const iss = u.searchParams.get("asset_issuer");
+        if (code === "IRRA" && !iss) {
+          // Intentionally unsorted: copycat (12 holders) before real issuer (4280 holders) to test sorting
+          return new Response(JSON.stringify({
+            _embedded: {
+              records: [
+                {
+                  asset_code: "IRRA",
+                  asset_issuer: issuerCopycat,
+                  accounts: { authorized: 12, authorized_to_maintain_liabilities: 0 },
+                  balances: { authorized: "999999999.0000000" },
+                  flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+                },
+                {
+                  asset_code: "IRRA",
+                  asset_issuer: issuerVerified,
+                  accounts: { authorized: 4280, authorized_to_maintain_liabilities: 5 },
+                  balances: { authorized: "10000000.5000000" },
+                  flags: { auth_immutable: true, auth_revocable: false, auth_clawback_enabled: false },
+                  _links: { toml: { href: "https://irra-token.example.app/.well-known/stellar.toml" } },
+                },
+              ],
+            },
+          }), { status: 200 });
+        }
+        if (code === "SLICE" && iss === issuerSlice) {
+          return new Response(JSON.stringify({
+            _embedded: {
+              records: [
+                {
+                  asset_code: "SLICE",
+                  asset_issuer: issuerSlice,
+                  num_accounts: 850,
+                  amount: "500000.0000000",
+                  home_domain: "slice.example.org",
+                  flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+                },
+              ],
+            },
+          }), { status: 200 });
+        }
+        if (code === "NOASSET") {
+          return new Response(JSON.stringify({ _embedded: { records: [] } }), { status: 200 });
+        }
+      }
+      return prevFetch(url, init);
+    };
+
+    try {
+      // 32a. Multi-issuer IRRA scan sorts by holders DESC, flags copycat warning, cross-checks D1 bound_wallet
+      const resIrra = await req("/api/verify/asset?q=irra&network=pi-testnet");
+      assert.equal(resIrra.status, 200);
+      assert.equal(resIrra.data.ok, true);
+      assert.equal(resIrra.data.found, true);
+      assert.equal(resIrra.data.multiple_issuers, true, "Multiple issuers for same code must flag multiple_issuers: true");
+      assert.equal(resIrra.data.issuer_count, 2);
+      assert.equal(resIrra.data.assets.length, 2);
+
+      const primaryIrra = resIrra.data.primary;
+      assert.equal(primaryIrra.asset_code, "IRRA");
+      assert.equal(primaryIrra.asset_issuer, issuerVerified, "Primary asset must be sorted by holders_count descending");
+      assert.equal(primaryIrra.issuer_masked, "GBOU...W4A7");
+      assert.equal(primaryIrra.holders_count, 4285);
+      assert.equal(primaryIrra.total_supply, "10000000.5");
+      assert.equal(primaryIrra.flags.auth_immutable, true);
+      assert.equal(primaryIrra.flags.auth_revocable, false);
+      assert.equal(primaryIrra.flags.auth_clawback_enabled, false);
+      assert.equal(primaryIrra.home_domain, "irra-token.example.app");
+      assert.equal(primaryIrra.issuer_passport.verified, true, "Bound wallet issuer must match verified ProofPass passport");
+      assert.equal(primaryIrra.issuer_passport.username, "BindPioneerA");
+      assert.ok(primaryIrra.issuer_passport.passport_id);
+      assert.equal(primaryIrra.issuer_passport.trust_score, 85);
+
+      const copycatIrra = resIrra.data.assets[1];
+      assert.equal(copycatIrra.asset_issuer, issuerCopycat);
+      assert.equal(copycatIrra.holders_count, 12);
+      assert.equal(copycatIrra.flags.auth_clawback_enabled, true);
+      assert.equal(copycatIrra.flags.auth_revocable, true);
+      assert.equal(copycatIrra.issuer_passport.verified, false, "Unbound copycat issuer must NOT be marked verified");
+
+      // 32b. Exact CODE:ISSUER query on pi-mainnet & stellar
+      const resSliceMain = await req(`/api/verify/asset?q=SLICE:${issuerSlice}&network=pi-mainnet`);
+      assert.equal(resSliceMain.status, 200);
+      assert.equal(resSliceMain.data.found, true);
+      assert.equal(resSliceMain.data.network, "pi-mainnet");
+      assert.equal(resSliceMain.data.multiple_issuers, false);
+      assert.equal(resSliceMain.data.issuer_count, 1);
+      assert.equal(resSliceMain.data.primary.holders_count, 850);
+      assert.equal(resSliceMain.data.primary.total_supply, "500000");
+      assert.equal(resSliceMain.data.primary.home_domain, "slice.example.org");
+      assert.ok(resSliceMain.data.primary.explorer_url.startsWith("https://blockexplorer.minepi.com/mainnet/accounts/"));
+
+      const resSliceStellar = await req(`/api/verify/asset?q=SLICE:${issuerSlice}&network=stellar`);
+      assert.equal(resSliceStellar.status, 200);
+      assert.equal(resSliceStellar.data.network, "stellar");
+      assert.ok(resSliceStellar.data.primary.explorer_url.startsWith("https://stellar.expert/explorer/public/asset/SLICE-"));
+
+      // 32c. Not-found & invalid queries
+      const resEmpty = await req("/api/verify/asset?q=NOASSET&network=pi-testnet");
+      assert.equal(resEmpty.status, 200);
+      assert.equal(resEmpty.data.ok, true);
+      assert.equal(resEmpty.data.found, false);
+      assert.equal(resEmpty.data.assets.length, 0);
+
+      for (const badQ of ["", "TOOLONGASSETCODE123", "IRRA:NOT_A_WALLET", "BAD!CODE"]) {
+        const badRes = await req(`/api/verify/asset?q=${encodeURIComponent(badQ)}`);
+        assert.equal(badRes.status, 400, `Expected 400 for invalid asset query "${badQ}"`);
+        assert.equal(badRes.data.ok, false);
+        assert.equal(badRes.data.errorCode, "invalid_asset_query");
+      }
+
+      // 32d. GET /api/v1/trust?asset=IRRA Ed25519 signature verification & tamper rejection
+      const jwks32 = await req("/.well-known/proofpass-keys.json");
+      const pubJwk32 = jwks32.data.keys[0];
+      const pubKey32 = await crypto.subtle.importKey("jwk", pubJwk32, { name: "Ed25519" }, false, ["verify"]);
+      const canonFn = (v) => {
+        if (v === null || typeof v !== "object") return JSON.stringify(v);
+        if (Array.isArray(v)) return `[${v.map(canonFn).join(",")}]`;
+        return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonFn(v[k])}`).join(",")}}`;
+      };
+
+      const trustAsset = await req("/api/v1/trust?asset=IRRA");
+      assert.equal(trustAsset.status, 200);
+      assert.equal(trustAsset.data.ok, true);
+      assert.equal(trustAsset.data.subject_type, "asset");
+      assert.equal(trustAsset.data.found, true);
+      assert.equal(trustAsset.data.asset_code, "IRRA");
+      assert.equal(trustAsset.data.holders_count, 4285);
+      assert.equal(trustAsset.data.multiple_issuers, true);
+      assert.equal(trustAsset.data.issuer_passport.verified, true);
+      assert.equal(trustAsset.data.issuer_passport.username, "BindPioneerA");
+
+      const b64u32 = trustAsset.data.attestation.signature;
+      const sigBytes32 = Uint8Array.from(Buffer.from(b64u32.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64u32.length % 4)) % 4), "base64"));
+      const sigValid32 = await crypto.subtle.verify("Ed25519", pubKey32, sigBytes32, new TextEncoder().encode(canonFn(trustAsset.data.payload)));
+      assert.equal(sigValid32, true, "Ed25519 signature on /api/v1/trust?asset=IRRA must verify");
+
+      // Tamper rejection check
+      const tamperedPayload = { ...trustAsset.data.payload, holders_count: 999999 };
+      const tamperedOk = await crypto.subtle.verify("Ed25519", pubKey32, sigBytes32, new TextEncoder().encode(canonFn(tamperedPayload)));
+      assert.equal(tamperedOk, false, "Tampered asset payload must be rejected by Ed25519 verification");
+
+      // 32e. 8-language i18n coverage + Asset Trust Card UI + Verify auto-routing
+      const uiSb32 = makeSandbox({
+        navLang: "ar-DZ",
+        fetchImpl: async (url) => {
+          const s = String(url);
+          if (s.includes("/api/verify/asset")) {
+            return { ok: true, status: 200, json: async () => resIrra.data };
+          }
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        },
+      });
+      for (const lang of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+        const d = uiSb32.sb.window.PROOFPASS_I18N[lang];
+        for (const k of [
+          "modeAsset", "placeholderAsset", "autoSwitchAsset", "assetProfileTitle",
+          "assetIssuerLabel", "assetHoldersLabel", "assetSupplyLabel", "assetHomeDomainLabel",
+          "assetFlagsLabel", "assetFlagClawback", "assetFlagRevocable", "assetFlagImmutable",
+          "assetFlagStandard", "assetMultiIssuerWarn", "assetIssuerVerified", "assetIssuerUnverified",
+          "assetNotFound", "invalidAssetQuery", "assetOtherIssuersTitle",
+        ]) {
+          assert.ok(d && d[k], `Missing v6.9.3 asset i18n key "${k}" in ${lang}`);
+        }
+      }
+
+      // Render verified multi-issuer IRRA in AR
+      uiSb32.hooks.setLanguage("ar");
+      uiSb32.hooks.renderAssetLookupResult(resIrra.data, uiSb32.nodes.verifyResultArea);
+      const irraArHtml = uiSb32.nodes.verifyResultArea.innerHTML;
+      assert.ok(irraArHtml.includes("ملف ثقة التوكن على السلسلة"));
+      assert.ok(irraArHtml.includes("IRRA"));
+      assert.ok(irraArHtml.includes("GBOU...W4A7"));
+      assert.ok(irraArHtml.includes("4,285"));
+      assert.ok(irraArHtml.includes("10,000,000.5"));
+      assert.ok(irraArHtml.includes("صلاحيات مقفلة ✓"));
+      assert.ok(irraArHtml.includes("asset-multi-warn"), "Multi-issuer warning banner must render");
+      assert.ok(irraArHtml.includes("مُصدِر موثّق عبر بروف باس @BindPioneerA"));
+      assert.ok(irraArHtml.includes('target="_blank" rel="noopener noreferrer"'));
+
+      // Render unverified clawback/revocable SLICE in EN
+      uiSb32.hooks.setLanguage("en");
+      uiSb32.hooks.renderAssetLookupResult(resSliceMain.data, uiSb32.nodes.verifyResultArea);
+      const sliceEnHtml = uiSb32.nodes.verifyResultArea.innerHTML;
+      assert.ok(sliceEnHtml.includes("On-Chain Asset Trust Profile"));
+      assert.ok(sliceEnHtml.includes("Clawback Enabled"));
+      assert.ok(sliceEnHtml.includes("Revocable"));
+      assert.ok(sliceEnHtml.includes("Issuer not verified in ProofPass"));
+      assert.equal(sliceEnHtml.includes("asset-multi-warn"), false, "Single issuer must not render multi-issuer warning");
+
+      // Typing IRRA while in asset mode stays in asset mode (must NOT auto-switch to pioneer)
+      uiSb32.hooks.setVerifyMode("asset");
+      uiSb32.nodes.verifyInput.value = "IRRA";
+      await uiSb32.hooks.runVerifyLookup();
+      assert.equal(uiSb32.hooks.state.verifyMode, "asset", "Asset code lookup in asset mode must NOT switch to pioneer");
+
+      // Typing CODE:G... from pioneer mode auto-switches to asset mode
+      uiSb32.hooks.setVerifyMode("pioneer");
+      uiSb32.nodes.verifyInput.value = `SLICE:${issuerSlice}`;
+      await uiSb32.hooks.runVerifyLookup();
+      assert.equal(uiSb32.hooks.state.verifyMode, "asset", "CODE:G... input must auto-switch to asset mode");
+
+      // Balanced 2x2 grid & v6.9.3 cache buster check
+      assert.ok(indexHtml.includes('data-mode="asset"'), "index.html must include 4th Verify tile data-mode=asset");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.3");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.3");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.3-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.3");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+  console.log("PASS V693-32: On-Chain Token & Pi Launchpad Asset Trust Scanner (/api/verify/asset, multi-issuer copycat alert, bound_wallet cross-check, Ed25519 /api/v1/trust?asset= + tamper rejection & 8-language 2x2 UI) verified");
+
+  console.log("\nALL V6.9.3 UPGRADE, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

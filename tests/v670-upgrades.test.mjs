@@ -3322,16 +3322,26 @@ try {
       assert.equal(txMissRes.status, 404);
       assert.equal(txMissRes.data.errorCode, "horizon_not_found");
 
-      // 28e. Frontend rendering (AR RTL, EN LTR, KO LTR): Wallet Profile + Tx/Memo XSS-safe rendering + Explorer CTA
+      // 28e. Frontend rendering (AR RTL, EN LTR, KO LTR): Privacy-first Wallet Profile (NO balance row) + Tx/Memo XSS-safe rendering + Explorer CTA
       const uiAr = makeSandbox({ navLang: "ar-SA" });
       uiAr.hooks.renderChainLookupResult(wLinkedRes.data, uiAr.nodes.verifyResultArea);
       const wArHtml = uiAr.nodes.verifyResultArea.innerHTML;
       assert.ok(wArHtml.includes("wallet-trust-verified"));
       assert.ok(wArHtml.includes("مفعّلة على السلسلة"));
       assert.ok(wArHtml.includes("2025-04-12"));
+      assert.ok(wArHtml.includes("#98100"));
       assert.ok(wArHtml.includes("مرتبطة بجواز بروف باس موثّق"));
       assert.ok(wArHtml.includes("stamped8801.pinet.com"));
       assert.ok(wArHtml.includes('target="_blank" rel="noopener noreferrer"'));
+      assert.ok(!wArHtml.includes("الرصيد"), "Privacy-first Wallet Trust Profile MUST NOT render AR balance label");
+      assert.ok(!wArHtml.includes("142.5"), "Privacy-first Wallet Trust Profile MUST NOT expose wallet balance value");
+
+      uiAr.hooks.setLanguage("en");
+      uiAr.hooks.renderChainLookupResult(wLinkedRes.data, uiAr.nodes.verifyResultArea);
+      const wEnHtml = uiAr.nodes.verifyResultArea.innerHTML;
+      assert.ok(!wEnHtml.includes("Balance"), "Privacy-first Wallet Trust Profile MUST NOT render EN balance label");
+      assert.ok(!wEnHtml.includes("142.5"), "Privacy-first Wallet Trust Profile MUST NOT expose EN balance value");
+      uiAr.hooks.setLanguage("ar");
 
       uiAr.hooks.renderChainLookupResult(wInactiveRes.data, uiAr.nodes.verifyResultArea);
       assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("غير موجودة / غير مفعّلة"));
@@ -3350,13 +3360,37 @@ try {
       uiAr.hooks.renderChainLookupResult(wLinkedRes.data, uiAr.nodes.verifyResultArea);
       assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("온체인 지갑 신뢰 프로필"));
       assert.ok(uiAr.nodes.verifyResultArea.innerHTML.includes("인증된 ProofPass와 연결됨"));
+      assert.ok(!uiAr.nodes.verifyResultArea.innerHTML.includes("잔액"), "Privacy-first Wallet Trust Profile MUST NOT render KO balance label");
+
+      // 28f. Smart 64-char hash fallback from Pioneer tile (proof_hash -> live Horizon txid -> Hash Not Found)
+      const fallbackSb = makeSandbox({ navLang: "en-US" });
+      fallbackSb.hooks.setVerifyMode("pioneer");
+      assert.equal(fallbackSb.hooks.state.verifyMode, "pioneer");
+      // 1) Known ProofPass proof_hash stays in hash verification mode
+      const knownProofHash = "c".repeat(64);
+      await fallbackSb.hooks.runVerifyLookup(knownProofHash);
+      assert.ok(fallbackSb.nodes.verifyResultArea.innerHTML.includes("hash-verify-authentic"), "Known ProofPass proof_hash must render authentic hash card");
+      assert.equal(fallbackSb.hooks.state.verifyMode, "pioneer", "Known proof_hash must NOT switch away from Pioneer mode");
+
+      // 2) Live Horizon txid (not a D1 proof_hash) from Pioneer tile auto-switches to chain mode & renders live tx card
+      await fallbackSb.hooks.runVerifyLookup(linkedAppTx);
+      assert.equal(fallbackSb.hooks.state.verifyMode, "chain", "Live Horizon txid from Pioneer tile must auto-switch to Tx/Wallet mode");
+      assert.ok(fallbackSb.nodes.verifyResultArea.innerHTML.includes("chain-result-card"), "Must render live Horizon transaction card");
+      assert.ok(fallbackSb.nodes.verifyResultArea.innerHTML.includes("ProofPass On-Chain Match ✓"));
+      assert.ok(fallbackSb.nodes.verifyResultArea.innerHTML.includes("stamped8801.pinet.com"));
+
+      // 3) Unknown 64-char hex (neither D1 proof_hash nor Horizon txid) from Pioneer tile shows Hash Not Found
+      fallbackSb.hooks.setVerifyMode("pioneer");
+      await fallbackSb.hooks.runVerifyLookup(missingTx);
+      assert.equal(fallbackSb.hooks.state.verifyMode, "pioneer", "Unmatched 64-char hash must remain on Pioneer tile");
+      assert.ok(fallbackSb.nodes.verifyResultArea.innerHTML.includes("hash-verify-invalid"), "Unmatched 64-char hash must show Hash Not Found card");
     } finally {
       globalThis.fetch = prevFetch;
     }
   }
-  console.log("PASS V6829-28: On-Chain Wallet Trust Profile & Live Horizon Transaction/Memo Verification (D1 cross-check, 404/timeout fallback, XSS-safe memo, AR/EN/KO UI) verified");
+  console.log("PASS V6830-28: Privacy-First Wallet Trust Profile (balance hidden) & Smart 64-Char Hash->Txid Fallback from Pioneer Tile (D1 cross-check, 404/timeout, XSS-safe memo, AR/EN/KO UI) verified");
 
-  console.log("\nALL V6.8.29 UPGRADE, HORIZON WALLET TRUST PROFILE & LIVE TX/MEMO VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  console.log("\nALL V6.8.30 UPGRADE, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

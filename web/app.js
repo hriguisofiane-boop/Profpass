@@ -3516,7 +3516,28 @@
     `;
   }
 
+  function getApiWorkerOrigin() {
+    if (typeof window !== "undefined" && window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) {
+      return "https://proofpass-mainnet.hriguisofiane.workers.dev";
+    }
+    return "https://proofpass-testnet.hriguisofiane.workers.dev";
+  }
+
+  function buildSignedTrustSnippet(username) {
+    const apiOrigin = getApiWorkerOrigin();
+    const u = String(username || "Pepe08087").replace(/^@+/, "").trim() || "Pepe08087";
+    return `const [trust, jwks] = await Promise.all([\n  fetch("${apiOrigin}/api/v1/trust?username=${encodeURIComponent(u)}").then(r => r.json()),\n  fetch("${apiOrigin}/.well-known/proofpass-keys.json").then(r => r.json()),\n]);`;
+  }
+
+  function syncOpenApiSnippets() {
+    const snippetEl = document.getElementById("apiSignedSnippet");
+    if (!snippetEl) return;
+    const u = (state.authenticated && state.passport && state.passport.username) ? state.passport.username : "Pepe08087";
+    snippetEl.textContent = buildSignedTrustSnippet(u);
+  }
+
   async function tryLiveApi() {
+    syncOpenApiSnippets();
     const pre = document.getElementById("apiJsonPreview");
     const u = (state.authenticated && state.passport.username) ? state.passport.username : "Pepe08087";
     pre.textContent = t("loading");
@@ -4635,9 +4656,22 @@
     document.getElementById("btnCopyApi").addEventListener("click", () => {
       const origin = window.location.origin && window.location.origin !== "null"
         ? window.location.origin
-        : ((window.PROOFPASS_NET && window.PROOFPASS_NET.isMainnet) ? "https://proofpass-mainnet.hriguisofiane.workers.dev" : "https://proofpass-testnet.hriguisofiane.workers.dev");
+        : getApiWorkerOrigin();
       copyText(`${origin}/api/v1/verify/${encodeURIComponent((state.authenticated && state.passport.username) ? state.passport.username : "Pepe08087")}`);
     });
+    const copyTrustSnippetBtn = document.getElementById("btnCopyTrustSnippet");
+    if (copyTrustSnippetBtn) {
+      copyTrustSnippetBtn.addEventListener("click", () => {
+        const u = (state.authenticated && state.passport && state.passport.username) ? state.passport.username : "Pepe08087";
+        void copyText(buildSignedTrustSnippet(u));
+      });
+    }
+    const copyKeysUrlBtn = document.getElementById("btnCopyKeysUrl");
+    if (copyKeysUrlBtn) {
+      copyKeysUrlBtn.addEventListener("click", () => {
+        void copyText(`${getApiWorkerOrigin()}/.well-known/proofpass-keys.json`);
+      });
+    }
 
     const scanBtn = document.getElementById("btnScanConnectApp");
     if (scanBtn) scanBtn.addEventListener("click", runConnectAppScan);
@@ -4692,6 +4726,7 @@
     syncVerifyClearButton();
     restoreSavedActiveTabIfNoDeepLink();
     await loadServerConfig();
+    syncOpenApiSnippets();
     await initPiSdk();
     await restoreSavedSession();
 

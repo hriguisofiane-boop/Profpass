@@ -175,11 +175,325 @@ function getSessionSecret(env) {
   return null;
 }
 
-function toBase64Url(str) {
-  const bytes = new TextEncoder().encode(str);
+function bytesToBase64Url(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function toBase64Url(str) {
+  return bytesToBase64Url(new TextEncoder().encode(str));
+}
+
+const ED25519_PKCS8_PREFIX = new Uint8Array([
+  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
+  0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+]);
+const ED25519_KEY_CACHE = new Map();
+
+function canonicalizeJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeJson(value[k])}`).join(",")}}`;
+}
+
+async function getEd25519SigningMaterial(env) {
+  const secret = getAttestationSecret(env);
+  if (!secret) return null;
+  const cfg = getNetworkConfig(env);
+  const seedBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${secret}|proofpass-ed25519-v1`));
+  const seedBytes = new Uint8Array(seedBuf);
+  const seedHex = Array.from(seedBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const cacheKey = `${cfg.piNetwork}:${seedHex}`;
+  if (ED25519_KEY_CACHE.has(cacheKey)) return ED25519_KEY_CACHE.get(cacheKey);
+
+  const pkcs8 = new Uint8Array(48);
+  pkcs8.set(ED25519_PKCS8_PREFIX, 0);
+  pkcs8.set(seedBytes, 16);
+
+  const extractableKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8,
+    { name: "Ed25519" },
+    true,
+    ["sign"]
+  );
+  const exportedJwk = await crypto.subtle.exportKey("jwk", extractableKey);
+  const signingKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8,
+    { name: "Ed25519" },
+    false,
+    ["sign"]
+  );
+  const kidSuffix = (await sha256Hex(exportedJwk.x || "")).slice(0, 12);
+  const kid = `pp-${cfg.piNetwork}-ed25519-${kidSuffix}`;
+  const publicJwk = {
+    kty: "OKP",
+    crv: "Ed25519",
+    alg: "EdDSA",
+    use: "sig",
+    kid,
+    x: exportedJwk.x,
+  };
+  const material = { kid, signingKey, publicJwk };
+  if (ED25519_KEY_CACHE.size > 8) ED25519_KEY_CACHE.clear();
+  ED25519_KEY_CACHE.set(cacheKey, material);
+  return material;
+}
+
+async function signTrustPayloadEd25519(payload, env, issuedAt) {
+  const canonical = canonicalizeJson(payload);
+  const payloadSha256 = await sha256Hex(canonical);
+  const material = await getEd25519SigningMaterial(env);
+  if (!material) {
+    return {
+      alg: "Ed25519",
+      kid: null,
+      issued_at: issuedAt,
+      payload_sha256: payloadSha256,
+      signature: null,
+    };
+  }
+  const sigBuf = await crypto.subtle.sign(
+    "Ed25519",
+    material.signingKey,
+    new TextEncoder().encode(canonical)
+  );
+  return {
+    alg: "Ed25519",
+    kid: material.kid,
+    issued_at: issuedAt,
+    payload_sha256: payloadSha256,
+    signature: bytesToBase64Url(new Uint8Array(sigBuf)),
+  };
+}
+
+async function handleWellKnownKeys(env) {
+  const cfg = getNetworkConfig(env);
+  const material = await getEd25519SigningMaterial(env);
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Cache-Control": "public, max-age=3600",
+    ...SECURITY_HEADERS,
+  };
+  if (!material) {
+    return new Response(JSON.stringify({
+      ok: false,
+      errorCode: "signing_key_unavailable",
+      error: "Attestation signing key is not configured.",
+    }), { status: 503, headers: { ...headers, "Cache-Control": "no-store" } });
+  }
+  return new Response(JSON.stringify({
+    issuer: `https://${cfg.appHost}`,
+    network: cfg.piNetwork,
+    keys: [material.publicJwk],
+  }, null, 2), { status: 200, headers });
+}
+
+async function findPrimaryVerifiedAppHostForOwner(env, username, network) {
+  if (!hasValidDb(env) || !username) return null;
+  try {
+    const res = await env.DB.prepare(`
+      SELECT domain, pinet_domain, status, expires_at
+      FROM connected_apps
+      WHERE owner_username = ? COLLATE NOCASE AND network = ? AND status = 'verified'
+      ORDER BY verified_at DESC
+      LIMIT 10
+    `).bind(username, network).all();
+    const rows = (res && Array.isArray(res.results)) ? res.results : [];
+    const active = rows.find((r) => computeEffectiveAppStatus(r) === "verified");
+    if (!active) return null;
+    return normalizeCertDomain(active.pinet_domain || "") || normalizeCertDomain(active.domain || "") || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handlePublicTrustApi(url, env, rlHeaders) {
+  const headers = {
+    ...rlHeaders,
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+  };
+  const rawUser = (url.searchParams.get("username") || "").trim();
+  const rawWallet = (url.searchParams.get("wallet") || "").trim();
+  const rawDomain = (url.searchParams.get("domain") || "").trim();
+  const providedCount = [rawUser, rawWallet, rawDomain].filter(Boolean).length;
+  if (providedCount !== 1) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "invalid_trust_query",
+      error: "Provide exactly one query parameter: username, wallet, or domain.",
+    }, 400, headers);
+  }
+
+  const cfg = getNetworkConfig(env);
+  const issuer = `https://${cfg.appHost}`;
+  const issuedAt = new Date().toISOString();
+  if (hasValidDb(env)) {
+    try { await ensureSchema(env); } catch (_) {}
+  }
+
+  if (rawUser) {
+    const cleanUser = normalizeUsername(rawUser);
+    if (!cleanUser || !/^[a-zA-Z0-9._-]{3,32}$/.test(cleanUser)) {
+      return jsonResponse({
+        ok: false,
+        errorCode: "invalid_username",
+        error: "Invalid Pi username.",
+      }, 400, headers);
+    }
+    let row = null;
+    if (hasValidDb(env)) {
+      row = await env.DB.prepare(
+        "SELECT * FROM passports WHERE username = ? COLLATE NOCASE LIMIT 1"
+      ).bind(cleanUser).first();
+    }
+    let payload;
+    if (row) {
+      const trustDetails = await getTrustScoreDetails(row, env);
+      const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, row.username, cfg.network);
+      payload = {
+        issuer,
+        network: cfg.piNetwork,
+        subject_type: "pioneer",
+        found: true,
+        username: row.username,
+        verified: Boolean(row.verified),
+        trust_score: trustDetails.total,
+        badge_tier: trustDetails.reputationTier.tier,
+        passport_id: row.passport_id,
+        verified_apps_count: trustDetails.verifiedAppsCount,
+        primary_app_host: primaryAppHost,
+        txid: row.txid || null,
+        ledger: row.ledger_number ? Number(row.ledger_number) : null,
+        issued_at: issuedAt,
+      };
+    } else {
+      payload = {
+        issuer,
+        network: cfg.piNetwork,
+        subject_type: "pioneer",
+        found: false,
+        username: cleanUser,
+        verified: false,
+        trust_score: 0,
+        badge_tier: "unverified",
+        passport_id: null,
+        verified_apps_count: 0,
+        primary_app_host: null,
+        txid: null,
+        ledger: null,
+        issued_at: issuedAt,
+      };
+    }
+    const attestation = await signTrustPayloadEd25519(payload, env, issuedAt);
+    return jsonResponse({ ok: true, ...payload, payload, attestation }, 200, headers);
+  }
+
+  if (rawWallet) {
+    const walletUpper = rawWallet.toUpperCase();
+    if (!/^G[A-Z2-7]{55}$/.test(walletUpper)) {
+      return jsonResponse({
+        ok: false,
+        errorCode: "invalid_wallet",
+        error: "Wallet must be a valid 56-character G... public key.",
+      }, 400, headers);
+    }
+    let pRow = null;
+    if (hasValidDb(env)) {
+      pRow = await env.DB.prepare(
+        "SELECT * FROM passports WHERE UPPER(TRIM(node_public_key)) = ? AND verified = 1 LIMIT 1"
+      ).bind(walletUpper).first();
+    }
+    let payload;
+    if (pRow) {
+      const trustDetails = await getTrustScoreDetails(pRow, env);
+      const primaryAppHost = await findPrimaryVerifiedAppHostForOwner(env, pRow.username, cfg.network);
+      payload = {
+        issuer,
+        network: cfg.piNetwork,
+        subject_type: "wallet",
+        wallet: walletUpper,
+        linked: true,
+        verified: true,
+        passport_id: pRow.passport_id,
+        trust_score: trustDetails.total,
+        badge_tier: trustDetails.reputationTier.tier,
+        primary_app_host: primaryAppHost,
+        issued_at: issuedAt,
+      };
+    } else {
+      payload = {
+        issuer,
+        network: cfg.piNetwork,
+        subject_type: "wallet",
+        wallet: walletUpper,
+        linked: false,
+        verified: false,
+        passport_id: null,
+        trust_score: 0,
+        badge_tier: "unverified",
+        primary_app_host: null,
+        issued_at: issuedAt,
+      };
+    }
+    const attestation = await signTrustPayloadEd25519(payload, env, issuedAt);
+    return jsonResponse({ ok: true, ...payload, payload, attestation }, 200, headers);
+  }
+
+  // domain query
+  const norm = normalizePublicHttpsUrl(rawDomain);
+  if (!norm.ok) {
+    return jsonResponse({
+      ok: false,
+      errorCode: "invalid_domain",
+      error: norm.error || "Invalid domain or URL.",
+    }, 400, headers);
+  }
+  let appRow = null;
+  if (hasValidDb(env)) {
+    appRow = await env.DB.prepare(
+      "SELECT * FROM connected_apps WHERE domain = ? AND network = ? LIMIT 1"
+    ).bind(norm.domain, cfg.network).first();
+    if (!appRow && /(^|\.)pinet\.com$/i.test(norm.domain)) {
+      appRow = await env.DB.prepare(
+        "SELECT * FROM connected_apps WHERE pinet_domain = ? AND network = ? AND status = 'verified' LIMIT 1"
+      ).bind(norm.domain, cfg.network).first();
+    }
+  }
+  const effectiveStatus = appRow ? computeEffectiveAppStatus(appRow) : "unregistered";
+  const isVerified = effectiveStatus === "verified";
+  const blockchainProof = (appRow && isVerified)
+    ? await findPublicAppBlockchainProof(env, appRow, cfg)
+    : null;
+  const canonicalHost = appRow ? appRow.domain : norm.domain;
+  const pinetHost = (appRow && appRow.pinet_domain)
+    ? appRow.pinet_domain
+    : (/(^|\.)pinet\.com$/i.test(norm.domain) ? norm.domain : null);
+  const primaryHost = pinetHost || canonicalHost;
+  const payload = {
+    issuer,
+    network: cfg.piNetwork,
+    subject_type: "domain",
+    found: Boolean(appRow),
+    verified: isVerified,
+    stamped: Boolean(blockchainProof && blockchainProof.txid),
+    status: effectiveStatus,
+    primary_host: primaryHost,
+    canonical_host: canonicalHost,
+    pinet_host: pinetHost,
+    expires_at: appRow?.expires_at || null,
+    txid: blockchainProof?.txid || null,
+    ledger: blockchainProof?.ledger ?? null,
+    issued_at: issuedAt,
+  };
+  const attestation = await signTrustPayloadEd25519(payload, env, issuedAt);
+  return jsonResponse({ ok: true, ...payload, payload, attestation }, 200, headers);
 }
 
 function fromBase64Url(b64) {
@@ -4244,6 +4558,10 @@ export default {
       return new Response(null, { status: 204, headers: { ...CORS_HEADERS, ...SECURITY_HEADERS } });
     }
 
+    if (pathname === "/.well-known/proofpass-keys.json" && request.method === "GET") {
+      return handleWellKnownKeys(env);
+    }
+
     if (pathname.startsWith("/api/")) {
       const rl = checkRateLimit(request);
       const rlHeaders = {
@@ -4338,6 +4656,9 @@ export default {
       }
       if (pathname === "/api/v1/verify-attestation" && request.method === "POST") {
         return handleVerifyAttestation(request, env, rlHeaders);
+      }
+      if (pathname === "/api/v1/trust" && request.method === "GET") {
+        return handlePublicTrustApi(url, env, rlHeaders);
       }
       if (pathname === "/api/v1/blockchain/lookup" && request.method === "GET") {
         const q = url.searchParams.get("q") || "";

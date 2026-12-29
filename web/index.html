@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title data-i18n="pageTitle">بروف باس — بوابة التوثيق</title>
-  <link rel="stylesheet" href="/styles.css?v=6.8.30-testnet" />
+  <link rel="stylesheet" href="/styles.css?v=6.9.0-testnet" />
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
 <body>
@@ -393,6 +393,19 @@
   "network": "pi-testnet",
   "phase2SorobanReady": false
 }</pre>
+            <div class="api-signed-section">
+              <div class="api-signed-label" data-i18n="apiSignedTrustTitle">واجهة الثقة الموقّعة (Ed25519) ومفاتيح التحقق</div>
+              <code class="mono api-endpoint-line" dir="ltr">GET /api/v1/trust?username=&lt;user&gt; | wallet=&lt;G...&gt; | domain=&lt;host&gt;</code>
+              <code class="mono api-endpoint-line" dir="ltr">GET /.well-known/proofpass-keys.json</code>
+              <pre id="apiSignedSnippet" class="code-box api-snippet-box" dir="ltr">const [trust, jwks] = await Promise.all([
+  fetch("https://proofpass-testnet.hriguisofiane.workers.dev/api/v1/trust?username=Pepe08087").then(r => r.json()),
+  fetch("https://proofpass-testnet.hriguisofiane.workers.dev/.well-known/proofpass-keys.json").then(r => r.json()),
+]);</pre>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button id="btnCopyTrustSnippet" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyTrustSnippet">نسخ كود JS</button>
+                <button id="btnCopyKeysUrl" class="btn btn-glass btn-sm" type="button" data-i18n="btnCopyKeysUrl">نسخ رابط المفاتيح</button>
+              </div>
+            </div>
           </div>
         </details>
       </div>
@@ -571,8 +584,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/i18n.js?v=6.8.30-testnet"></script>
+  <script src="/i18n.js?v=6.9.0-testnet"></script>
   <script src="/qr.js?v=3.0.3"></script>
-  <script src="/app.js?v=6.8.30-testnet"></script>
+  <script src="/app.js?v=6.9.0-testnet"></script>
 </body>
 </html>

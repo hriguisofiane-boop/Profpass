@@ -557,7 +557,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.8\.(?:2[4-9]|[3-9]\d)-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.(?:8\.(?:2[4-9]|[3-9]\d)|9\.\d+)-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -726,6 +726,7 @@ try {
     "walletTrustVerifiedActive", "walletTrustActiveOnChain", "walletTrustNewOrUnlinked",
     "txTimestampLabel", "txMemoLabel", "txSourceAccountLabel", "txProofPassMatchBadge",
     "horizonTimeoutError", "horizonUnavailableError",
+    "apiSignedTrustTitle", "btnCopyTrustSnippet", "btnCopyKeysUrl",
     "btnGeneratingCard", "passportCardModalTitle", "btnDownloadCardPng", "btnShareCardLink",
     "shareAppPromoTemplate", "toastShareMessageCopied", "toastShareLinkCopied",
     "autoSwitchApp", "autoSwitchPioneer",
@@ -3390,7 +3391,158 @@ try {
   }
   console.log("PASS V6830-28: Privacy-First Wallet Trust Profile (balance hidden) & Smart 64-Char Hash->Txid Fallback from Pioneer Tile (D1 cross-check, 404/timeout, XSS-safe memo, AR/EN/KO UI) verified");
 
-  console.log("\nALL V6.8.30 UPGRADE, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V690-29: Public Signed Trust API (Ed25519) & Key Discovery (/.well-known/proofpass-keys.json)
+  // =========================================================================
+  {
+    function canonJsonTest(value) {
+      if (value === null || typeof value !== "object") return JSON.stringify(value);
+      if (Array.isArray(value)) return `[${value.map((i) => canonJsonTest(i)).join(",")}]`;
+      const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+      return `{${keys.map((k) => `${JSON.stringify(k)}:${canonJsonTest(value[k])}`).join(",")}}`;
+    }
+    function b64UrlToBytes(b64) {
+      const padded = b64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64.length % 4)) % 4);
+      return Uint8Array.from(Buffer.from(padded, "base64"));
+    }
+    async function verifyEd25519Attestation(resData, pubKey, expectedKid) {
+      const att = resData.attestation;
+      assert.ok(att && att.alg === "Ed25519" && att.kid === expectedKid && att.signature && att.payload_sha256, "Valid Ed25519 attestation required");
+      const canonical = canonJsonTest(resData.payload);
+      const digestHex = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical))).toString("hex");
+      assert.equal(att.payload_sha256, digestHex, "payload_sha256 must match SHA-256 of canonical JSON payload");
+      const ok = await crypto.subtle.verify(
+        "Ed25519",
+        pubKey,
+        b64UrlToBytes(att.signature),
+        new TextEncoder().encode(canonical)
+      );
+      assert.equal(ok, true, "Ed25519 signature MUST verify cryptographically against /.well-known/proofpass-keys.json");
+      // Tamper check: altering 1 byte MUST fail signature verification
+      const tampered = await crypto.subtle.verify(
+        "Ed25519",
+        pubKey,
+        b64UrlToBytes(att.signature),
+        new TextEncoder().encode(`${canonical} `)
+      );
+      assert.equal(tampered, false, "Tampered payload MUST fail Ed25519 signature verification");
+    }
+
+    // 29a. /.well-known/proofpass-keys.json returns valid public Ed25519 JWK with CORS & caching
+    const jwksRes = await req("/.well-known/proofpass-keys.json");
+    assert.equal(jwksRes.status, 200);
+    assert.equal(jwksRes.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(jwksRes.headers.get("Cache-Control"), "public, max-age=3600");
+    assert.equal(jwksRes.data.issuer, "https://proofpass5029.pinet.com");
+    assert.equal(jwksRes.data.network, "testnet");
+    assert.equal(Array.isArray(jwksRes.data.keys), true);
+    assert.equal(jwksRes.data.keys.length, 1);
+    const pubJwk = jwksRes.data.keys[0];
+    assert.equal(pubJwk.kty, "OKP");
+    assert.equal(pubJwk.crv, "Ed25519");
+    assert.equal(pubJwk.alg, "EdDSA");
+    assert.equal(pubJwk.use, "sig");
+    assert.ok(pubJwk.kid && pubJwk.kid.startsWith("pp-testnet-ed25519-"));
+    assert.ok(typeof pubJwk.x === "string" && pubJwk.x.length >= 42);
+    assert.equal(Object.hasOwn(pubJwk, "d"), false, "Public JWKS MUST NEVER expose private key 'd'");
+
+    const importedPubKey = await crypto.subtle.importKey(
+      "jwk",
+      pubJwk,
+      { name: "Ed25519" },
+      false,
+      ["verify"]
+    );
+
+    // 29b. /api/v1/trust?username=... returns verified Pioneer trust payload + valid Ed25519 signature
+    const trustUser = await req("/api/v1/trust?username=PioneerAlpha");
+    assert.equal(trustUser.status, 200);
+    assert.equal(trustUser.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(trustUser.data.ok, true);
+    assert.equal(trustUser.data.subject_type, "pioneer");
+    assert.equal(trustUser.data.found, true);
+    assert.equal(trustUser.data.verified, true);
+    assert.ok(trustUser.data.trust_score >= 85);
+    assert.ok(trustUser.data.passport_id);
+    assert.equal(trustUser.data.primary_app_host, "stamped8801.pinet.com");
+    assert.ok(trustUser.data.txid);
+    assert.equal(Object.hasOwn(trustUser.data, "pi_uid"), false);
+    assert.equal(Object.hasOwn(trustUser.data, "payment_id"), false);
+    await verifyEd25519Attestation(trustUser.data, importedPubKey, pubJwk.kid);
+
+    // 29c. /api/v1/trust?wallet=... returns linked status without balance or private data + valid Ed25519 signature
+    const linkedGKey = "GTRUST2LINKEDWALLET222222222222222222222222222222222222A";
+    const unlinkedGKey = "GTRUST2UNLINKED2222222222222222222222222222222222222222B";
+    sqlite.prepare("UPDATE passports SET node_public_key = ? WHERE username = ?").run(linkedGKey, "PioneerAlpha");
+
+    const trustWalletLinked = await req(`/api/v1/trust?wallet=${linkedGKey}`);
+    assert.equal(trustWalletLinked.status, 200);
+    assert.equal(trustWalletLinked.data.subject_type, "wallet");
+    assert.equal(trustWalletLinked.data.linked, true);
+    assert.equal(trustWalletLinked.data.verified, true);
+    assert.ok(trustWalletLinked.data.passport_id);
+    assert.ok(trustWalletLinked.data.trust_score >= 85);
+    assert.equal(Object.hasOwn(trustWalletLinked.data, "balance"), false, "Wallet Trust API MUST NEVER expose balance");
+    assert.equal(Object.hasOwn(trustWalletLinked.data, "pi_uid"), false);
+    await verifyEd25519Attestation(trustWalletLinked.data, importedPubKey, pubJwk.kid);
+
+    const trustWalletUnlinked = await req(`/api/v1/trust?wallet=${unlinkedGKey}`);
+    assert.equal(trustWalletUnlinked.status, 200);
+    assert.equal(trustWalletUnlinked.data.linked, false);
+    assert.equal(trustWalletUnlinked.data.verified, false);
+    assert.equal(trustWalletUnlinked.data.trust_score, 0);
+    assert.equal(Object.hasOwn(trustWalletUnlinked.data, "balance"), false);
+    await verifyEd25519Attestation(trustWalletUnlinked.data, importedPubKey, pubJwk.kid);
+
+    // 29d. /api/v1/trust?domain=... returns PiNet-first host, canonical host, stamp txid/ledger + valid Ed25519 signature
+    const trustDom = await req("/api/v1/trust?domain=https://stamped-demo.example.app/home");
+    assert.equal(trustDom.status, 200);
+    assert.equal(trustDom.data.subject_type, "domain");
+    assert.equal(trustDom.data.found, true);
+    assert.equal(trustDom.data.verified, true);
+    assert.equal(trustDom.data.stamped, true);
+    assert.equal(trustDom.data.primary_host, "stamped8801.pinet.com");
+    assert.equal(trustDom.data.canonical_host, "stamped-demo.example.app");
+    assert.ok(trustDom.data.expires_at);
+    assert.equal(trustDom.data.txid, makeTx(8809));
+    assert.equal(trustDom.data.ledger, 77421);
+    await verifyEd25519Attestation(trustDom.data, importedPubKey, pubJwk.kid);
+
+    // 29e. Invalid /api/v1/trust queries return 400
+    for (const badPath of [
+      "/api/v1/trust",
+      `/api/v1/trust?username=PioneerAlpha&wallet=${linkedGKey}`,
+      "/api/v1/trust?wallet=NOT_A_WALLET",
+      "/api/v1/trust?domain=127.0.0.1",
+      "/api/v1/trust?username=ab",
+    ]) {
+      const badRes = await req(badPath);
+      assert.equal(badRes.status, 400, `Expected 400 for ${badPath}, got ${badRes.status}`);
+      assert.equal(badRes.data.ok, false);
+    }
+
+    // 29f. Mainnet JWKS issuer & network check
+    const mainKeysRes = await worker.fetch(new Request("https://proofpass-mainnet.hriguisofiane.workers.dev/.well-known/proofpass-keys.json"), {
+      ...env,
+      PI_NETWORK: "mainnet",
+    });
+    assert.equal(mainKeysRes.status, 200);
+    const mainKeysJson = await mainKeysRes.json();
+    assert.equal(mainKeysJson.issuer, "https://proofpass5829.pinet.com");
+    assert.equal(mainKeysJson.network, "mainnet");
+    assert.ok(mainKeysJson.keys[0].kid.startsWith("pp-mainnet-ed25519-"));
+
+    // 29g. Structural check: #openApiDetails stays collapsed by default and surfaces /api/v1/trust + proofpass-keys.json
+    assert.ok(indexHtml.includes('<details id="openApiDetails" class="api-details">'), "#openApiDetails must remain collapsed by default");
+    assert.ok(indexHtml.includes('id="apiSignedSnippet"'));
+    assert.ok(indexHtml.includes('id="btnCopyTrustSnippet"'));
+    assert.ok(indexHtml.includes('id="btnCopyKeysUrl"'));
+    assert.ok(indexHtml.includes("/api/v1/trust"));
+    assert.ok(indexHtml.includes("/.well-known/proofpass-keys.json"));
+  }
+  console.log("PASS V690-29: Public Signed Trust API (/api/v1/trust for username/wallet/domain + 400 validation) & Ed25519 Key Discovery (/.well-known/proofpass-keys.json + offline crypto verification) verified");
+
+  console.log("\nALL V6.9.0 UPGRADE, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

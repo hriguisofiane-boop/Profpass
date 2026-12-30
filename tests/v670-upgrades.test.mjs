@@ -4498,10 +4498,10 @@ try {
       assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("not registered"), `"${nonToken}" must render Pioneer Not Registered card`);
     }
 
-    // v6.9.5 cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5");
+    // v6.9.5+ cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x app.js cache buster");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x i18n.js cache buster");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x styles.css cache buster");
   }
   console.log("PASS V695-34: Full Automatic Smart Token Routing from Pioneer, Wallet & App tiles (CODE:G... instant switch, ZYN Pi fallback, Usdc Stellar >=1000 fallback, @Pepe08087 zero-delay stay, RandomUser99/TINYCLONE/@ZYN zero false positives) verified");
 
@@ -4661,10 +4661,10 @@ try {
     await ui35.hooks.generatePassportCardPng();
     assert.equal(drawnTexts.some((d) => d.txt.includes("...")), false, "Unbound passport PNG card must omit wallet pill");
 
-    // v6.9.5x cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5x");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5x");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5x");
+    // v6.9.5+ cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x app.js cache buster");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x i18n.js cache buster");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x styles.css cache buster");
   }
   console.log("PASS V695B-35: Zero Pioneer tile flash, zero duplicate toast, unified Pi->Stellar auto-fallback (Testnet & Mainnet + direct Asset tile) & 1080x760 PNG masked bound_wallet pill verified");
 
@@ -4786,14 +4786,284 @@ try {
     assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("لم يُعثر على أي توكن بهذا الرمز على الشبكة المحددة."));
     assert.equal(ui36.nodes.toast.textContent, "");
 
-    // v6.9.5c cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5c");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5c");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5c");
+    // v6.9.5c+ cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x app.js cache buster");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x i18n.js cache buster");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must include 6.9.x styles.css cache buster");
   }
   console.log("PASS V695C-36: Bidirectional Smart Routing from Asset Tile (@user & PP-...-PI immediate Pioneer, Stellar->Pi fallback, Asset->Registered Pioneer fallback & Unregistered stays on Asset) verified");
 
-  console.log("\nALL V6.9.5c UPGRADE, BIDIRECTIONAL SMART ROUTING FROM ASSET TILE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V696-35: Native Pi Protection, PI:G... Impersonation Alert,
+  //               Merchant TxID Shield (Native / Test-Pi / Fake PI / Custom),
+  //               & Official Pi KYB Exchange / IOU Advisory
+  // =========================================================================
+  {
+    const FAKE_PI_ISSUER = "GFAKEPI222222222222222222222222222222222222222222222222A";
+    const CUSTOM_ZYN_ISSUER = "GZYN222222222222222222222222222222222222222222222222222B";
+    const TX_NATIVE_MAINNET = "1".repeat(64);
+    const TX_TESTNET_ONLY = "2".repeat(64);
+    const TX_IMPERSONATION_PI = "3".repeat(64);
+    const TX_CUSTOM_ZYN = "4".repeat(64);
+
+    // 35a. Frontend: Reserved native PI queries (PI, PICOIN, PI COIN, π) from ANY tile render Native Pi Protection Card
+    const ui35Calls = [];
+    const ui35Modes = [];
+    let ui35;
+    ui35 = makeSandbox({
+      navLang: "ar-DZ",
+      fetchImpl: async (url) => {
+        const s = String(url);
+        ui35Calls.push(s);
+        ui35Modes.push(ui35.hooks.state.verifyMode);
+        if (s.startsWith("/api/verify/asset")) {
+          const fakeAsset = {
+            asset_code: "PI",
+            asset_issuer: FAKE_PI_ISSUER,
+            issuer_masked: "GFAK...222A",
+            holders_count: 85,
+            total_supply: "999999",
+            flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+            home_domain: "fake-pi.example",
+            explorer_url: `https://blockexplorer.minepi.com/mainnet/accounts/${FAKE_PI_ISSUER}`,
+            issuer_passport: { verified: false, username: null, passport_id: null, trust_score: 0, primary_app_host: null },
+          };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              found: true,
+              network: "pi-mainnet",
+              networkLabel: "Pi Mainnet",
+              multiple_issuers: false,
+              issuer_count: 1,
+              primary: fakeAsset,
+              assets: [fakeAsset],
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+
+    for (const [startTile, queryStr] of [
+      ["pioneer", "PI"],
+      ["chain", "pi"],
+      ["app", "PICOIN"],
+      ["node", "PI COIN"],
+      ["asset", "π"],
+    ]) {
+      ui35Calls.length = 0;
+      ui35Modes.length = 0;
+      ui35.nodes.toast.textContent = "";
+      ui35.hooks.setLanguage("ar");
+      ui35.hooks.setVerifyMode(startTile);
+      ui35.hooks.state.chain = "stellar";
+      ui35.nodes.verifyInput.value = queryStr;
+      await ui35.hooks.runVerifyLookup();
+      assert.equal(ui35.hooks.state.verifyMode, "asset", `${queryStr} from ${startTile} must route cleanly to asset tile`);
+      assert.equal(ui35.hooks.state.chain, "pi", `${queryStr} from ${startTile} must highlight Pi network toggle`);
+      assert.equal(ui35Calls.length, 0, `${queryStr} must NOT call Horizon /api/verify/asset or Stellar fallback`);
+      assert.equal(ui35.nodes.toast.textContent, "", `${queryStr} must NOT fire duplicate floating toast`);
+      const html = ui35.nodes.verifyResultArea.innerHTML;
+      assert.ok(html.includes("native-pi-card"), `${queryStr} must render .native-pi-card`);
+      assert.ok(html.includes("✓ Pi Mainnet"), `${queryStr} must show ✓ Pi Mainnet emerald badge`);
+      assert.ok(html.includes("بروتوكول شبكة Pi (عملة أصلية)"), `${queryStr} must display Pi Network Protocol issuer`);
+      assert.ok(!html.includes("بدون G") && !html.includes("without G"), "Issuer text must NEVER say without G...");
+      assert.ok(html.includes("https://minepi.com/kyb-list/"), `${queryStr} must link to official Pi KYB list`);
+    }
+
+    // Check EN localization on Native Pi Protection Card
+    ui35.hooks.setLanguage("en");
+    ui35.nodes.verifyInput.value = "PI";
+    await ui35.hooks.runVerifyLookup();
+    const enNativeHtml = ui35.nodes.verifyResultArea.innerHTML;
+    assert.ok(enNativeHtml.includes("Native Network Coin"));
+    assert.ok(enNativeHtml.includes("Native Coin • Not a Token"));
+    assert.ok(enNativeHtml.includes("Pi Network Protocol (Native Coin)"));
+    assert.ok(enNativeHtml.includes("Withdrawable to Pi Mainnet"));
+    assert.ok(enNativeHtml.includes("Verified Businesses (Pi KYB) ↗"));
+
+    // 35b. PI:G... Impersonation Alert Banner
+    ui35Calls.length = 0;
+    ui35.hooks.setLanguage("ar");
+    ui35.hooks.setVerifyMode("pioneer");
+    ui35.nodes.verifyInput.value = `PI:${FAKE_PI_ISSUER}`;
+    await ui35.hooks.runVerifyLookup();
+    assert.equal(ui35.hooks.state.verifyMode, "asset");
+    assert.equal(ui35Calls.some((u) => u.startsWith("/api/verify/asset")), true, "PI:G... must still fetch real Horizon asset data");
+    assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("asset-impersonation-alert"), "PI:G... must render red impersonation alert banner");
+    assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("تنبيه انتحال — هذا توكن صادر من محفظة وليس عملة Pi الأصلية."));
+    ui35.hooks.setLanguage("en");
+    await ui35.hooks.runVerifyLookup();
+    assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("Impersonation Alert — This is a wallet-issued token, NOT the native Pi coin."));
+
+    // 35c. Backend Merchant TxID Shield (native_pi_mainnet, testnet_pi cross-check, impersonation_token, custom_token)
+    const prevFetch35 = globalThis.fetch;
+    try {
+      const mainnetEnv = { ...env, PI_NETWORK: "mainnet" };
+      const reqMainnet = async (path, { body, method } = {}) => {
+        const headers = { "CF-Connecting-IP": `198.51.100.${1 + Math.floor(ipIdx++ / 40)}` };
+        if (body) headers["Content-Type"] = "application/json";
+        const res = await worker.fetch(new Request(`https://proofpass-mainnet.hriguisofiane.workers.dev${path}`, {
+          method: method || (body ? "POST" : "GET"),
+          headers,
+          body: body ? JSON.stringify(body) : undefined,
+        }), mainnetEnv);
+        return { status: res.status, data: await res.json() };
+      };
+
+      globalThis.fetch = async (input, opts = {}) => {
+        const u = new URL(input);
+        // Mainnet Horizon
+        if (u.hostname === "api.mainnet.minepi.com") {
+          if (u.pathname === `/transactions/${TX_NATIVE_MAINNET}`) {
+            return Response.json({ successful: true, ledger: 22000100, hash: TX_NATIVE_MAINNET, created_at: "2026-04-01T10:00:00Z", source_account: FAKE_PI_ISSUER, memo: "Coffee Order" });
+          }
+          if (u.pathname === `/transactions/${TX_NATIVE_MAINNET}/operations`) {
+            return Response.json({ _embedded: { records: [{ type: "payment", asset_type: "native", amount: "3.1400000" }] } });
+          }
+          if (u.pathname === `/transactions/${TX_TESTNET_ONLY}`) {
+            return new Response("Not Found", { status: 404 });
+          }
+          if (u.pathname === `/transactions/${TX_IMPERSONATION_PI}`) {
+            return Response.json({ successful: true, ledger: 22000200, hash: TX_IMPERSONATION_PI, created_at: "2026-04-01T11:00:00Z", source_account: FAKE_PI_ISSUER });
+          }
+          if (u.pathname === `/transactions/${TX_IMPERSONATION_PI}/operations`) {
+            return Response.json({ _embedded: { records: [{ type: "payment", asset_type: "credit_alphanum4", asset_code: "PI", asset_issuer: FAKE_PI_ISSUER, amount: "100.0000000" }] } });
+          }
+          if (u.pathname === `/transactions/${TX_CUSTOM_ZYN}`) {
+            return Response.json({ successful: true, ledger: 22000300, hash: TX_CUSTOM_ZYN, created_at: "2026-04-01T12:00:00Z", source_account: CUSTOM_ZYN_ISSUER });
+          }
+          if (u.pathname === `/transactions/${TX_CUSTOM_ZYN}/operations`) {
+            return Response.json({ _embedded: { records: [{ type: "payment", asset_type: "credit_alphanum4", asset_code: "ZYN", asset_issuer: CUSTOM_ZYN_ISSUER, amount: "50.0000000" }] } });
+          }
+        }
+        // Testnet Horizon (for read-only cross-check!)
+        if (u.hostname === "api.testnet.minepi.com") {
+          if (u.pathname === `/transactions/${TX_TESTNET_ONLY}`) {
+            return Response.json({ successful: true, ledger: 9901234, hash: TX_TESTNET_ONLY, created_at: "2026-04-01T10:30:00Z", source_account: FAKE_PI_ISSUER });
+          }
+          if (u.pathname === `/transactions/${TX_TESTNET_ONLY}/operations`) {
+            return Response.json({ _embedded: { records: [{ type: "payment", asset_type: "native", amount: "10.0000000" }] } });
+          }
+        }
+        // KYB live fetch mock + sample domains
+        if (u.hostname === "minepi.com" && u.pathname.startsWith("/kyb-list")) {
+          return new Response(`<html><body><a href="https://okx.com">OKX</a><a href="https://kraken.com">Kraken</a><a href="https://bitget.com">Bitget</a></body></html>`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        if (u.hostname === "okx.com" || u.hostname === "kraken.com" || u.hostname === "htx.com") {
+          return new Response(`<!doctype html><html><head><title>${u.hostname.toUpperCase()} Exchange</title></head><body>ok</body></html>`, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        return prevFetch35(input, opts);
+      };
+
+      // (1) native_pi_mainnet
+      const txNative = await reqMainnet(`/api/v1/blockchain/lookup?q=${TX_NATIVE_MAINNET}&chain=pi`);
+      assert.equal(txNative.status, 200);
+      assert.equal(txNative.data.ok, true);
+      assert.equal(txNative.data.asset_authenticity, "native_pi_mainnet");
+      assert.equal(txNative.data.asset_summary?.asset_code, "PI");
+      ui35.hooks.setLanguage("ar");
+      ui35.hooks.renderChainLookupResult(txNative.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("tx-shield-native"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("عملة Pi أصلية (Native Pi)"));
+
+      // (2) testnet_pi cross-checked from Mainnet!
+      const txTestnet = await reqMainnet(`/api/v1/blockchain/lookup?q=${TX_TESTNET_ONLY}&chain=pi`);
+      assert.equal(txTestnet.status, 200);
+      assert.equal(txTestnet.data.ok, true);
+      assert.equal(txTestnet.data.foundOnTestnet, true);
+      assert.equal(txTestnet.data.crossNetworkMismatch, true);
+      assert.equal(txTestnet.data.asset_authenticity, "testnet_pi");
+      assert.ok(txTestnet.data.explorerUrl.includes("/testnet/transactions/"));
+      ui35.hooks.renderChainLookupResult(txTestnet.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("tx-shield-testnet"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("معاملة اختبارية (Test-Pi) — بلا قيمة مالية وليست على الشبكة الرئيسية"));
+
+      // (3) impersonation_token (fake PI:G...)
+      const txImperson = await reqMainnet(`/api/v1/blockchain/lookup?q=${TX_IMPERSONATION_PI}&chain=pi`);
+      assert.equal(txImperson.status, 200);
+      assert.equal(txImperson.data.ok, true);
+      assert.equal(txImperson.data.asset_authenticity, "impersonation_token");
+      assert.equal(txImperson.data.asset_summary?.asset_code, "PI");
+      ui35.hooks.renderChainLookupResult(txImperson.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("tx-shield-impersonation"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("توكن مقلّد (PI:G...) — ليس عملة Pi الأصلية!"));
+
+      // (4) custom_token (ZYN:G...)
+      const txCustom = await reqMainnet(`/api/v1/blockchain/lookup?q=${TX_CUSTOM_ZYN}&chain=pi`);
+      assert.equal(txCustom.status, 200);
+      assert.equal(txCustom.data.ok, true);
+      assert.equal(txCustom.data.asset_authenticity, "custom_token");
+      assert.equal(txCustom.data.asset_summary?.asset_code, "ZYN");
+      assert.equal(txCustom.data.asset_summary?.issuer_masked, "GZYN...222B");
+      ui35.hooks.renderChainLookupResult(txCustom.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("tx-shield-custom"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("ZYN"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("GZYN...222B"));
+
+      // 35d. Official Pi KYB Exchange & IOU Advisory in App/Link Scanner
+      const okxAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://okx.com" } });
+      assert.equal(okxAudit.status, 200);
+      assert.equal(okxAudit.data.kyb_status, "verified");
+      assert.equal(okxAudit.data.kyb_list_url, "https://minepi.com/kyb-list/");
+      ui35.hooks.renderAppAuditResult(okxAudit.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("kyb-verified-box"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("منصة معتمدة رسمياً (Pi KYB)"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("https://minepi.com/kyb-list/"));
+
+      const krakenAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://kraken.com" } });
+      assert.equal(krakenAudit.status, 200);
+      assert.equal(krakenAudit.data.kyb_status, "verified");
+
+      const htxAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://htx.com" } });
+      assert.equal(htxAudit.status, 200);
+      assert.equal(htxAudit.data.kyb_status, "unlisted_exchange");
+      assert.equal(htxAudit.data.kyb_list_url, "https://minepi.com/kyb-list/");
+      ui35.hooks.renderAppAuditResult(htxAudit.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("kyb-unlisted-box"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("غير مدرجة في قائمة Pi KYB الرسمية"));
+
+      const liveNowAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://livenow2769.pinet.com" } });
+      assert.equal(liveNowAudit.status, 200);
+      assert.equal(liveNowAudit.data.kyb_status, null, "Normal PiNet app must NOT emit KYB status");
+      ui35.hooks.renderAppAuditResult(liveNowAudit.data, ui35.nodes.verifyResultArea);
+      assert.ok(!ui35.nodes.verifyResultArea.innerHTML.includes("kyb-verified-box"));
+      assert.ok(!ui35.nodes.verifyResultArea.innerHTML.includes("kyb-unlisted-box"));
+    } finally {
+      globalThis.fetch = prevFetch35;
+    }
+
+    // 35e. All 8 languages define all 15 new v6.9.6 i18n keys
+    const v696Keys = [
+      "nativePiCardHeader", "nativePiNotTokenPill", "nativePiIssuerVal",
+      "nativePiVerifyLabel", "nativePiVerifyVal", "nativePiIouTitle",
+      "nativePiIouBody", "btnPiKybList", "assetPiImpersonationAlert",
+      "txShieldNativePi", "txShieldTestnetPi", "txShieldImpersonation",
+      "txShieldCustomTokenLabel", "kybVerifiedBadge", "kybUnlistedAdvisory",
+    ];
+    for (const langCode of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+      for (const k of v696Keys) {
+        assert.ok(typeof dicts[langCode]?.[k] === "string" && dicts[langCode][k].trim().length > 0, `Missing v6.9.6 key ${k} in ${langCode}`);
+      }
+    }
+
+    // 35f. v6.9.6 cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.6");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.6");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.6");
+  }
+  console.log("PASS V696-35: Native Pi Protection Card, PI:G... Impersonation Alert, Merchant TxID Shield (Native/Test-Pi/Fake PI/Custom) & Pi KYB Exchange Advisory verified");
+
+  console.log("\nALL V6.9.6 UPGRADE, NATIVE PI PROTECTION / MERCHANT TXID SHIELD / PI KYB CHECK, BIDIRECTIONAL SMART ROUTING FROM ASSET TILE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

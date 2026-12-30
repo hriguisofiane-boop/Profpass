@@ -559,7 +559,7 @@ try {
   assert.ok(!indexHtml.includes('id="ppPqBadge"'), "Duplicate stacked shield pill #ppPqBadge must be removed");
   assert.ok(indexHtml.includes('id="ppAttestationSub"'), "Zero-overlap attestation sub-line must exist inside Passport ID box");
   assert.ok(indexHtml.includes('id="ppFingerprintChip"'), "Decorative fingerprint chip must be a separate flex sibling");
-  assert.match(indexHtml, /\?v=6\.(?:8\.(?:2[4-9]|[3-9]\d)|9\.\d+)-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
+  assert.match(indexHtml, /\?v=6\.(?:8\.(?:2[4-9]|[3-9]\d)|9\.\d+[a-z]?)-(?:testnet|mainnet)/, "Cache-busting query params must be bumped");
   console.log("PASS V670-3: All Reputation Badge Tiers (35/85/90-Builder/90-Node/95-Gold), Gold Partner perks & clean card layout verified");
 
   // =========================================================================
@@ -3671,9 +3671,9 @@ try {
         assert.ok(htmlOut.includes(`app-env-pill ${expectedClass}`), `Must render pill class ${expectedClass}`);
         assert.ok(htmlOut.includes(expectedEn), `Must render localized pill text ${expectedEn}`);
       }
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
@@ -3927,9 +3927,9 @@ try {
       assert.ok(walUnboundHtml.includes("Not bound to a ProofPass Passport"));
 
       // Cache-busting bump verified
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
@@ -4154,9 +4154,9 @@ try {
 
       // Balanced 2x2 grid & v6.9.x cache buster check
       assert.ok(indexHtml.includes('data-mode="asset"'), "index.html must include 4th Verify tile data-mode=asset");
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
@@ -4355,9 +4355,9 @@ try {
       assert.ok(fs.readFileSync("web/app.js", "utf8").includes('if (changed && state.verifyMode === "asset")'), "Network toggle handler must auto-rescan in asset mode");
 
       // v6.9.x cache buster check
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
@@ -4499,13 +4499,176 @@ try {
     }
 
     // v6.9.5 cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5");
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5");
   }
   console.log("PASS V695-34: Full Automatic Smart Token Routing from Pioneer, Wallet & App tiles (CODE:G... instant switch, ZYN Pi fallback, Usdc Stellar >=1000 fallback, @Pepe08087 zero-delay stay, RandomUser99/TINYCLONE/@ZYN zero false positives) verified");
 
-  console.log("\nALL V6.9.5 UPGRADE, FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V695B-35: v6.9.5b Polish — Zero Pioneer Tile Flash, Zero Duplicate Toast,
+  //                Unified Stellar Fallback (Testnet & Mainnet + Direct Asset Tile)
+  //                & Masked Bound Wallet Pill on 1080x760 PNG Passport Card
+  // =========================================================================
+  {
+    const ZYN_ISSUER = "GBOUND2A22222222222222222222222222222222222222222222W4A7";
+    const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const RAW_BOUND_WALLET = "GBZW234567234567234567234567234567234567234567234567ZF7W";
+    const observedModesDuringFetch = [];
+    const seenAssetNets = [];
+
+    let ui35;
+    ui35 = makeSandbox({
+      navLang: "en-US",
+      fetchImpl: async (url) => {
+        const s = String(url);
+        observedModesDuringFetch.push({ url: s, mode: ui35.hooks.state.verifyMode });
+        if (s.startsWith("/api/v1/verify/")) {
+          const user = decodeURIComponent(s.slice("/api/v1/verify/".length));
+          return { ok: true, status: 200, json: async () => ({ ok: true, found: false, registered: false, username: user, verified: false, trustScore: 0 }) };
+        }
+        if (s.startsWith("/api/verify/asset")) {
+          const u = new URL(s, "https://proofpass.local");
+          const q = (u.searchParams.get("q") || "").toUpperCase();
+          const net = (u.searchParams.get("network") || "").toLowerCase();
+          seenAssetNets.push(`${q}@${net}`);
+          if (q === "ZYN" && (net === "pi-testnet" || net === "pi-mainnet")) {
+            const p = {
+              asset_code: "ZYN", asset_issuer: ZYN_ISSUER, issuer_masked: "GBOU...W4A7",
+              holders_count: 142, total_supply: "1000000",
+              flags: { auth_immutable: true, auth_revocable: false, auth_clawback_enabled: false },
+              home_domain: null, explorer_url: `https://blockexplorer.minepi.com/testnet/accounts/${ZYN_ISSUER}`,
+              issuer_passport: { verified: true, username: "Pepe08087", passport_id: "PP-8087-PI", trust_score: 90, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: net, primary: p, assets: [p], multiple_issuers: false, issuer_count: 1 }) };
+          }
+          if (q === "USDC" && net === "stellar") {
+            const p = {
+              asset_code: "USDC", asset_issuer: CIRCLE_USDC_ISSUER, issuer_masked: "GA5Z...KZVN",
+              holders_count: 350430, total_supply: "245000000",
+              flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+              home_domain: "circle.com", explorer_url: `https://stellar.expert/explorer/public/asset/USDC-${CIRCLE_USDC_ISSUER}`,
+              issuer_passport: { verified: false, username: null, passport_id: null, trust_score: 0, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: "stellar", primary: p, assets: [p], multiple_issuers: true, issuer_count: 200, issuer_count_capped: true }) };
+          }
+          return { ok: true, status: 200, json: async () => ({ ok: true, found: false, network: net, primary: null, assets: [], multiple_issuers: false, issuer_count: 0 }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+
+    // 35a. Zero Pioneer tile flash & zero duplicate floating toast when auto-routing from Wallet (chain) or App (app)
+    for (const startTile of ["chain", "app"]) {
+      observedModesDuringFetch.length = 0;
+      ui35.nodes.toast.textContent = "";
+      ui35.hooks.setVerifyMode(startTile);
+      ui35.nodes.verifyInput.value = "ZYN";
+      await ui35.hooks.runVerifyLookup();
+      assert.equal(ui35.hooks.state.verifyMode, "asset", `Must land on asset tile from ${startTile}`);
+      assert.equal(
+        observedModesDuringFetch.some((e) => e.mode === "pioneer"),
+        false,
+        `Pioneer tile MUST NOT flash active during auto-routing from ${startTile}`
+      );
+      assert.equal(ui35.nodes.toast.textContent, "", `Duplicate floating toast MUST NOT fire on auto-switch from ${startTile}`);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("asset-autoswitch-note"), "Inline auto-switch banner must render inside Asset Trust Card");
+    }
+
+    // 35b. Unified Stellar auto-fallback works on BOTH pi-testnet and pi-mainnet, including directly inside the Token/Asset tile!
+    for (const netCfg of [
+      { network: "pi-testnet", isMainnet: false },
+      { network: "pi-mainnet", isMainnet: true },
+    ]) {
+      ui35.sb.window.PROOFPASS_NET = netCfg;
+
+      // Directly inside asset tile with Pi selected: USDC -> 0 on Pi -> falls back to Stellar (>=1000)
+      seenAssetNets.length = 0;
+      ui35.nodes.toast.textContent = "";
+      ui35.hooks.setVerifyMode("asset");
+      ui35.hooks.state.chain = "pi";
+      ui35.nodes.verifyInput.value = "USDC";
+      await ui35.hooks.runVerifyLookup();
+      assert.deepEqual(seenAssetNets, [`USDC@${netCfg.network}`, "USDC@stellar"], `Direct asset tile on ${netCfg.network} must query Pi first then Stellar`);
+      assert.equal(ui35.hooks.state.chain, "stellar", `Direct asset tile must switch toggle to Stellar on ${netCfg.network}`);
+      assert.equal(ui35.nodes.toast.textContent, "", "Direct Pi->Stellar fallback must not fire duplicate floating toast");
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("circle.com"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("asset-autoswitch-note"));
+
+      // Directly inside asset tile with Pi selected: ZYN -> found on Pi -> stays on Pi (NEVER calls Stellar!)
+      seenAssetNets.length = 0;
+      ui35.hooks.setVerifyMode("asset");
+      ui35.hooks.state.chain = "pi";
+      ui35.nodes.verifyInput.value = "ZYN";
+      await ui35.hooks.runVerifyLookup();
+      assert.deepEqual(seenAssetNets, [`ZYN@${netCfg.network}`], `Existing Pi token on ${netCfg.network} must stay on Pi and never call Stellar`);
+      assert.equal(ui35.hooks.state.chain, "pi");
+    }
+
+    // 35c. 1080x760 PNG Passport Card renders masked bound_wallet pill (4+4 ✓) under QR box when bound, omits when unbound
+    const drawnTexts = [];
+    const origCreateEl = ui35.sb.document.createElement;
+    ui35.sb.document.createElement = (tag) => {
+      if (tag === "canvas") {
+        const fakeCtx = {
+          createLinearGradient: () => ({ addColorStop() {} }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+          fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+          bezierCurveTo() {}, arcTo() {}, setLineDash() {}, translate() {}, scale() {},
+          closePath() {}, arc() {}, ellipse() {}, fill() {}, stroke() {}, save() {}, restore() {}, clip() {},
+          measureText: (txt) => ({ width: String(txt || "").length * 10 }),
+          fillText: (txt, x, y) => { drawnTexts.push({ txt: String(txt), x, y }); },
+        };
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => fakeCtx,
+          toDataURL: () => "data:image/png;base64,iVBORw0KGgo=",
+        };
+      }
+      return origCreateEl(tag);
+    };
+
+    ui35.hooks.state.authenticated = true;
+    ui35.hooks.state.passport = {
+      username: "Pepe08087",
+      passportId: "PP-8087-PI",
+      verified: true,
+      trustScore: 90,
+      wallet_bound: true,
+      wallet_masked: "GBZW...ZF7W",
+      bound_wallet: RAW_BOUND_WALLET,
+      credentials: [],
+    };
+    drawnTexts.length = 0;
+    await ui35.hooks.generatePassportCardPng();
+    const walletDraw = drawnTexts.find((d) => d.txt.includes("GBZW...ZF7W ✓"));
+    assert.ok(walletDraw, "PNG Passport Card must render masked bound_wallet pill GBZW...ZF7W ✓");
+    assert.ok(walletDraw.y >= 590 && walletDraw.y <= 634, `Bound wallet pill must sit cleanly under QR box above footer (got y=${walletDraw.y})`);
+    assert.equal(drawnTexts.some((d) => d.txt.includes(RAW_BOUND_WALLET)), false, "PNG Passport Card MUST NEVER leak full 56-char wallet");
+
+    // Unbound passport omits pill cleanly
+    ui35.hooks.state.passport = {
+      username: "Pepe08087",
+      passportId: "PP-8087-PI",
+      verified: true,
+      trustScore: 90,
+      wallet_bound: false,
+      wallet_masked: null,
+      credentials: [],
+    };
+    drawnTexts.length = 0;
+    await ui35.hooks.generatePassportCardPng();
+    assert.equal(drawnTexts.some((d) => d.txt.includes("...")), false, "Unbound passport PNG card must omit wallet pill");
+
+    // v6.9.5b cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5b");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5b");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5b");
+  }
+  console.log("PASS V695B-35: Zero Pioneer tile flash, zero duplicate toast, unified Pi->Stellar auto-fallback (Testnet & Mainnet + direct Asset tile) & 1080x760 PNG masked bound_wallet pill verified");
+
+  console.log("\nALL V6.9.5b UPGRADE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

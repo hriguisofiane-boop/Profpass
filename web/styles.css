@@ -2732,6 +2732,18 @@ html[dir="rtl"] .verify-clear-btn {
 }
 
 /* On-Chain Token & Pi Launchpad Asset Trust Card (v6.9.3) */
+.asset-autoswitch-note {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 .asset-code-header {
   display: flex;
   align-items: center;

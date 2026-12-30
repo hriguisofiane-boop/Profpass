@@ -3040,6 +3040,46 @@ html[dir="rtl"] .verify-clear-btn {
   color: #fda4af;
 }
 
+.kyb-exchange-card {
+  position: relative;
+}
+
+.kyb-exchange-verified {
+  border-color: rgba(52, 211, 153, 0.44);
+}
+
+.kyb-exchange-unlisted {
+  border-color: rgba(251, 191, 36, 0.44);
+}
+
+.kyb-exchange-head {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kyb-status-pill {
+  white-space: nowrap;
+  font-weight: 800;
+}
+
+.kyb-check-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kyb-check-val-ok {
+  color: #6ee7b7;
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+
+.kyb-check-val-warn {
+  color: #fde68a;
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+
 .kyb-verified-box {
   margin-top: 12px;
   padding: 10px 12px;

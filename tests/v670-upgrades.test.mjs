@@ -5010,15 +5010,36 @@ try {
       assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("ZYN"));
       assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("GZYN...222B"));
 
-      // 35d. Official Pi KYB Exchange & IOU Advisory in App/Link Scanner
+      // 35d. Official Pi KYB Exchange & IOU Advisory in App/Link Scanner (v6.9.6b dedicated Exchange KYB Card)
       const okxAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://okx.com" } });
       assert.equal(okxAudit.status, 200);
       assert.equal(okxAudit.data.kyb_status, "verified");
       assert.equal(okxAudit.data.kyb_list_url, "https://minepi.com/kyb-list/");
+      ui35.hooks.setLanguage("ar");
       ui35.hooks.renderAppAuditResult(okxAudit.data, ui35.nodes.verifyResultArea);
-      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("kyb-verified-box"));
-      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("منصة معتمدة رسمياً (Pi KYB)"));
-      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("https://minepi.com/kyb-list/"));
+      const okxArHtml = ui35.nodes.verifyResultArea.innerHTML;
+      assert.ok(okxArHtml.includes("kyb-exchange-verified"), "okx.com must render dedicated .kyb-exchange-verified card");
+      assert.ok(okxArHtml.includes("نتيجة فحص المنصة"));
+      assert.ok(okxArHtml.includes("✓ Pi KYB"), "okx.com must show emerald ✓ Pi KYB badge");
+      assert.ok(!okxArHtml.includes("/ 100"), "okx.com MUST NOT show 45 / 100 Pi-app score pill");
+      assert.ok(!okxArHtml.includes("ملف التحقق من النطاق"), "okx.com MUST NOT show Arabic validation-key row");
+      assert.ok(!okxArHtml.includes("دمج حزمة تطوير باي الرسمي"), "okx.com MUST NOT show Arabic Pi SDK row");
+      assert.ok(okxArHtml.includes("الاتصال الآمن"));
+      assert.ok(okxArHtml.includes("التحقق الرسمي (Pi KYB)"));
+      assert.ok(okxArHtml.includes("✓ معتمدة في قائمة Pi KYB"));
+      assert.ok(okxArHtml.includes("kyb-verified-box"));
+      assert.ok(okxArHtml.includes("منصة معتمدة رسمياً (Pi KYB)"));
+      assert.ok(okxArHtml.includes("https://minepi.com/kyb-list/"));
+
+      ui35.hooks.setLanguage("en");
+      ui35.hooks.renderAppAuditResult(okxAudit.data, ui35.nodes.verifyResultArea);
+      const okxEnHtml = ui35.nodes.verifyResultArea.innerHTML;
+      assert.ok(okxEnHtml.includes("Exchange Verification"));
+      assert.ok(okxEnHtml.includes("✓ Pi KYB"));
+      assert.ok(okxEnHtml.includes("✓ Listed on Official Pi KYB"));
+      assert.ok(!okxEnHtml.includes("/ 100"));
+      assert.ok(!okxEnHtml.includes("validation-key.txt"));
+      assert.ok(!okxEnHtml.includes("Official Pi SDK Detected"));
 
       const krakenAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://kraken.com" } });
       assert.equal(krakenAudit.status, 200);
@@ -5028,40 +5049,79 @@ try {
       assert.equal(htxAudit.status, 200);
       assert.equal(htxAudit.data.kyb_status, "unlisted_exchange");
       assert.equal(htxAudit.data.kyb_list_url, "https://minepi.com/kyb-list/");
+      ui35.hooks.setLanguage("ar");
       ui35.hooks.renderAppAuditResult(htxAudit.data, ui35.nodes.verifyResultArea);
-      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("kyb-unlisted-box"));
-      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("غير مدرجة في قائمة Pi KYB الرسمية"));
+      const htxArHtml = ui35.nodes.verifyResultArea.innerHTML;
+      assert.ok(htxArHtml.includes("kyb-exchange-unlisted"), "htx.com must render dedicated .kyb-exchange-unlisted card");
+      assert.ok(htxArHtml.includes("نتيجة فحص المنصة"));
+      assert.ok(htxArHtml.includes("غير مدرجة KYB"), "htx.com must show amber غير مدرجة KYB pill");
+      assert.ok(!htxArHtml.includes("/ 100"), "htx.com MUST NOT show 45 / 100 score pill");
+      assert.ok(!htxArHtml.includes("ملف التحقق من النطاق"), "htx.com MUST NOT show Arabic validation-key row");
+      assert.ok(!htxArHtml.includes("دمج حزمة تطوير باي الرسمي"), "htx.com MUST NOT show Arabic Pi SDK row");
+      assert.ok(htxArHtml.includes("✕ غير مدرجة"));
+      assert.ok(htxArHtml.includes("kyb-unlisted-box"));
+      assert.ok(htxArHtml.includes("غير مدرجة في قائمة Pi KYB الرسمية"));
 
+      ui35.hooks.setLanguage("en");
+      ui35.hooks.renderAppAuditResult(htxAudit.data, ui35.nodes.verifyResultArea);
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("Unlisted KYB"));
+      assert.ok(ui35.nodes.verifyResultArea.innerHTML.includes("✕ Not Listed"));
+
+      // Normal Pi app (livenow2769.pinet.com) keeps normal 100/100 Pi app presentation with NO KYB card
       const liveNowAudit = await reqMainnet("/api/v1/audit-app", { body: { url: "https://livenow2769.pinet.com" } });
       assert.equal(liveNowAudit.status, 200);
       assert.equal(liveNowAudit.data.kyb_status, null, "Normal PiNet app must NOT emit KYB status");
-      ui35.hooks.renderAppAuditResult(liveNowAudit.data, ui35.nodes.verifyResultArea);
-      assert.ok(!ui35.nodes.verifyResultArea.innerHTML.includes("kyb-verified-box"));
-      assert.ok(!ui35.nodes.verifyResultArea.innerHTML.includes("kyb-unlisted-box"));
+      ui35.hooks.setLanguage("ar");
+      ui35.hooks.renderAppAuditResult({
+        ok: true,
+        url: "https://livenow2769.pinet.com",
+        domain: "livenow2769.pinet.com",
+        appName: "LIVE NOW",
+        https: true,
+        httpsOk: true,
+        validationKey: true,
+        validationKeyOk: true,
+        piSdk: true,
+        piSdkOk: true,
+        linkedDomain: "live-now-mainnet.hriguisofiane.workers.dev",
+        registryVerified: true,
+        trustScore: 100,
+        phishingRisk: "none",
+        kyb_status: null,
+      }, ui35.nodes.verifyResultArea);
+      const liveHtml = ui35.nodes.verifyResultArea.innerHTML;
+      assert.ok(liveHtml.includes("100 / 100"), "Verified Pi app livenow2769.pinet.com must still render 100 / 100 normally");
+      assert.ok(liveHtml.includes("ملف التحقق من النطاق"), "Verified Pi app must keep validation-key row");
+      assert.ok(liveHtml.includes("دمج حزمة تطوير باي الرسمي"), "Verified Pi app must keep Pi SDK row");
+      assert.ok(!liveHtml.includes("kyb-exchange-card"));
+      assert.ok(!liveHtml.includes("kyb-verified-box"));
+      assert.ok(!liveHtml.includes("kyb-unlisted-box"));
     } finally {
       globalThis.fetch = prevFetch35;
     }
 
-    // 35e. All 8 languages define all 15 new v6.9.6 i18n keys
+    // 35e. All 8 languages define all 22 new v6.9.6 / v6.9.6b i18n keys
     const v696Keys = [
       "nativePiCardHeader", "nativePiNotTokenPill", "nativePiIssuerVal",
       "nativePiVerifyLabel", "nativePiVerifyVal", "nativePiIouTitle",
       "nativePiIouBody", "btnPiKybList", "assetPiImpersonationAlert",
       "txShieldNativePi", "txShieldTestnetPi", "txShieldImpersonation",
       "txShieldCustomTokenLabel", "kybVerifiedBadge", "kybUnlistedAdvisory",
+      "exchangeAuditTitle", "exchangeNameLabel", "kybPillVerified",
+      "kybPillUnlisted", "checkOfficialKyb", "kybRowListedVal", "kybRowNotListedVal",
     ];
     for (const langCode of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
       for (const k of v696Keys) {
-        assert.ok(typeof dicts[langCode]?.[k] === "string" && dicts[langCode][k].trim().length > 0, `Missing v6.9.6 key ${k} in ${langCode}`);
+        assert.ok(typeof dicts[langCode]?.[k] === "string" && dicts[langCode][k].trim().length > 0, `Missing v6.9.6b key ${k} in ${langCode}`);
       }
     }
 
-    // 35f. v6.9.6 cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.6");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.6");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.6-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.6");
+    // 35f. v6.9.6b cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.6b-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.6b");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.6b-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.6b");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.6b-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.6b");
   }
-  console.log("PASS V696-35: Native Pi Protection Card, PI:G... Impersonation Alert, Merchant TxID Shield (Native/Test-Pi/Fake PI/Custom) & Pi KYB Exchange Advisory verified");
+  console.log("PASS V696-35: Native Pi Protection Card, PI:G... Impersonation Alert, Merchant TxID Shield (Native/Test-Pi/Fake PI/Custom) & Dedicated Exchange KYB Card Presentation (v6.9.6b) verified");
 
   console.log("\nALL V6.9.6 UPGRADE, NATIVE PI PROTECTION / MERCHANT TXID SHIELD / PI KYB CHECK, BIDIRECTIONAL SMART ROUTING FROM ASSET TILE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {

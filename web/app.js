@@ -3921,6 +3921,42 @@
       return;
     }
 
+    const kybStatus = a.kyb_status || data.kyb_status || null;
+    const kybListUrl = a.kyb_list_url || data.kyb_list_url || "https://minepi.com/kyb-list/";
+    if (kybStatus === "verified" || kybStatus === "unlisted_exchange") {
+      const isKybVerified = kybStatus === "verified";
+      const kybCardClass = isKybVerified ? "kyb-exchange-card kyb-exchange-verified" : "kyb-exchange-card kyb-exchange-unlisted";
+      const kybStatusPill = isKybVerified
+        ? `<span class="pill pill-net kyb-status-pill">${escapeHtml(t("kybPillVerified"))}</span>`
+        : `<span class="pill pill-warn kyb-status-pill">${escapeHtml(t("kybPillUnlisted"))}</span>`;
+      const kybRowValHtml = isKybVerified
+        ? `<span class="kyb-check-val-ok">${escapeHtml(t("kybRowListedVal"))}</span>`
+        : `<span class="kyb-check-val-warn">${escapeHtml(t("kybRowNotListedVal"))}</span>`;
+      const kybFooterBoxHtml = isKybVerified
+        ? `<div class="kyb-verified-box">
+            <div class="kyb-verified-title">${escapeHtml(t("kybVerifiedBadge"))}</div>
+            <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
+          </div>`
+        : `<div class="kyb-unlisted-box" role="alert">
+            <p class="kyb-unlisted-text">${escapeHtml(t("kybUnlistedAdvisory"))}</p>
+            <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
+          </div>`;
+      area.innerHTML = `
+        <div class="glass-card ${kybCardClass}">
+          <div class="eco-head kyb-exchange-head">
+            <h3 class="section-title" style="margin:0;">${escapeHtml(t("exchangeAuditTitle"))}</h3>
+            ${kybStatusPill}
+          </div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("exchangeNameLabel"))}</span><span class="kv-val">${escapeHtml(formatDisplayAppName(a.domain || a.url || data.url, a.appName))}</span></div>
+          <div class="cred-domain-row"><span class="kv-key">${escapeHtml(t("lblDomain"))}</span><span class="mono cred-domain-val" dir="ltr">${escapeHtml(domainLabel)}</span></div>
+          <div class="kv-row"><span class="kv-key">${escapeHtml(t("checkHttps"))}</span><span class="kv-val">${mark(a.httpsOk)}</span></div>
+          <div class="kv-row kyb-check-row"><span class="kv-key">${escapeHtml(t("checkOfficialKyb"))}</span><span class="kv-val">${kybRowValHtml}</span></div>
+          ${kybFooterBoxHtml}
+        </div>
+      `;
+      return;
+    }
+
     const isPinetLimited = Boolean(
       a.pinetWrapperLimited || (a.pinetHint && !a.linkedDomain && score < 85)
     );
@@ -3977,25 +4013,9 @@
     const existingCert = serverUserCert || (aliasCandidates.length ? findUserDomainCertificate(aliasCandidates) : null);
     const targetDomain = normalizeDomainClient(existingCert?.domain || canonicalDomain || scannedDomain);
     const hasPiAppSignals = Boolean(a.validationKeyOk || a.piSdkOk || a.registryVerified || a.linkedDomain || existingCert);
-    const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals && !(a.kyb_status || data.kyb_status)
+    const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals
       ? `<div class="external-site-note">ℹ ${escapeHtml(t("externalSiteNotPiAppNote"))}</div>`
       : "";
-    const kybStatus = a.kyb_status || data.kyb_status || null;
-    const kybListUrl = a.kyb_list_url || data.kyb_list_url || "https://minepi.com/kyb-list/";
-    let kybBannerHtml = "";
-    if (kybStatus === "verified") {
-      kybBannerHtml = `
-        <div class="kyb-verified-box">
-          <div class="kyb-verified-title">${escapeHtml(t("kybVerifiedBadge"))}</div>
-          <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
-        </div>`;
-    } else if (kybStatus === "unlisted_exchange") {
-      kybBannerHtml = `
-        <div class="kyb-unlisted-box" role="alert">
-          <p class="kyb-unlisted-text">${escapeHtml(t("kybUnlistedAdvisory"))}</p>
-          <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
-        </div>`;
-    }
     const isVerifiedOwner = Boolean(state.authenticated && aliasCandidates.length && userHasVerifiedOwnershipOfApp(aliasCandidates));
     const prefillVerifyUrl = String(a.scannedUrl || a.url || data.url || (targetDomain ? `https://${targetDomain}` : "")).trim();
     const certActionHtml = targetDomain && !isPinetLimited && hasPiAppSignals
@@ -4025,7 +4045,6 @@
         ${pinetLookalikeHtml}
         ${pinetTitleMissingHtml}
         ${pinetNoticeHtml}
-        ${kybBannerHtml}
         ${externalSiteNoteHtml}
         ${certActionHtml}
       </div>

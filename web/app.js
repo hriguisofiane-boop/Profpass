@@ -2953,6 +2953,47 @@
     document.getElementById("verifyResultArea").innerHTML = "";
   }
 
+  function setActiveChain(nextChain) {
+    const normalized = nextChain === "stellar" ? "stellar" : "pi";
+    state.chain = normalized;
+    document.querySelectorAll("#chainSwitchRow .mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-chain") === normalized);
+    });
+  }
+
+  async function trySmartAssetFallback(q, request) {
+    const activePiNet = getCurrentNetKey();
+    try {
+      const piRes = await fetch(`/api/verify/asset?q=${encodeURIComponent(q)}&network=${encodeURIComponent(activePiNet)}`);
+      const piData = await piRes.json();
+      if (request !== state.verifyRequest) return { stale: true };
+      if (piRes.ok && piData && piData.ok && piData.found && piData.primary) {
+        return { matched: true, chain: "pi", data: { ...piData, _autoSwitchedToAsset: true } };
+      }
+    } catch (_) {}
+
+    if (request !== state.verifyRequest) return { stale: true };
+
+    try {
+      const stRes = await fetch(`/api/verify/asset?q=${encodeURIComponent(q)}&network=stellar`);
+      const stData = await stRes.json();
+      if (request !== state.verifyRequest) return { stale: true };
+      if (
+        stRes.ok &&
+        stData &&
+        stData.ok &&
+        stData.found &&
+        stData.primary &&
+        Number(stData.primary.holders_count || 0) >= 1000
+      ) {
+        return { matched: true, chain: "stellar", data: { ...stData, _autoSwitchedToAsset: true } };
+      }
+    } catch (_) {}
+
+    if (request !== state.verifyRequest) return { stale: true };
+    return { matched: false };
+  }
+
   async function runVerifyLookup(overrideQuery) {
     const input = document.getElementById("verifyInput");
     const q = String(overrideQuery !== undefined ? overrideQuery : input.value).trim();
@@ -2963,10 +3004,19 @@
       syncVerifyClearButton();
     }
 
+    const originMode = state.verifyMode;
     const isHex64 = /^[a-fA-F0-9]{64}$/.test(q);
     const looksLikeAssetPair = /^[A-Za-z0-9]{1,12}:G[A-Z2-7]{55}$/i.test(q);
     const looksLikeUrl = !looksLikeAssetPair && (/^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q));
     const looksLikeWallet = /^G[A-Z2-7]{55}$/i.test(q);
+    const looksLikeTokenSymbol =
+      !isHex64 &&
+      !looksLikeAssetPair &&
+      !looksLikeUrl &&
+      !looksLikeWallet &&
+      !q.startsWith("@") &&
+      !/\s/.test(q) &&
+      /^[A-Za-z0-9]{2,12}$/.test(q);
     const looksLikePioneerUsername =
       !isHex64 &&
       !looksLikeAssetPair &&
@@ -3039,10 +3089,14 @@
       return;
     }
 
+    let autoSwitchedToAssetNow = false;
+    let deferredPioneerSwitch = false;
     if (looksLikeAssetPair && state.verifyMode !== "asset") {
       setVerifyMode("asset");
       input.value = q;
+      syncVerifyClearButton();
       showToast(t("autoSwitchAsset"), 2600);
+      autoSwitchedToAssetNow = true;
     } else if (looksLikeUrl && state.verifyMode !== "app") {
       setVerifyMode("app");
       input.value = q;
@@ -3054,13 +3108,37 @@
     } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer" && state.verifyMode !== "asset") {
       setVerifyMode("pioneer");
       input.value = q;
-      showToast(t("autoSwitchPioneer"), 2600);
+      if (looksLikeTokenSymbol) {
+        deferredPioneerSwitch = true;
+      } else {
+        showToast(t("autoSwitchPioneer"), 2600);
+      }
     }
     const request = ++state.verifyRequest;
     const mode = state.verifyMode;
     setButtonBusy(verifyRunBtn, true, t("loading"));
     state.verifyResult = { message: "loading" };
     renderVerifyResult();
+
+    // 2-char token symbols (e.g. "OP") are too short for Pi usernames (min 3 chars): check asset fallback directly from Pioneer/Chain/App tiles
+    if (looksLikeTokenSymbol && q.length < 3 && mode !== "asset") {
+      try {
+        const fb2 = await trySmartAssetFallback(q, request);
+        if (fb2.stale || request !== state.verifyRequest) return;
+        if (fb2.matched) {
+          setVerifyMode("asset");
+          setActiveChain(fb2.chain);
+          input.value = q;
+          syncVerifyClearButton();
+          showToast(t("autoSwitchAsset"), 2600);
+          state.verifyResult = { mode: "asset", data: fb2.data };
+          restoreVerifyBtn(request);
+          renderVerifyResult();
+          return;
+        }
+      } catch (_) {}
+    }
+
     const assetNetwork = state.chain === "stellar" ? "stellar" : getCurrentNetKey();
     const routes = {
       pioneer: `/api/v1/verify/${encodeURIComponent(q.replace(/^@+/, ""))}`,
@@ -3080,6 +3158,32 @@
       const res = await fetch(routes[mode], options);
       const data = await res.json();
       if (request !== state.verifyRequest) return;
+
+      // Smart token-symbol fallback when Pioneer is not registered (from Pioneer, Wallet, App, or Node tile)
+      const isUnregisteredPioneer =
+        mode === "pioneer" &&
+        data &&
+        data.ok &&
+        (data.found === false || data.registered === false);
+      if (isUnregisteredPioneer && looksLikeTokenSymbol && originMode !== "asset") {
+        const fb = await trySmartAssetFallback(q, request);
+        if (fb.stale || request !== state.verifyRequest) return;
+        if (fb.matched) {
+          setVerifyMode("asset");
+          setActiveChain(fb.chain);
+          input.value = q;
+          syncVerifyClearButton();
+          showToast(t("autoSwitchAsset"), 2600);
+          state.verifyResult = { mode: "asset", data: fb.data };
+          renderVerifyResult();
+          return;
+        }
+      }
+
+      if (deferredPioneerSwitch) {
+        showToast(t("autoSwitchPioneer"), 2600);
+      }
+
       if (!data.ok && !(mode === "node" && data.status === "invalid_key")) {
         const fallback = mode === "app" ? "domainScanError"
           : mode === "asset" && res.status === 400 ? "invalidAssetQuery"
@@ -3087,7 +3191,10 @@
           : res.status === 404 ? "backendNotFound" : "toastError";
         state.verifyResult = { message: backendErrorKey(res.status, fallback, data) };
       } else {
-        state.verifyResult = { mode, data };
+        const finalData = (mode === "asset" && autoSwitchedToAssetNow && data && typeof data === "object")
+          ? { ...data, _autoSwitchedToAsset: true }
+          : data;
+        state.verifyResult = { mode, data: finalData };
       }
     } catch (_) {
       if (request !== state.verifyRequest) return;
@@ -3246,12 +3353,17 @@
         </div>`
       : "";
 
+    const autoSwitchNoteHtml = data._autoSwitchedToAsset
+      ? `<div class="asset-autoswitch-note" role="status">↻ ${escapeHtml(t("assetAutoSwitchedNote"))}</div>`
+      : "";
+
     area.innerHTML = `
       <div class="glass-card chain-result-card asset-trust-card">
         <div class="eco-head chain-card-head">
           <h3 class="section-title" style="margin:0;">${escapeHtml(t("assetProfileTitle"))}</h3>
           <span class="pill pill-net">${escapeHtml(networkName(data.network || data.networkLabel))}</span>
         </div>
+        ${autoSwitchNoteHtml}
         <div class="asset-code-header">
           <span class="asset-code-badge mono" dir="ltr">${escapeHtml(primary.asset_code)}</span>
           <span class="asset-issuer-chip mono" dir="ltr">${escapeHtml(issuerMasked)}</span>

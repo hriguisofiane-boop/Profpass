@@ -4354,17 +4354,158 @@ try {
       // Auto-rescan when switching network toggle in asset mode with non-empty input
       assert.ok(fs.readFileSync("web/app.js", "utf8").includes('if (changed && state.verifyMode === "asset")'), "Network toggle handler must auto-rescan in asset mode");
 
-      // v6.9.4 cache buster check
-      assert.match(indexHtml, /\/app\.js\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.4");
-      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.4");
-      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.4-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.4");
+      // v6.9.x cache buster check
+      assert.match(indexHtml, /\/app\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.x");
+      assert.match(indexHtml, /\/styles\.css\?v=6\.9\.\d+-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.x");
     } finally {
       globalThis.fetch = prevFetch;
     }
   }
   console.log("PASS V694-33: Anti-Spam Asset Discovery (limit=200 + Canonical Stellar USDC/EURC/AQUA fallback), Auto-Uppercase, ProofPass priority ranking, 200+ capped banner, auto-rescan on network toggle & 8-language Stellar Explorer label verified");
 
-  console.log("\nALL V6.9.4 UPGRADE, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V695-34: Full Automatic Smart Token Routing from Pioneer, Wallet & App Tiles
+  // =========================================================================
+  {
+    const ZYN_ISSUER = "GBOUND2A22222222222222222222222222222222222222222222W4A7";
+    const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const SPAM_TINY_ISSUER = "GTINY2SP77777777777777777777777777777777777777777777M2N3";
+    const calls34 = [];
+
+    const ui34 = makeSandbox({
+      navLang: "en-US",
+      fetchImpl: async (url) => {
+        const s = String(url);
+        calls34.push(s);
+        if (s.startsWith("/api/v1/verify/Pepe08087")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true, found: true, registered: true, username: "Pepe08087",
+              passportId: "PP-8087-PI", verified: true, trustScore: 90,
+            }),
+          };
+        }
+        if (s.startsWith("/api/v1/verify/")) {
+          const user = decodeURIComponent(s.slice("/api/v1/verify/".length));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, found: false, registered: false, username: user, verified: false, trustScore: 0 }),
+          };
+        }
+        if (s.startsWith("/api/verify/asset")) {
+          const u = new URL(s, "https://proofpass.local");
+          const q = (u.searchParams.get("q") || "").toUpperCase();
+          const net = (u.searchParams.get("network") || "").toLowerCase();
+          if (q.startsWith("ZYN") && net !== "stellar") {
+            const p = {
+              asset_code: "ZYN", asset_issuer: ZYN_ISSUER, issuer_masked: "GBOU...W4A7",
+              holders_count: 142, total_supply: "1000000",
+              flags: { auth_immutable: true, auth_revocable: false, auth_clawback_enabled: false },
+              home_domain: null, explorer_url: `https://blockexplorer.minepi.com/testnet/accounts/${ZYN_ISSUER}`,
+              issuer_passport: { verified: true, username: "Pepe08087", passport_id: "PP-8087-PI", trust_score: 90, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: net, primary: p, assets: [p], multiple_issuers: false, issuer_count: 1 }) };
+          }
+          if (q === "USDC" && net === "stellar") {
+            const p = {
+              asset_code: "USDC", asset_issuer: CIRCLE_USDC_ISSUER, issuer_masked: "GA5Z...KZVN",
+              holders_count: 350430, total_supply: "245000000",
+              flags: { auth_immutable: false, auth_revocable: true, auth_clawback_enabled: true },
+              home_domain: "circle.com", explorer_url: `https://stellar.expert/explorer/public/asset/USDC-${CIRCLE_USDC_ISSUER}`,
+              issuer_passport: { verified: false, username: null, passport_id: null, trust_score: 0, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: "stellar", primary: p, assets: [p], multiple_issuers: true, issuer_count: 200, issuer_count_capped: true }) };
+          }
+          if (q === "TINYCLONE" && net === "stellar") {
+            const p = {
+              asset_code: "TINYCLONE", asset_issuer: SPAM_TINY_ISSUER, issuer_masked: "GTIN...M2N3",
+              holders_count: 42, total_supply: "100",
+              flags: { auth_immutable: false, auth_revocable: false, auth_clawback_enabled: false },
+              home_domain: null, explorer_url: `https://stellar.expert/explorer/public/asset/TINYCLONE-${SPAM_TINY_ISSUER}`,
+              issuer_passport: { verified: false, username: null, passport_id: null, trust_score: 0, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: "stellar", primary: p, assets: [p], multiple_issuers: false, issuer_count: 1 }) };
+          }
+          return { ok: true, status: 200, json: async () => ({ ok: true, found: false, network: net, primary: null, assets: [], multiple_issuers: false, issuer_count: 0 }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+
+    // 34a. All 8 languages define assetAutoSwitchedNote
+    for (const lang of ["ar", "en", "fr", "es", "zh", "ko", "vi", "id"]) {
+      assert.ok(ui34.sb.window.PROOFPASS_I18N[lang]?.assetAutoSwitchedNote, `Missing assetAutoSwitchedNote in ${lang}`);
+    }
+
+    // 34b. Verified Pioneer @Pepe08087 stays on Pioneer tile with ZERO asset lookup calls
+    calls34.length = 0;
+    ui34.hooks.setLanguage("en");
+    ui34.hooks.setVerifyMode("pioneer");
+    ui34.nodes.verifyInput.value = "Pepe08087";
+    await ui34.hooks.runVerifyLookup();
+    assert.equal(ui34.hooks.state.verifyMode, "pioneer", "Verified Pioneer must stay on Pioneer tile");
+    assert.equal(calls34.length, 1, "Verified Pioneer must NOT trigger fallback asset queries");
+    assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("@Pepe08087"));
+
+    // 34c. CODE:G... on Pioneer, Wallet, and App tiles immediately switches to asset without calling /api/v1/verify/
+    for (const startTile of ["pioneer", "chain", "app"]) {
+      calls34.length = 0;
+      ui34.hooks.setVerifyMode(startTile);
+      ui34.nodes.verifyInput.value = `ZYN:${ZYN_ISSUER}`;
+      await ui34.hooks.runVerifyLookup();
+      assert.equal(ui34.hooks.state.verifyMode, "asset", `CODE:G... on ${startTile} must immediately switch to asset`);
+      assert.equal(calls34.some((u) => u.startsWith("/api/v1/verify/")), false, "CODE:G... must skip Pioneer lookup");
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("asset-autoswitch-note"));
+    }
+
+    // 34d. Unregistered ZYN on Pioneer, Wallet (chain), AND App tiles auto-switches to asset + Pi toggle
+    for (const startTile of ["pioneer", "chain", "app"]) {
+      calls34.length = 0;
+      ui34.hooks.setVerifyMode(startTile);
+      ui34.hooks.state.chain = "stellar"; // prove fallback resets toggle to Pi!
+      ui34.nodes.verifyInput.value = "ZYN";
+      await ui34.hooks.runVerifyLookup();
+      assert.equal(ui34.hooks.state.verifyMode, "asset", `ZYN on ${startTile} must auto-switch to asset`);
+      assert.equal(ui34.hooks.state.chain, "pi", `ZYN matched on Pi must select Pi network toggle (from ${startTile})`);
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("ZYN"));
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("Auto-switched to Token / Asset"));
+    }
+
+    // 34e. Unregistered Usdc on Pioneer/Wallet/App falls back to Stellar (holders >= 1000), selects Stellar toggle & renders Circle USDC
+    for (const startTile of ["pioneer", "chain", "app"]) {
+      calls34.length = 0;
+      ui34.hooks.setVerifyMode(startTile);
+      ui34.hooks.state.chain = "pi";
+      ui34.nodes.verifyInput.value = "Usdc";
+      await ui34.hooks.runVerifyLookup();
+      assert.equal(ui34.hooks.state.verifyMode, "asset", `Usdc on ${startTile} must auto-switch to asset`);
+      assert.equal(ui34.hooks.state.chain, "stellar", `Usdc matched on Stellar must select Stellar toggle (from ${startTile})`);
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("circle.com"));
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("Open in Stellar Explorer ↗"));
+    }
+
+    // 34f. Unregistered RandomUser99, @ZYN (explicit @ prefix), and low-holder Stellar TINYCLONE (<1000) stay on Pioneer "Not Registered"
+    for (const nonToken of ["RandomUser99", "@ZYN", "TINYCLONE"]) {
+      calls34.length = 0;
+      ui34.hooks.setVerifyMode("pioneer");
+      ui34.nodes.verifyInput.value = nonToken;
+      await ui34.hooks.runVerifyLookup();
+      assert.equal(ui34.hooks.state.verifyMode, "pioneer", `"${nonToken}" must stay on Pioneer tile`);
+      assert.ok(ui34.nodes.verifyResultArea.innerHTML.includes("not registered"), `"${nonToken}" must render Pioneer Not Registered card`);
+    }
+
+    // v6.9.5 cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5");
+  }
+  console.log("PASS V695-34: Full Automatic Smart Token Routing from Pioneer, Wallet & App tiles (CODE:G... instant switch, ZYN Pi fallback, Usdc Stellar >=1000 fallback, @Pepe08087 zero-delay stay, RandomUser99/TINYCLONE/@ZYN zero false positives) verified");
+
+  console.log("\nALL V6.9.5 UPGRADE, FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

@@ -4661,14 +4661,139 @@ try {
     await ui35.hooks.generatePassportCardPng();
     assert.equal(drawnTexts.some((d) => d.txt.includes("...")), false, "Unbound passport PNG card must omit wallet pill");
 
-    // v6.9.5b cache buster check
-    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5b");
-    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5b");
-    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5b-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5b");
+    // v6.9.5x cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5x");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5x");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5[a-z]?-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5x");
   }
   console.log("PASS V695B-35: Zero Pioneer tile flash, zero duplicate toast, unified Pi->Stellar auto-fallback (Testnet & Mainnet + direct Asset tile) & 1080x760 PNG masked bound_wallet pill verified");
 
-  console.log("\nALL V6.9.5b UPGRADE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
+  // =========================================================================
+  // TEST V695C-36: Bidirectional Smart Routing from Asset Tile
+  //                (@user & PP-...-PI immediate Pioneer, Stellar->Pi fallback,
+  //                 Asset->Registered Pioneer fallback, Unregistered stays on Asset)
+  // =========================================================================
+  {
+    const ZYN_ISSUER = "GBOUND2A22222222222222222222222222222222222222222222W4A7";
+    const calls36 = [];
+    const modesDuringFetch36 = [];
+
+    // Also test backend Passport ID lookup on /api/v1/verify/PP-...-PI
+    const d1PassRow = sqlite.prepare("SELECT username, passport_id FROM passports WHERE username = ?").get("BindPioneerA");
+    assert.ok(d1PassRow && d1PassRow.passport_id);
+    const verifyByPid = await req(`/api/v1/verify/${encodeURIComponent(d1PassRow.passport_id)}`);
+    assert.equal(verifyByPid.status, 200);
+    assert.equal(verifyByPid.data.found, true);
+    assert.equal(verifyByPid.data.username, "BindPioneerA");
+
+    let ui36;
+    ui36 = makeSandbox({
+      navLang: "ar-DZ",
+      fetchImpl: async (url) => {
+        const s = String(url);
+        calls36.push(s);
+        modesDuringFetch36.push({ url: s, mode: ui36.hooks.state.verifyMode });
+        if (s.startsWith("/api/v1/verify/Pepe08087") || s.startsWith("/api/v1/verify/PP-8087-PI")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true, found: true, registered: true, username: "Pepe08087",
+              passportId: "PP-8087-PI", verified: true, trustScore: 90,
+            }),
+          };
+        }
+        if (s.startsWith("/api/v1/verify/")) {
+          const user = decodeURIComponent(s.slice("/api/v1/verify/".length));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, found: false, registered: false, username: user, verified: false, trustScore: 0 }),
+          };
+        }
+        if (s.startsWith("/api/verify/asset")) {
+          const u = new URL(s, "https://proofpass.local");
+          const q = (u.searchParams.get("q") || "").toUpperCase();
+          const net = (u.searchParams.get("network") || "").toLowerCase();
+          if (q === "ZYN" && net === "pi-testnet") {
+            const z = {
+              asset_code: "ZYN", asset_issuer: ZYN_ISSUER, issuer_masked: "GBOU...W4A7",
+              holders_count: 142, total_supply: "1000000",
+              flags: { auth_immutable: true, auth_revocable: false, auth_clawback_enabled: false },
+              home_domain: null, explorer_url: `https://blockexplorer.minepi.com/testnet/accounts/${ZYN_ISSUER}`,
+              issuer_passport: { verified: true, username: "Pepe08087", passport_id: "PP-8087-PI", trust_score: 90, primary_app_host: null },
+            };
+            return { ok: true, status: 200, json: async () => ({ ok: true, found: true, network: "pi-testnet", primary: z, assets: [z], multiple_issuers: false, issuer_count: 1 }) };
+          }
+          return { ok: true, status: 200, json: async () => ({ ok: true, found: false, network: net, primary: null, assets: [], multiple_issuers: false, issuer_count: 0 }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+
+    // 36a. Immediate Pioneer route from Asset tile for @Pepe08087 and PP-8087-PI (no /api/verify/asset call, no duplicate toast)
+    for (const directInput of ["@Pepe08087", "PP-8087-PI"]) {
+      calls36.length = 0;
+      ui36.nodes.toast.textContent = "";
+      ui36.hooks.setVerifyMode("asset");
+      ui36.nodes.verifyInput.value = directInput;
+      await ui36.hooks.runVerifyLookup();
+      assert.equal(ui36.hooks.state.verifyMode, "pioneer", `${directInput} on asset tile must immediately switch to pioneer`);
+      assert.equal(calls36.some((u) => u.startsWith("/api/verify/asset")), false, `${directInput} must skip /api/verify/asset`);
+      assert.equal(ui36.nodes.toast.textContent, "", "Immediate Pioneer route from asset must not fire duplicate toast");
+      assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("@Pepe08087"));
+    }
+
+    // 36b. Stellar -> Pi Asset fallback: ZYN on asset tile with Stellar selected auto-switches to Pi Testnet
+    calls36.length = 0;
+    modesDuringFetch36.length = 0;
+    ui36.nodes.toast.textContent = "";
+    ui36.hooks.setVerifyMode("asset");
+    ui36.hooks.state.chain = "stellar";
+    ui36.nodes.verifyInput.value = "ZYN";
+    await ui36.hooks.runVerifyLookup();
+    assert.equal(ui36.hooks.state.verifyMode, "asset");
+    assert.equal(ui36.hooks.state.chain, "pi", "ZYN on Stellar must auto-switch toggle to Pi");
+    assert.equal(modesDuringFetch36.some((m) => m.mode === "pioneer"), false, "No Pioneer flash during Stellar->Pi asset fallback");
+    assert.equal(ui36.nodes.toast.textContent, "", "No duplicate floating toast on Stellar->Pi asset fallback");
+    assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("ZYN"));
+    assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("asset-autoswitch-note"));
+
+    // 36c. Pepe08087 on Asset tile (tested with BOTH Stellar AND Pi selected) auto-switches to Pioneer & renders verified Passport
+    for (const startChain of ["stellar", "pi"]) {
+      calls36.length = 0;
+      modesDuringFetch36.length = 0;
+      ui36.nodes.toast.textContent = "";
+      ui36.hooks.setVerifyMode("asset");
+      ui36.hooks.state.chain = startChain;
+      ui36.nodes.verifyInput.value = "Pepe08087";
+      await ui36.hooks.runVerifyLookup();
+      assert.equal(ui36.hooks.state.verifyMode, "pioneer", `Pepe08087 on asset (${startChain}) must auto-switch to pioneer`);
+      assert.equal(modesDuringFetch36.every((m) => m.mode === "asset"), true, `Must stay on asset during fetches before switching to pioneer (${startChain})`);
+      assert.equal(ui36.nodes.toast.textContent, "", "No duplicate floating toast on Asset->Pioneer fallback");
+      assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("@Pepe08087"));
+      assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("PP-8087-PI"));
+    }
+
+    // 36d. Unregistered Pepe0807 on Asset tile stays on Asset with clean "لم يُعثر على أي توكن..." message
+    ui36.hooks.setLanguage("ar");
+    ui36.nodes.toast.textContent = "";
+    ui36.hooks.setVerifyMode("asset");
+    ui36.hooks.state.chain = "pi";
+    ui36.nodes.verifyInput.value = "Pepe0807";
+    await ui36.hooks.runVerifyLookup();
+    assert.equal(ui36.hooks.state.verifyMode, "asset", "Unregistered Pepe0807 must stay on asset tile");
+    assert.ok(ui36.nodes.verifyResultArea.innerHTML.includes("لم يُعثر على أي توكن بهذا الرمز على الشبكة المحددة."));
+    assert.equal(ui36.nodes.toast.textContent, "");
+
+    // v6.9.5c cache buster check
+    assert.match(indexHtml, /\/app\.js\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump app.js cache buster to 6.9.5c");
+    assert.match(indexHtml, /\/i18n\.js\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump i18n.js cache buster to 6.9.5c");
+    assert.match(indexHtml, /\/styles\.css\?v=6\.9\.5c-(?:testnet|mainnet)/, "index.html must bump styles.css cache buster to 6.9.5c");
+  }
+  console.log("PASS V695C-36: Bidirectional Smart Routing from Asset Tile (@user & PP-...-PI immediate Pioneer, Stellar->Pi fallback, Asset->Registered Pioneer fallback & Unregistered stays on Asset) verified");
+
+  console.log("\nALL V6.9.5c UPGRADE, BIDIRECTIONAL SMART ROUTING FROM ASSET TILE, POLISH (ZERO TILE FLASH / ZERO DUPLICATE TOAST / UNIFIED STELLAR FALLBACK / PNG BOUND WALLET PILL), FULL AUTOMATIC SMART TOKEN ROUTING, ANTI-SPAM ASSET DISCOVERY & CANONICAL STELLAR FALLBACK, ON-CHAIN TOKEN & PI LAUNCHPAD ASSET TRUST SCANNER, ON-CHAIN CRYPTOGRAPHIC WALLET-TO-PASSPORT BINDING, TRANSPARENT APP ENVIRONMENT DETECTION, SIGNED TRUST API (ED25519) & JWKS KEY DISCOVERY, PRIVACY-FIRST WALLET PROFILE & 64-CHAR TXID FALLBACK, HORIZON WALLET/TX VERIFICATION, UX POLISH (PINET CERTS / TAB RESTORE / VERIFY CLEAR), PUBLIC APP BLOCKCHAIN PROOF, PINET LOOKALIKE & EMPTY-TITLE DETECTION, DYNAMIC APP-AWARE PASSPORT SHARE LINK, LOCALIZED APP URL PLACEHOLDERS, OFFICIAL PI INSECURE HTTP WARNING, PUBLIC PINET HOST & HEADER POLISH, ECOSYSTEM COMPACT UX, MY APPS REMOVE/2x2 GRID, OWNERSHIP STAMP GATE, ATTESTATION PARITY, AUTO-ROUTING, HTTPS PNG DOWNLOAD, PNG CARD SHOWCASE, SHARE URL, ALIAS RESOLUTION, OFFICIAL PI DOMAIN, FEEDBACK, ANTI-PHISHING, MERCHANT HASH & I18N AUDIT TESTS PASSED!");
 } finally {
   globalThis.fetch = originalFetch;
   sqlite.close();

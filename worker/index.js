@@ -3000,12 +3000,17 @@ async function handlePublicVerify(usernameRaw, env, rlHeaders) {
     let row = await env.DB.prepare(
       "SELECT * FROM passports WHERE username = ? COLLATE NOCASE"
     ).bind(username).first();
+    if (!row && /^PP-[A-Z0-9-]+-PI$/i.test(username)) {
+      row = await env.DB.prepare(
+        "SELECT * FROM passports WHERE passport_id = ? COLLATE NOCASE LIMIT 1"
+      ).bind(username.toUpperCase()).first();
+    }
 
     if (row) {
       row = await ensurePassportBoundWallet(env, row, cfg);
       const creds = await env.DB.prepare(
         "SELECT id, type, title, domain, trust_score, score_refreshed_at, proof_hash, pq_hash_sha512, txid, ledger_number, amount_pi, payment_id, payment_network, issued_at FROM credentials WHERE username = ? COLLATE NOCASE ORDER BY issued_at DESC LIMIT 20"
-      ).bind(username).all();
+      ).bind(row.username).all();
       payload = {
         ok: true,
         found: true,

@@ -1603,6 +1603,42 @@
     ctx.textBaseline = "middle";
     ctx.fillText(passportId, qrColX + qrColW / 2, qrCardY + 336);
 
+    // 4c. Privacy-Masked Bound Wallet Pill underneath white QR card (4+4 format, never full 56-char key)
+    const rawMaskedWallet = (p.wallet_bound || p.walletBound)
+      ? String(p.wallet_masked || p.walletMasked || "").trim()
+      : "";
+    const rawBoundWallet = String(p.bound_wallet || p.boundWallet || "").trim().toUpperCase();
+    const maskedBoundWallet = /^G[A-Z2-7]{3}\.\.\.[A-Z2-7]{4}$/i.test(rawMaskedWallet)
+      ? rawMaskedWallet.toUpperCase()
+      : (/^G[A-Z2-7]{55}$/.test(rawBoundWallet) ? `${rawBoundWallet.slice(0, 4)}...${rawBoundWallet.slice(-4)}` : "");
+    const boundWalletPillText = maskedBoundWallet ? `${maskedBoundWallet} ✓` : "";
+    if (boundWalletPillText) {
+      const wpY = 590;
+      const wpH = 44;
+      const wpCenterY = wpY + wpH / 2;
+      ctx.save();
+      ctx.font = `800 18.5px ${mono}`;
+      const wpTextW = ctx.measureText(boundWalletPillText).width;
+      const wpW = Math.min(qrColW, Math.max(220, Math.ceil(wpTextW + 52)));
+      const wpX = qrColX + Math.floor((qrColW - wpW) / 2);
+
+      drawCanvasRoundedRect(ctx, wpX, wpY, wpW, wpH, 22);
+      const wpBg = ctx.createLinearGradient(wpX, wpY, wpX + wpW, wpY + wpH);
+      wpBg.addColorStop(0, "rgba(6, 28, 24, 0.92)");
+      wpBg.addColorStop(1, "rgba(10, 44, 34, 0.88)");
+      ctx.fillStyle = wpBg;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.58)";
+      ctx.stroke();
+
+      ctx.fillStyle = "#6ee7b7";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`\u2066${boundWalletPillText}\u2069`, wpX + wpW / 2, wpCenterY + 0.5, wpW - 24);
+      ctx.restore();
+    }
+
     // 5. Identity Stack (Right-aligned in AR RTL, Left-aligned in LTR)
     const idEdgeX = isRtl ? (idColX + idColW) : idColX;
     const idAlign = isRtl ? "right" : "left";
@@ -1838,8 +1874,9 @@
     }
 
     // 6. Clean Footer Bar: Public PiNet host (never workers.dev) + unified local timestamp YYYY-MM-DD • HH:MM
-    const footerLineY = featuredApp ? 652 : 622;
-    const footerTextY = featuredApp ? 690 : 668;
+    const hasLowerStrip = Boolean(featuredApp || boundWalletPillText);
+    const footerLineY = hasLowerStrip ? 652 : 622;
+    const footerTextY = hasLowerStrip ? 690 : 668;
     ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
     ctx.lineWidth = 1.4;
     ctx.beginPath();
@@ -3090,38 +3127,44 @@
     }
 
     let autoSwitchedToAssetNow = false;
-    let deferredPioneerSwitch = false;
-    if (looksLikeAssetPair && state.verifyMode !== "asset") {
+    let pendingPioneerSwitch = false;
+    let lookupMode = originMode;
+    if (looksLikeAssetPair && originMode !== "asset") {
       setVerifyMode("asset");
+      lookupMode = "asset";
       input.value = q;
       syncVerifyClearButton();
-      showToast(t("autoSwitchAsset"), 2600);
       autoSwitchedToAssetNow = true;
-    } else if (looksLikeUrl && state.verifyMode !== "app") {
+    } else if (looksLikeUrl && originMode !== "app") {
       setVerifyMode("app");
+      lookupMode = "app";
       input.value = q;
       showToast(t("autoSwitchApp"), 2600);
-    } else if (looksLikeWallet && state.verifyMode !== "chain" && state.verifyMode !== "node") {
+    } else if (looksLikeWallet && originMode !== "chain" && originMode !== "node") {
       setVerifyMode("chain");
+      lookupMode = "chain";
       input.value = q;
       showToast(t("autoSwitchChain"), 2600);
-    } else if (looksLikePioneerUsername && state.verifyMode !== "pioneer" && state.verifyMode !== "asset") {
-      setVerifyMode("pioneer");
-      input.value = q;
+    } else if (looksLikePioneerUsername && originMode !== "pioneer" && originMode !== "asset") {
       if (looksLikeTokenSymbol) {
-        deferredPioneerSwitch = true;
+        // Keep current tile active while probing Pioneer -> Asset so Pioneer tile never flashes on token inputs
+        lookupMode = "pioneer";
+        pendingPioneerSwitch = true;
       } else {
+        setVerifyMode("pioneer");
+        lookupMode = "pioneer";
+        input.value = q;
         showToast(t("autoSwitchPioneer"), 2600);
       }
     }
     const request = ++state.verifyRequest;
-    const mode = state.verifyMode;
+    const mode = lookupMode;
     setButtonBusy(verifyRunBtn, true, t("loading"));
     state.verifyResult = { message: "loading" };
     renderVerifyResult();
 
-    // 2-char token symbols (e.g. "OP") are too short for Pi usernames (min 3 chars): check asset fallback directly from Pioneer/Chain/App tiles
-    if (looksLikeTokenSymbol && q.length < 3 && mode !== "asset") {
+    // 2-char token symbols (e.g. "OP") are too short for Pi usernames (min 3 chars): check asset fallback directly from Pioneer/Chain/App/Node tiles
+    if (looksLikeTokenSymbol && q.length < 3 && originMode !== "asset") {
       try {
         const fb2 = await trySmartAssetFallback(q, request);
         if (fb2.stale || request !== state.verifyRequest) return;
@@ -3130,7 +3173,6 @@
           setActiveChain(fb2.chain);
           input.value = q;
           syncVerifyClearButton();
-          showToast(t("autoSwitchAsset"), 2600);
           state.verifyResult = { mode: "asset", data: fb2.data };
           restoreVerifyBtn(request);
           renderVerifyResult();
@@ -3173,14 +3215,45 @@
           setActiveChain(fb.chain);
           input.value = q;
           syncVerifyClearButton();
-          showToast(t("autoSwitchAsset"), 2600);
           state.verifyResult = { mode: "asset", data: fb.data };
           renderVerifyResult();
           return;
         }
       }
 
-      if (deferredPioneerSwitch) {
+      // Unified Stellar auto-fallback when scanning directly inside the Token / Asset tile on Pi network (0 Pi results -> Stellar holders >= 1000)
+      if (
+        mode === "asset" &&
+        state.chain === "pi" &&
+        !looksLikeAssetPair &&
+        res.ok &&
+        data &&
+        data.ok &&
+        !data.found
+      ) {
+        try {
+          const stRes = await fetch(`/api/verify/asset?q=${encodeURIComponent(q)}&network=stellar`);
+          const stData = await stRes.json();
+          if (request !== state.verifyRequest) return;
+          if (
+            stRes.ok &&
+            stData &&
+            stData.ok &&
+            stData.found &&
+            stData.primary &&
+            Number(stData.primary.holders_count || 0) >= 1000
+          ) {
+            setActiveChain("stellar");
+            state.verifyResult = { mode: "asset", data: { ...stData, _autoSwitchedToAsset: true } };
+            renderVerifyResult();
+            return;
+          }
+        } catch (_) {}
+      }
+
+      if (pendingPioneerSwitch) {
+        setVerifyMode("pioneer");
+        input.value = q;
         showToast(t("autoSwitchPioneer"), 2600);
       }
 

@@ -3031,7 +3031,8 @@
     return { matched: false };
   }
 
-  async function runVerifyLookup(overrideQuery) {
+  async function runVerifyLookup(overrideQuery, lookupOpts = {}) {
+    const skipNetworkFallback = Boolean(lookupOpts && lookupOpts.skipNetworkFallback);
     const input = document.getElementById("verifyInput");
     const q = String(overrideQuery !== undefined ? overrideQuery : input.value).trim();
     if (!q) return;
@@ -3046,6 +3047,16 @@
     const looksLikeAssetPair = /^[A-Za-z0-9]{1,12}:G[A-Z2-7]{55}$/i.test(q);
     const looksLikeUrl = !looksLikeAssetPair && (/^https?:\/\//i.test(q) || /^[a-z0-9.-]+\.[a-z]{2,}([/?#].*)?$/i.test(q));
     const looksLikeWallet = /^G[A-Z2-7]{55}$/i.test(q);
+    const looksLikePassportId = /^PP-[A-Z0-9-]+-PI$/i.test(q);
+    const looksLikeExplicitAtUser = /^@[a-zA-Z0-9_-]{3,32}$/.test(q);
+    const looksLikePlainUsername =
+      !isHex64 &&
+      !looksLikeAssetPair &&
+      !looksLikeUrl &&
+      !looksLikeWallet &&
+      !q.includes(":") &&
+      !/\s/.test(q) &&
+      /^[A-Za-z0-9_]{3,32}$/.test(q);
     const looksLikeTokenSymbol =
       !isHex64 &&
       !looksLikeAssetPair &&
@@ -3145,6 +3156,11 @@
       lookupMode = "chain";
       input.value = q;
       showToast(t("autoSwitchChain"), 2600);
+    } else if (originMode === "asset" && (looksLikeExplicitAtUser || looksLikePassportId)) {
+      setVerifyMode("pioneer");
+      lookupMode = "pioneer";
+      input.value = q;
+      syncVerifyClearButton();
     } else if (looksLikePioneerUsername && originMode !== "pioneer" && originMode !== "asset") {
       if (looksLikeTokenSymbol) {
         // Keep current tile active while probing Pioneer -> Asset so Pioneer tile never flashes on token inputs
@@ -3225,6 +3241,7 @@
       if (
         mode === "asset" &&
         state.chain === "pi" &&
+        !skipNetworkFallback &&
         !looksLikeAssetPair &&
         res.ok &&
         data &&
@@ -3245,6 +3262,52 @@
           ) {
             setActiveChain("stellar");
             state.verifyResult = { mode: "asset", data: { ...stData, _autoSwitchedToAsset: true } };
+            renderVerifyResult();
+            return;
+          }
+        } catch (_) {}
+      }
+
+      // Reverse Stellar -> Pi asset fallback when scanning on Stellar inside Token / Asset tile and getting 0 results
+      if (
+        mode === "asset" &&
+        state.chain === "stellar" &&
+        !skipNetworkFallback &&
+        !looksLikeAssetPair &&
+        res.ok &&
+        data &&
+        data.ok &&
+        !data.found
+      ) {
+        try {
+          const piNet = getCurrentNetKey();
+          const piRes = await fetch(`/api/verify/asset?q=${encodeURIComponent(q)}&network=${encodeURIComponent(piNet)}`);
+          const piData = await piRes.json();
+          if (request !== state.verifyRequest) return;
+          if (piRes.ok && piData && piData.ok && piData.found && piData.primary) {
+            setActiveChain("pi");
+            state.verifyResult = { mode: "asset", data: { ...piData, _autoSwitchedToAsset: true } };
+            renderVerifyResult();
+            return;
+          }
+        } catch (_) {}
+      }
+
+      // Reverse Asset -> Registered Pioneer fallback when 0 matching tokens exist on both networks
+      const noTokenMatched =
+        mode === "asset" &&
+        ((res.ok && data && data.ok && !data.found) ||
+          (res.status === 400 && data && data.errorCode === "invalid_asset_query"));
+      if (noTokenMatched && looksLikePlainUsername) {
+        try {
+          const pioRes = await fetch(`/api/v1/verify/${encodeURIComponent(q)}`);
+          const pioData = await pioRes.json();
+          if (request !== state.verifyRequest) return;
+          if (pioRes.ok && pioData && pioData.ok && pioData.found !== false && pioData.registered !== false) {
+            setVerifyMode("pioneer");
+            input.value = q;
+            syncVerifyClearButton();
+            state.verifyResult = { mode: "pioneer", data: pioData };
             renderVerifyResult();
             return;
           }
@@ -5003,7 +5066,7 @@
         if (changed && state.verifyMode === "asset") {
           const inp = document.getElementById("verifyInput");
           if (inp && String(inp.value || "").trim()) {
-            void runVerifyLookup();
+            void runVerifyLookup(undefined, { skipNetworkFallback: true });
           }
         }
       });

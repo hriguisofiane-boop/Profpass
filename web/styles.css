@@ -2872,6 +2872,214 @@ html[dir="rtl"] .verify-clear-btn {
   font-size: 0.76rem;
 }
 
+/* Native Pi Protection Card, PI:G... Impersonation Alert, TxID Shield & Pi KYB Banners (v6.9.6) */
+.native-pi-card {
+  border-color: rgba(52, 211, 153, 0.34);
+}
+
+.native-pi-net-pill {
+  white-space: nowrap;
+}
+
+.native-pi-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(14, 116, 144, 0.16) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  margin-bottom: 10px;
+}
+
+.native-pi-emblem {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: #e0f2fe;
+  background: radial-gradient(circle at 35% 28%, rgba(52, 211, 153, 0.34), rgba(15, 23, 42, 0.92));
+  border: 1.5px solid rgba(52, 211, 153, 0.72);
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.32);
+}
+
+.native-pi-hero-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.native-pi-code {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+.native-pi-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.52);
+  color: #6ee7b7;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.native-pi-verify-val {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.native-pi-iou-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+}
+
+.native-pi-iou-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+
+.native-pi-iou-body {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #fef3c7;
+  overflow-wrap: anywhere;
+}
+
+.btn-kyb-outline {
+  background: rgba(13, 148, 136, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.55);
+  color: #99f6e4;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.btn-kyb-outline:hover {
+  background: rgba(13, 148, 136, 0.28);
+  border-color: rgba(94, 234, 212, 0.8);
+  color: #f0fdfa;
+}
+
+.asset-impersonation-card {
+  border-color: rgba(244, 63, 94, 0.55);
+}
+
+.asset-impersonation-alert {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(244, 63, 94, 0.18);
+  border: 1px solid rgba(251, 113, 133, 0.62);
+  color: #fecdd3;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tx-shield-banner {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tx-shield-native {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  color: #6ee7b7;
+}
+
+.tx-shield-testnet {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.58);
+  color: #fde68a;
+}
+
+.tx-shield-impersonation {
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.68);
+  color: #fecdd3;
+}
+
+.tx-shield-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+.tx-shield-sub {
+  margin-top: 4px;
+  font-size: 0.74rem;
+  color: #fda4af;
+}
+
+.kyb-verified-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.48);
+}
+
+.kyb-verified-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #6ee7b7;
+  margin-bottom: 8px;
+}
+
+.kyb-unlisted-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+}
+
+.kyb-unlisted-text {
+  margin: 0 0 8px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #fde68a;
+  overflow-wrap: anywhere;
+}
+
+.kyb-link-btn {
+  display: inline-flex;
+  width: 100%;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+}
+
 .chain-hash-val,
 .chain-domain-val {
   max-width: 100%;

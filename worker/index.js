@@ -1161,10 +1161,234 @@ async function findProofPassMatchForWallet(env, accountId, txHashes, cfg) {
   return { linked: false, passport_binding: { bound: false } };
 }
 
-async function lookupHorizon(query, chain, env) {
+const PI_KYB_LIST_URL = "https://minepi.com/kyb-list/";
+const PI_KYB_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const PI_KYB_FALLBACK_DOMAINS = Object.freeze([
+  "okx.com",
+  "bitget.com",
+  "gate.io",
+  "gate.com",
+  "mexc.com",
+  "pionex.com",
+  "pionex.us",
+  "kraken.com",
+  "banxa.com",
+  "onramp.money",
+  "transfi.com",
+  "zypto.com",
+]);
+const PI_UNLISTED_EXCHANGE_DOMAINS = Object.freeze([
+  "htx.com",
+  "huobi.com",
+  "xt.com",
+  "superex.com",
+  "bitmart.com",
+  "lbank.com",
+  "coinw.com",
+  "poloniex.com",
+  "biconomy.com",
+  "uniswap.org",
+  "pancakeswap.finance",
+]);
+const PI_KYB_IGNORE_HOSTS = new Set([
+  "minepi.com",
+  "pinet.com",
+  "twitter.com",
+  "x.com",
+  "facebook.com",
+  "instagram.com",
+  "youtube.com",
+  "t.me",
+  "linkedin.com",
+  "apple.com",
+  "google.com",
+  "play.google.com",
+  "cloudflare.com",
+  "w3.org",
+  "schema.org",
+  "github.com",
+]);
+let piKybMemCache = { domains: null, fetchedAt: 0 };
+
+function matchesDomainInList(hostname, domainList) {
+  const h = String(hostname || "").trim().toLowerCase().replace(/^www\./, "");
+  if (!h) return false;
+  for (const d of domainList) {
+    if (h === d || h.endsWith(`.${d}`)) return true;
+  }
+  return false;
+}
+
+async function getPiKybDomainSet(env) {
+  const now = Date.now();
+  if (piKybMemCache.domains && (now - piKybMemCache.fetchedAt) < PI_KYB_CACHE_TTL_MS) {
+    return piKybMemCache.domains;
+  }
+  const merged = new Set(PI_KYB_FALLBACK_DOMAINS);
+  if (!(env && env.DISABLE_LIVE_KYB_FETCH)) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await fetch(PI_KYB_LIST_URL, {
+          headers: { Accept: "text/html,application/xhtml+xml" },
+          signal: controller.signal,
+        });
+        if (res && res.ok) {
+          const html = await res.text();
+          const urlRe = /https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi;
+          let m;
+          while ((m = urlRe.exec(html)) !== null) {
+            const host = String(m[1] || "").toLowerCase().replace(/^www\./, "");
+            if (!host || host.endsWith(".minepi.com") || host.endsWith(".pinet.com") || PI_KYB_IGNORE_HOSTS.has(host)) {
+              continue;
+            }
+            if (isBlockedSsrfHost(host)) continue;
+            merged.add(host);
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_) {
+      // Graceful fallback to built-in official KYB domain set
+    }
+  }
+  piKybMemCache = { domains: merged, fetchedAt: now };
+  return merged;
+}
+
+async function classifyPiKybStatus(rawDomain, auditObj, env) {
+  const host = String(rawDomain || "").trim().toLowerCase().replace(/^www\./, "");
+  if (!host || host.endsWith(".pinet.com") || host === "pinet.com" || host === "minepi.com" || host.endsWith(".minepi.com")) {
+    return { kyb_status: null, kyb_list_url: null };
+  }
+  if (auditObj && (auditObj.official_pi_domain || auditObj.phishingRisk === "high" || auditObj.registryVerified || auditObj.linkedDomain)) {
+    return { kyb_status: null, kyb_list_url: null };
+  }
+  // Fast-path built-in official KYB businesses (0ms, zero extra fetch)
+  if (matchesDomainInList(host, PI_KYB_FALLBACK_DOMAINS)) {
+    return { kyb_status: "verified", kyb_list_url: PI_KYB_LIST_URL };
+  }
+  // Check major non-KYB exchanges/DEXs (also check cached live KYB list in case an exchange gets newly KYB-approved)
+  if (matchesDomainInList(host, PI_UNLISTED_EXCHANGE_DOMAINS)) {
+    const liveKybSet = await getPiKybDomainSet(env);
+    if (matchesDomainInList(host, liveKybSet)) {
+      return { kyb_status: "verified", kyb_list_url: PI_KYB_LIST_URL };
+    }
+    return { kyb_status: "unlisted_exchange", kyb_list_url: PI_KYB_LIST_URL };
+  }
+  return { kyb_status: null, kyb_list_url: null };
+}
+
+async function inspectHorizonTxOperations(horizonBase, txHash, { isStellar = false, isTestnetTx = false } = {}) {
+  const defaultTestnet = !isStellar && isTestnetTx
+    ? {
+        asset_authenticity: "testnet_pi",
+        asset_summary: { asset_type: "native", asset_code: "Test-Pi", asset_issuer: null, issuer_masked: null, amount: null },
+      }
+    : { asset_authenticity: null, asset_summary: null };
+  try {
+    const opRes = await fetchJsonWithTimeout(
+      `${horizonBase}/transactions/${encodeURIComponent(txHash)}/operations?limit=10`,
+      { headers: { Accept: "application/json" } },
+      3500
+    );
+    if (!opRes || !opRes.ok || !opRes.json) return defaultTestnet;
+    const ops = Array.isArray(opRes.json?._embedded?.records) ? opRes.json._embedded.records : [];
+    if (!ops.length) return defaultTestnet;
+
+    let nativeSummary = null;
+    let customTokenSummary = null;
+
+    for (const op of ops) {
+      if (!op || typeof op !== "object") continue;
+      const opType = String(op.type || "").toLowerCase();
+      // Collect candidate asset tuples from standard Stellar/Pi Horizon operations
+      const candidates = [];
+      if (op.asset_type) {
+        candidates.push({
+          asset_type: String(op.asset_type),
+          asset_code: op.asset_code || null,
+          asset_issuer: op.asset_issuer || null,
+          amount: op.amount || null,
+        });
+      }
+      if (op.source_asset_type) {
+        candidates.push({
+          asset_type: String(op.source_asset_type),
+          asset_code: op.source_asset_code || null,
+          asset_issuer: op.source_asset_issuer || null,
+          amount: op.source_amount || op.amount || null,
+        });
+      }
+      if (op.asset && typeof op.asset === "string") {
+        if (op.asset === "native") {
+          candidates.push({ asset_type: "native", asset_code: null, asset_issuer: null, amount: op.amount || null });
+        } else if (op.asset.includes(":")) {
+          const [cCode, cIssuer] = op.asset.split(":");
+          candidates.push({ asset_type: "credit_alphanum", asset_code: cCode, asset_issuer: cIssuer, amount: op.amount || null });
+        }
+      }
+      if (opType === "create_account") {
+        candidates.push({ asset_type: "native", asset_code: null, asset_issuer: null, amount: op.starting_balance || null });
+      }
+
+      for (const c of candidates) {
+        const isNative = c.asset_type === "native";
+        if (!isNative) {
+          const codeUpper = String(c.asset_code || "").trim().toUpperCase();
+          const issuerKey = normalizePiWalletKey(c.asset_issuer) || String(c.asset_issuer || "").trim().toUpperCase() || null;
+          const summary = {
+            asset_type: c.asset_type,
+            asset_code: String(c.asset_code || "").trim() || "UNKNOWN",
+            asset_issuer: issuerKey,
+            issuer_masked: issuerKey ? (maskWalletAddress(issuerKey) || issuerKey) : null,
+            amount: c.amount ? formatCleanSupplyString(c.amount) : null,
+          };
+          // Highest priority: PI / PICOIN impersonation token!
+          if (codeUpper === "PI" || codeUpper === "PICOIN") {
+            return {
+              asset_authenticity: "impersonation_token",
+              asset_summary: summary,
+            };
+          }
+          if (!customTokenSummary) customTokenSummary = summary;
+        } else if (!nativeSummary) {
+          nativeSummary = {
+            asset_type: "native",
+            asset_code: isStellar ? "XLM" : (isTestnetTx ? "Test-Pi" : "PI"),
+            asset_issuer: null,
+            issuer_masked: null,
+            amount: c.amount ? formatCleanSupplyString(c.amount) : null,
+          };
+        }
+      }
+    }
+
+    if (nativeSummary) {
+      return {
+        asset_authenticity: isStellar ? "native_xlm" : (isTestnetTx ? "testnet_pi" : "native_pi_mainnet"),
+        asset_summary: nativeSummary,
+      };
+    }
+    if (customTokenSummary) {
+      return {
+        asset_authenticity: "custom_token",
+        asset_summary: customTokenSummary,
+      };
+    }
+    return defaultTestnet;
+  } catch (_) {
+    return defaultTestnet;
+  }
+}
+
+async function lookupHorizon(query, chain, env, opts = {}) {
   const q = String(query || "").trim();
   const cfg = getNetworkConfig(env);
   const isStellar = chain === "stellar";
+  const allowTestnetCrossCheck = Boolean(opts && opts.allowTestnetCrossCheck);
   const baseUrl = isStellar
     ? (env.STELLAR_HORIZON_URL || "https://horizon.stellar.org")
     : (env.PI_HORIZON_URL || (cfg.isMainnet ? "https://api.mainnet.minepi.com" : "https://api.testnet.minepi.com"));
@@ -1189,6 +1413,55 @@ async function lookupHorizon(query, chain, env) {
   try {
     const res = await fetchJsonWithTimeout(endpoint, { headers: { Accept: "application/json" } }, 6000);
     if (!res.ok || !res.json) {
+      // Merchant TxID Shield: when verifying a TxID on Mainnet and Horizon returns 404,
+      // do a read-only cross-check on Pi Testnet Horizon to catch fake Test-Pi receipts!
+      if (isTxHash && !isStellar && cfg.isMainnet && allowTestnetCrossCheck && res.status === 404) {
+        try {
+          const testnetHorizon = (env && env.PI_TESTNET_HORIZON_URL) || "https://api.testnet.minepi.com";
+          const testRes = await fetchJsonWithTimeout(
+            `${testnetHorizon}/transactions/${encodeURIComponent(q)}`,
+            { headers: { Accept: "application/json" } },
+            4000
+          );
+          if (testRes && testRes.ok && testRes.json) {
+            const testTx = testRes.json;
+            const resolvedTestHash = testTx.hash || q;
+            const testMemo = sanitizeHorizonMemo(testTx.memo, testTx.memo_type);
+            const opInfo = await inspectHorizonTxOperations(testnetHorizon, resolvedTestHash, {
+              isStellar: false,
+              isTestnetTx: true,
+            });
+            const finalAuth = opInfo.asset_authenticity === "impersonation_token"
+              ? "impersonation_token"
+              : "testnet_pi";
+            return {
+              ok: true,
+              kind: "transaction",
+              network: "Pi Testnet",
+              foundOnTestnet: true,
+              crossNetworkMismatch: true,
+              hash: resolvedTestHash,
+              ledger: testTx.ledger || null,
+              successful: Boolean(testTx.successful),
+              createdAt: testTx.created_at || null,
+              sourceAccount: testTx.source_account || null,
+              operationCount: testTx.operation_count || 0,
+              memo: testMemo,
+              memoType: testTx.memo_type || (testMemo ? "text" : "none"),
+              asset_authenticity: finalAuth,
+              asset_summary: opInfo.asset_summary || {
+                asset_type: "native",
+                asset_code: "Test-Pi",
+                asset_issuer: null,
+                issuer_masked: null,
+                amount: null,
+              },
+              proofpassMatch: { matched: false },
+              explorerUrl: `https://blockexplorer.minepi.com/testnet/transactions/${resolvedTestHash}`,
+            };
+          }
+        } catch (_) {}
+      }
       if (isWallet && res.status === 404) {
         const explorerUrl = isStellar
           ? `https://stellar.expert/explorer/public/account/${q}`
@@ -1241,9 +1514,10 @@ async function lookupHorizon(query, chain, env) {
         ? `https://stellar.expert/explorer/public/tx/${resolvedHash}`
         : `${cfg.explorerBase}/transactions/${resolvedHash}`;
       const memo = sanitizeHorizonMemo(tx.memo, tx.memo_type);
-      const proofpassMatch = !isStellar
-        ? await findProofPassMatchByTxid(env, resolvedHash, cfg)
-        : { matched: false };
+      const [proofpassMatch, opInfo] = await Promise.all([
+        !isStellar ? findProofPassMatchByTxid(env, resolvedHash, cfg) : Promise.resolve({ matched: false }),
+        inspectHorizonTxOperations(baseUrl, resolvedHash, { isStellar, isTestnetTx: !isStellar && !cfg.isMainnet }),
+      ]);
       return {
         ok: true,
         kind: "transaction",
@@ -1256,6 +1530,8 @@ async function lookupHorizon(query, chain, env) {
         operationCount: tx.operation_count || 0,
         memo,
         memoType: tx.memo_type || (memo ? "text" : "none"),
+        asset_authenticity: opInfo.asset_authenticity,
+        asset_summary: opInfo.asset_summary,
         proofpassMatch,
         explorerUrl,
       };
@@ -3769,7 +4045,13 @@ async function handleAuditApp(request, env, rlHeaders) {
   if (!result.ok) {
     return jsonResponse({ ok: false, errorCode: result.errorCode, error: result.error }, result.status || 400, rlHeaders);
   }
-  const auditObj = { ...result.audit, userCertificate: null };
+  const kybInfo = await classifyPiKybStatus(result.audit?.domain || result.audit?.url || "", result.audit, env);
+  const auditObj = {
+    ...result.audit,
+    kyb_status: kybInfo.kyb_status,
+    kyb_list_url: kybInfo.kyb_list_url,
+    userCertificate: null,
+  };
   // Optional authenticated duplicate-certificate check for the signed-in user on the current network
   try {
     const authHeader = request.headers.get("Authorization");
@@ -5430,7 +5712,7 @@ export default {
       if (pathname === "/api/v1/blockchain/lookup" && request.method === "GET") {
         const q = url.searchParams.get("q") || "";
         const chain = url.searchParams.get("chain") || "pi";
-        const result = await lookupHorizon(q, chain, env);
+        const result = await lookupHorizon(q, chain, env, { allowTestnetCrossCheck: true });
         return jsonResponse(result, result.ok ? 200 : (result.status || 400), rlHeaders);
       }
       if (pathname === "/api/v1/nodes/lookup" && request.method === "GET") {

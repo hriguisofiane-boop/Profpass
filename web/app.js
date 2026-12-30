@@ -3031,6 +3031,11 @@
     return { matched: false };
   }
 
+  function isReservedNativePiQuery(raw) {
+    const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
+    return s === "pi" || s === "picoin" || s === "pi coin" || s === "π";
+  }
+
   async function runVerifyLookup(overrideQuery, lookupOpts = {}) {
     const skipNetworkFallback = Boolean(lookupOpts && lookupOpts.skipNetworkFallback);
     const input = document.getElementById("verifyInput");
@@ -3040,6 +3045,27 @@
     if (overrideQuery !== undefined) {
       input.value = q;
       syncVerifyClearButton();
+    }
+
+    // Native PI Protection: intercept reserved PI / PICOIN / PI COIN / π from ANY Verify tile
+    // BEFORE Horizon /assets or Stellar fallback so PI never resolves to a fake Stellar clone!
+    if (isReservedNativePiQuery(q)) {
+      state.verifyRequest += 1;
+      setVerifyMode("asset");
+      setActiveChain("pi");
+      input.value = q;
+      syncVerifyClearButton();
+      state.verifyResult = {
+        mode: "asset",
+        data: {
+          ok: true,
+          kind: "native_pi",
+          found: true,
+          network: getCurrentNetKey(),
+        },
+      };
+      renderVerifyResult();
+      return;
     }
 
     const originMode = state.verifyMode;
@@ -3419,9 +3445,38 @@
     return isInteger ? assetIntFormatter.format(Math.round(n)) : assetSupplyFormatter.format(n);
   }
 
+  function renderNativePiProtectionCard(area) {
+    area.innerHTML = `
+      <div class="glass-card chain-result-card native-pi-card">
+        <div class="eco-head chain-card-head">
+          <h3 class="section-title" style="margin:0;">${escapeHtml(t("nativePiCardHeader"))}</h3>
+          <span class="pill pill-net native-pi-net-pill" dir="ltr">✓ Pi Mainnet</span>
+        </div>
+        <div class="native-pi-hero">
+          <div class="native-pi-emblem" aria-hidden="true">π</div>
+          <div class="native-pi-hero-text">
+            <span class="native-pi-code mono" dir="ltr">PI</span>
+            <span class="native-pi-pill">${escapeHtml(t("nativePiNotTokenPill"))}</span>
+          </div>
+        </div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("assetIssuerLabel"))}</span><span class="kv-val">${escapeHtml(t("nativePiIssuerVal"))}</span></div>
+        <div class="kv-row"><span class="kv-key">${escapeHtml(t("nativePiVerifyLabel"))}</span><span class="kv-val native-pi-verify-val">${escapeHtml(t("nativePiVerifyVal"))}</span></div>
+        <div class="native-pi-iou-box" role="alert">
+          <div class="native-pi-iou-title">⚠️ ${escapeHtml(t("nativePiIouTitle"))}</div>
+          <p class="native-pi-iou-body">${escapeHtml(t("nativePiIouBody"))}</p>
+        </div>
+        <a href="https://minepi.com/kyb-list/" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline chain-explorer-btn">${escapeHtml(t("btnPiKybList"))}</a>
+      </div>
+    `;
+  }
+
   function renderAssetLookupResult(data, area) {
     if (!data || !data.ok) {
       area.innerHTML = `<div class="glass-card"><p class="muted-note">${escapeHtml(t("toastError"))}</p></div>`;
+      return;
+    }
+    if (data.kind === "native_pi") {
+      renderNativePiProtectionCard(area);
       return;
     }
     const assets = Array.isArray(data.assets) ? data.assets : [];
@@ -3492,13 +3547,18 @@
     const autoSwitchNoteHtml = data._autoSwitchedToAsset
       ? `<div class="asset-autoswitch-note" role="status">↻ ${escapeHtml(t("assetAutoSwitchedNote"))}</div>`
       : "";
+    const isPiImpersonation = /^(?:PI|PICOIN)$/i.test(String(primary.asset_code || "").trim()) && Boolean(primary.asset_issuer);
+    const impersonationAlertHtml = isPiImpersonation
+      ? `<div class="asset-impersonation-alert" role="alert">${escapeHtml(t("assetPiImpersonationAlert"))}</div>`
+      : "";
 
     area.innerHTML = `
-      <div class="glass-card chain-result-card asset-trust-card">
+      <div class="glass-card chain-result-card asset-trust-card${isPiImpersonation ? " asset-impersonation-card" : ""}">
         <div class="eco-head chain-card-head">
           <h3 class="section-title" style="margin:0;">${escapeHtml(t("assetProfileTitle"))}</h3>
           <span class="pill pill-net">${escapeHtml(networkName(data.network || data.networkLabel))}</span>
         </div>
+        ${impersonationAlertHtml}
         ${autoSwitchNoteHtml}
         <div class="asset-code-header">
           <span class="asset-code-badge mono" dir="ltr">${escapeHtml(primary.asset_code)}</span>
@@ -3640,6 +3700,26 @@
       const tsStr = data.createdAt ? formatLocalDateTime(data.createdAt) : "—";
       const srcTrunc = data.sourceAccount ? truncateMiddle(data.sourceAccount, 10, 6) : "—";
       const hashTrunc = data.hash ? truncateMiddle(data.hash, 14, 6) : "—";
+      const txAuth = data.asset_authenticity || data.assetAuthenticity || null;
+      const txAsset = data.asset_summary || data.assetSummary || null;
+      let txShieldHtml = "";
+      if (txAuth === "native_pi_mainnet") {
+        txShieldHtml = `<div class="tx-shield-banner tx-shield-native">${escapeHtml(t("txShieldNativePi"))}</div>`;
+      } else if (txAuth === "testnet_pi") {
+        txShieldHtml = `<div class="tx-shield-banner tx-shield-testnet" role="alert">${escapeHtml(t("txShieldTestnetPi"))}</div>`;
+      } else if (txAuth === "impersonation_token") {
+        const fakeIssuerMasked = txAsset?.issuer_masked || (txAsset?.asset_issuer ? truncateMiddle(txAsset.asset_issuer, 4, 4) : "");
+        txShieldHtml = `<div class="tx-shield-banner tx-shield-impersonation" role="alert">
+          <div>${escapeHtml(t("txShieldImpersonation"))}</div>
+          ${fakeIssuerMasked ? `<div class="tx-shield-sub mono" dir="ltr">${escapeHtml(txAsset?.asset_code || "PI")}:${escapeHtml(fakeIssuerMasked)}</div>` : ""}
+        </div>`;
+      } else if (txAuth === "custom_token" && txAsset && txAsset.asset_code) {
+        const tokIssuerMasked = txAsset.issuer_masked || (txAsset.asset_issuer ? truncateMiddle(txAsset.asset_issuer, 4, 4) : "");
+        txShieldHtml = `<div class="tx-shield-banner tx-shield-custom">
+          <span>${escapeHtml(t("txShieldCustomTokenLabel"))}:</span>
+          <span class="mono" dir="ltr">${escapeHtml(txAsset.asset_code)}${tokIssuerMasked ? ` (${escapeHtml(tokIssuerMasked)})` : ""}</span>
+        </div>`;
+      }
 
       area.innerHTML = `
         <div class="glass-card chain-result-card">
@@ -3647,6 +3727,7 @@
             <h3 class="section-title" style="margin:0;">${escapeHtml(t("blockchainProofTitle"))}</h3>
             <span class="pill pill-net">${escapeHtml(networkName(data.network))}</span>
           </div>
+          ${txShieldHtml}
           ${ppMatchHtml}
           <div class="kv-row"><span class="kv-key">${escapeHtml(t("statusLabel"))}</span><span class="kv-val">${escapeHtml(t(data.successful ? "statusSuccess" : "chainFailed"))}</span></div>
           <div class="kv-row"><span class="kv-key">${escapeHtml(t("ledgerLabel"))}</span><span class="kv-val mono ltr-num" dir="ltr">${data.ledger ? `#${escapeHtml(String(data.ledger))}` : "—"}</span></div>
@@ -3896,9 +3977,25 @@
     const existingCert = serverUserCert || (aliasCandidates.length ? findUserDomainCertificate(aliasCandidates) : null);
     const targetDomain = normalizeDomainClient(existingCert?.domain || canonicalDomain || scannedDomain);
     const hasPiAppSignals = Boolean(a.validationKeyOk || a.piSdkOk || a.registryVerified || a.linkedDomain || existingCert);
-    const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals
+    const externalSiteNoteHtml = !isPinetLimited && !hasPiAppSignals && !(a.kyb_status || data.kyb_status)
       ? `<div class="external-site-note">ℹ ${escapeHtml(t("externalSiteNotPiAppNote"))}</div>`
       : "";
+    const kybStatus = a.kyb_status || data.kyb_status || null;
+    const kybListUrl = a.kyb_list_url || data.kyb_list_url || "https://minepi.com/kyb-list/";
+    let kybBannerHtml = "";
+    if (kybStatus === "verified") {
+      kybBannerHtml = `
+        <div class="kyb-verified-box">
+          <div class="kyb-verified-title">${escapeHtml(t("kybVerifiedBadge"))}</div>
+          <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
+        </div>`;
+    } else if (kybStatus === "unlisted_exchange") {
+      kybBannerHtml = `
+        <div class="kyb-unlisted-box" role="alert">
+          <p class="kyb-unlisted-text">${escapeHtml(t("kybUnlistedAdvisory"))}</p>
+          <a href="${escapeHtml(kybListUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-kyb-outline btn-sm kyb-link-btn">${escapeHtml(t("btnPiKybList"))}</a>
+        </div>`;
+    }
     const isVerifiedOwner = Boolean(state.authenticated && aliasCandidates.length && userHasVerifiedOwnershipOfApp(aliasCandidates));
     const prefillVerifyUrl = String(a.scannedUrl || a.url || data.url || (targetDomain ? `https://${targetDomain}` : "")).trim();
     const certActionHtml = targetDomain && !isPinetLimited && hasPiAppSignals
@@ -3928,6 +4025,7 @@
         ${pinetLookalikeHtml}
         ${pinetTitleMissingHtml}
         ${pinetNoticeHtml}
+        ${kybBannerHtml}
         ${externalSiteNoteHtml}
         ${certActionHtml}
       </div>
